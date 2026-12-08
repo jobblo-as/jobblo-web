@@ -37,6 +37,30 @@ const timelineSchema = new mongoose.Schema(
   { timestamps: true, _id: true }
 );
 
+/**
+ * The parties settle it themselves (client rule 2026-12-07: «Both parties agree in the app
+ * (payout, refund or split) → executed as agreed»). One side proposes, the other accepts or
+ * declines; an accepted proposal is carried out through the admin's resolveDispute.
+ */
+const agreementSchema = new mongoose.Schema(
+  {
+    status: { type: String, enum: ['proposed', 'accepted', 'declined'], required: true },
+    outcome: {
+      type: String,
+      enum: ['release_to_provider', 'full_refund_to_customer', 'split_payment'],
+      required: true,
+    },
+    // split_payment: the provider's share of the job price; the customer gets the rest back.
+    providerAmount: { type: Number, default: 0, min: 0 },
+    customerAmount: { type: Number, default: 0, min: 0 },
+    proposedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    proposedByRole: { type: String, enum: ['customer', 'provider'], required: true },
+    proposedAt: { type: Date, required: true },
+    answeredAt: Date,
+  },
+  { _id: false }
+);
+
 const resolutionSchema = new mongoose.Schema(
   {
     outcome: {
@@ -170,6 +194,7 @@ const disputeSchema = new mongoose.Schema(
     timeline: [timelineSchema],
 
     resolution: resolutionSchema,
+    agreement: { type: agreementSchema, default: null },
 
     // Whether payout is frozen due to this dispute
     payoutFrozen: { type: Boolean, default: true },

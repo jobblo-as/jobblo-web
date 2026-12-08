@@ -5,6 +5,8 @@ const {
 } = require('../services/subscriptions/v2Checkout');
 const management = require('../services/subscriptions/v2Management');
 const entitlements = require('../services/subscriptions/v2Entitlements');
+const contactHistory = require('../services/subscriptions/contactHistory');
+const extraContacts = require('../services/subscriptions/v2ExtraContacts');
 const checkout = require('../services/subscriptions/v2Checkout');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const SubscriptionV2 = require('../models/SubscriptionV2');
@@ -12,11 +14,11 @@ const Transaction = require('../models/Transaction');
 const paidUpgradeRecovery = require('../services/subscriptions/v2PaidUpgradeRecovery');
 
 function managementEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED !== 'false';
 }
 
 function planCatalogueEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_PLAN_CATALOGUE_ENABLED === 'true' || checkoutEnabled(env);
+  return env.SUBSCRIPTION_V2_PLAN_CATALOGUE_ENABLED !== 'false' || checkoutEnabled(env);
 }
 
 function managementRequest(action) {
@@ -133,7 +135,8 @@ async function legacySubscription(userId) {
       : null,
     paidPurchased: resolved.purchasedExtraContacts,
     paidUsed: resolved.consumedExtraContacts,
-    paidAvailable: Math.max(0, resolved.purchasedExtraContacts - resolved.consumedExtraContacts),
+    // The balance: bought contacts never expire, so this is not per period.
+    paidAvailable: await extraContacts.extraBalance(userId),
     totalPaidForExtraContacts: extraContactPayments[0]?.total || 0,
   };
   return {
@@ -216,6 +219,8 @@ exports.createCheckoutSession = async (req, res) => {
       user: req.user,
       planId: req.body?.planId,
       couponCode: req.body?.couponCode,
+      // Only a literal true counts as consent.
+      immediateStartConsent: req.body?.immediateStartConsent === true,
     });
     return res.json(result);
   } catch (err) {
@@ -288,7 +293,7 @@ exports.changePlan = managementRequest((userId, req) =>
 exports.reconcilePaidUpgrade = async (req, res) => {
   if (
     !managementEnabled() ||
-    process.env.SUBSCRIPTION_V2_PAID_UPGRADE_RECOVERY_ENABLED !== 'true'
+    process.env.SUBSCRIPTION_V2_PAID_UPGRADE_RECOVERY_ENABLED === 'false'
   ) {
     return res.status(503).json({
       code: 'SUBSCRIPTION_V2_RECOVERY_DISABLED',
@@ -448,7 +453,35 @@ exports.updatePlanEntitlements = async (req, res) => {
   }
 };
 
-const extraContacts = require('../services/subscriptions/v2ExtraContacts');
+/**
+ * PUT /api/subscription-plans/:id/price  { price } — admin price change (spec section 8). Creates
+ * the matching Stripe Prices first; refused while the plan has live subscribers (planPricing.js).
+ */
+exports.updatePlanPrice = async (req, res) => {
+  const { changePlanPrice, PlanPriceError } = require('../services/subscriptions/planPricing');
+  try {
+    const result = await changePlanPrice({
+      planId: req.params.id,
+      price: req.body?.price,
+      admin: req.user,
+      ip: req.ip,
+      userAgent: req.headers?.['user-agent'],
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err instanceof PlanPriceError) {
+      return res.status(err.status).json({
+        code: err.code,
+        message: err.message,
+        ...(err.subscribers !== undefined
+          ? { subscribers: err.subscribers, checkouts: err.checkouts }
+          : {}),
+      });
+    }
+    console.error('[plans] price change failed:', err);
+    return res.status(500).json({ code: 'PLAN_PRICE_FAILED', message: 'Kunne ikke endre prisen.' });
+  }
+};
 
 function sendExtraContactError(res, err, fallbackCode) {
   if (
@@ -465,13 +498,14 @@ function sendExtraContactError(res, err, fallbackCode) {
     .json({ code: fallbackCode, message: 'Ekstra kontakt er ikke tilgjengelig nå. Prøv igjen.' });
 }
 
-/** POST /api/stripe/create-extra-contact-payment { serviceId } */
+/** POST /api/stripe/create-extra-contact-payment { quantity?: 1–10, serviceId? } */
 exports.createExtraContactPayment = async (req, res) => {
   try {
     return res.json(
       await extraContacts.createExtraContactCheckout({
         userId: req.user?._id,
         serviceId: req.body?.serviceId,
+        quantity: req.body?.quantity === undefined ? 1 : req.body.quantity,
       })
     );
   } catch (err) {
@@ -488,6 +522,24 @@ exports.extraContactPaymentStatus = async (req, res) => {
         sessionId: req.params.sessionId,
       })
     );
+  } catch (err) {
+    return sendExtraContactError(res, err, 'EXTRA_CONTACT_STATUS_UNAVAILABLE');
+  }
+};
+
+/** POST /api/stripe/extra-contact/resume — the user's own open checkout, or what became of it. */
+exports.resumeExtraContactPayment = async (req, res) => {
+  try {
+    return res.json(await extraContacts.resumeExtraContactCheckout({ userId: req.user?._id }));
+  } catch (err) {
+    return sendExtraContactError(res, err, 'EXTRA_CONTACT_STATUS_UNAVAILABLE');
+  }
+};
+
+/** POST /api/stripe/extra-contact/cancel — end the user's own open checkout (a paid one stays). */
+exports.cancelExtraContactPayment = async (req, res) => {
+  try {
+    return res.json(await extraContacts.cancelExtraContactCheckout({ userId: req.user?._id }));
   } catch (err) {
     return sendExtraContactError(res, err, 'EXTRA_CONTACT_STATUS_UNAVAILABLE');
   }
@@ -564,6 +616,53 @@ exports.getEntitlements = async (req, res) => {
     return res.status(503).json({
       code: 'SUBSCRIPTION_ENTITLEMENTS_UNAVAILABLE',
       message: 'Could not verify subscription entitlements.',
+    });
+  }
+};
+
+/**
+ * GET /api/stripe/v2/contacts — the signed-in user's own contacts ("Kontakter" in settings):
+ * this period's balance, earlier periods, every application and how it was paid for, and
+ * extra-contact purchases. Read-only.
+ */
+exports.getMyContacts = async (req, res) => {
+  const userId = req.user?._id;
+  if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+  try {
+    // An open checkout may already be paid (late or missing webhook, no success redirect):
+    // settle it with Stripe first. Informational: a Stripe hiccup must not hide the page.
+    await extraContacts.refreshPendingExtraContact(userId).catch((err) => {
+      console.error('[extra-contact] pending refresh failed:', err.code || err.message);
+    });
+    // The balance first: for a private user it also opens this month's free period, so the
+    // history below includes it. Without it (entitlements off, no plan) the history still shows.
+    let current = null;
+    if (entitlements.enabled() || (await SubscriptionV2.exists({ userId }))) {
+      current = await entitlements.resolveEntitlements(userId).catch((err) => {
+        if (err instanceof entitlements.V2EntitlementError) return null;
+        throw err;
+      });
+    }
+    const [{ periods, history, purchases }, extraBalance, extraOffer] = await Promise.all([
+      contactHistory.userContactHistory(userId),
+      extraContacts.extraBalance(userId),
+      current ? extraContacts.extraContactOffer({ userId, entitlements: current }) : null,
+    ]);
+    return res.json({
+      current,
+      extraBalance,
+      // What can be bought now (price per contact, up to maxQuantity) and the use cooldown.
+      extraOffer,
+      periods,
+      history,
+      // stripeMode is an admin detail.
+      purchases: purchases.map(({ stripeMode: _mode, ...p }) => p),
+    });
+  } catch (err) {
+    console.error('[Subscription V2] contact history failed:', err);
+    return res.status(503).json({
+      code: 'CONTACT_HISTORY_UNAVAILABLE',
+      message: 'Kunne ikke hente kontaktene dine.',
     });
   }
 };

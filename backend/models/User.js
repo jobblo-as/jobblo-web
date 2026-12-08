@@ -184,7 +184,10 @@ const userSchema = new mongoose.Schema(
     },
     accountStatus: {
       type: String,
-      enum: ['active', 'inactive', 'verified'],
+      // 'deactivated': the user deleted their own account and it was anonymised
+      // (users/profileController deleteUser). It was written but missing here, so any
+      // later save() of that user failed validation.
+      enum: ['active', 'inactive', 'verified', 'deactivated'],
       default: 'active',
     },
     deactivatedAt: { type: Date, default: null },
@@ -260,6 +263,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    // The provider's account for direct charges (services/safepay/directCharges.js): Express
+    // Dashboard, Stripe-owned losses, manual payouts. The account above stays for older orders.
+    stripeDirectAccountId: { type: String, trim: true },
+    stripeDirectAccountIdTest: { type: String, trim: true },
     payoutOnboardingStatus: {
       type: String,
       enum: ['none', 'started', 'restricted', 'enabled', 'pending_verification'],

@@ -1,5 +1,3 @@
-const Service = require('../models/Service');
-const mongoose = require('mongoose');
 const {
   getConnectReadiness,
   sendConnectReadinessFailure,
@@ -40,22 +38,5 @@ exports.ensureProviderConnectReady = async (req, res, userId) => {
     console.error('Could not verify provider Stripe Connect readiness:', error);
     res.status(500).json({ error: 'Kunne ikke kontrollere Stripe Connect-status.' });
     return false;
-  }
-};
-
-exports.requireApplicantConnectReady = async (req, res, next) => {
-  if (await exports.ensureProviderConnectReady(req, res, req.userId)) next();
-};
-
-exports.requireServiceApplicantConnectReady = async (req, res, next) => {
-  try {
-    const serviceId = req.body?.serviceId;
-    if (typeof serviceId !== 'string' || !mongoose.Types.ObjectId.isValid(serviceId)) return next();
-    const service = await Service.findById(serviceId).select('userId');
-    if (!service || String(service.userId) === String(req.userId)) return next();
-    return exports.requireApplicantConnectReady(req, res, next);
-  } catch (error) {
-    console.error('Could not verify applicant Stripe Connect readiness:', error);
-    res.status(500).json({ error: 'Kunne ikke kontrollere Stripe Connect-status.' });
   }
 };

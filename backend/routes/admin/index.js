@@ -28,12 +28,21 @@ const safePayFinanceController = require('../../controllers/safepayFinanceContro
 const subscriptionRebuildInProgress = require('../../middleware/subscriptionRebuildInProgress');
 const promotionCodeController = require('../../controllers/admin/promotionCodeController');
 const subscriptionBillingController = require('../../controllers/admin/subscriptionBillingController');
+const contactsAdminController = require('../../controllers/admin/contactsAdminController');
+const financeKpisController = require('../../controllers/admin/financeKpisController');
+const promotionsAdminController = require('../../controllers/admin/promotionsAdminController');
+const settingsAdminController = require('../../controllers/admin/settingsAdminController');
+const subscribersAdminController = require('../../controllers/admin/subscribersAdminController');
 
 // Apply auth + admin check + rate limiter to ALL routes
 router.use(authenticate, requireAdmin, adminLimiter);
 
 router.get('/stripe/webhook-readiness', stripeWebhookHealthController.getWebhookReadiness);
 router.get('/stripe/payment-incidents', stripePaymentIncidentController.list);
+router.get(
+  '/stripe/payment-incidents/:id/evidence',
+  stripePaymentIncidentController.downloadEvidence
+);
 router.post(
   '/stripe/payment-incidents/:id/refund-duplicate',
   stripePaymentIncidentController.refundDuplicatePayment
@@ -46,7 +55,24 @@ router.post(
   '/stripe/payment-incidents/:id/close-lost-chargeback',
   stripePaymentIncidentController.closeLostChargebackWithoutTransfer
 );
+router.post(
+  '/stripe/payment-incidents/:id/mark-reviewed',
+  stripePaymentIncidentController.markReviewed
+);
 router.get('/billing/subscriptions/summary', subscriptionBillingController.getAdminSummary);
+// Kontakter: included / purchased balance, free and charged contacts, history (read-only).
+router.get('/contacts', contactsAdminController.listContacts);
+router.get('/contacts/users/:userId', contactsAdminController.getUserContacts);
+// Nøkkeltall: MRR, subscribers per package, contacts, promotions, refunds (read-only).
+router.get('/finance/kpis', financeKpisController.getFinanceKpis);
+// Promotering («Haster»): active posts with start/expiry, and every purchase (read-only).
+router.get('/promotions/active', promotionsAdminController.listActive);
+router.get('/promotions/purchases', promotionsAdminController.listPurchases);
+router.get('/promotions/vipps/active', promotionsAdminController.listVippsActive);
+router.get('/promotions/vipps/purchases', promotionsAdminController.listVippsPurchases);
+router.get('/settings', settingsAdminController.listSettings);
+router.get('/subscribers', subscribersAdminController.listSubscribers);
+router.put('/settings/:key', settingsAdminController.updateSetting);
 router.post('/billing/subscriptions/reconcile', financeSyncLimiter, subscriptionRebuildInProgress);
 
 // ── Stripe membership promotion codes ─────────────────────────────────────
@@ -96,6 +122,20 @@ router.get(
 );
 router.put('/orders/:id/status', ordersAdminController.updateOrderStatus);
 
+// ── Renovation (oppussing): projects, offers, contracts, BankID, SafePay ──
+const renovationAdminController = require('../../controllers/admin/renovationAdminController');
+router.get('/renovation/summary', renovationAdminController.getSummary);
+router.get('/renovation/projects', renovationAdminController.getProjects);
+router.get('/renovation/projects/:id', renovationAdminController.getProject);
+router.post(
+  '/renovation/projects/:id/contract/cancel',
+  renovationAdminController.cancelProjectContract
+);
+router.post(
+  '/renovation/projects/:id/bankid/cancel',
+  renovationAdminController.cancelProjectBankid
+);
+
 // ── Services ───────────────────────────────────────────────────────────────
 router.get('/services', servicesAdminController.getServices);
 router.get('/services/:id', servicesAdminController.getServiceById);
@@ -135,6 +175,7 @@ router.get(
 router.get('/safepay/:orderId', safePayAdminController.getSafePayDetail);
 router.get('/safepay/:orderId/timeline', safePayAdminController.getSafePayTimeline);
 router.get('/safepay/:orderId/chat', safePayAdminController.getSafePayChat);
+router.post('/safepay/:orderId/retry-timeout-refund', safePayAdminController.retryTimeoutRefund);
 
 // ── Disputes ───────────────────────────────────────────────────────────────
 router.get('/disputes', disputesAdminController.getDisputes);
@@ -154,6 +195,7 @@ router.get('/chats/:chatId', chatsAdminController.getChatById);
 router.get('/chats/:chatId/messages', chatsAdminController.getChatMessages);
 router.get('/chats/:chatId/reports', chatsAdminController.getChatReports);
 router.post('/chats/:chatId/access-log', chatsAdminController.logChatAccess);
+router.post('/chats/:chatId/lift-restriction', chatsAdminController.liftRestriction);
 // ── Admin Chat Reports ─────────────────────────────────────────────────────
 router.get('/chat-reports', chatReportsAdminController.getReports);
 router.get('/chat-reports/summary', chatReportsAdminController.getReportsSummary);
@@ -173,6 +215,9 @@ router.post(
 router.post('/chat-reports/:reportId/resolve', chatReportsAdminController.resolveReport);
 router.post('/chat-reports/:reportId/dismiss', chatReportsAdminController.dismissReport);
 router.post('/chat-reports/:reportId/reopen', chatReportsAdminController.reopenReport);
+// A SafePay dispute on the report's order, on the reporting party's behalf. The handler
+// existed but was never routed, so a report could not lead to a dispute.
+router.post('/chat-reports/:reportId/dispute', chatReportsAdminController.createDisputeFromReport);
 
 // ── Job Reports ───────────────────────────────────────────────────────────────
 router.get('/job-reports', jobReportsAdminController.getReports);

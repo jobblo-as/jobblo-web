@@ -72,6 +72,11 @@ const chatSchema = new mongoose.Schema(
     agreedPrice: {
       type: Number,
     },
+    // Admin moderation ("Chat begrenset" on a chat report). Its own field because `status` is the
+    // order stage: every start/pay/complete/cancel rewrote it and silently lifted the restriction.
+    // `status: 'restricted'` stays in the enum for chats restricted before this field existed.
+    restrictedAt: { type: Date, default: null },
+    restrictedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 
     messages: [messageSchema],
 

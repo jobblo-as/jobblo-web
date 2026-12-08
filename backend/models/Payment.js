@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { dualWriteMinor } = require('../utils/minorUnits');
 
 const paymentSchema = new mongoose.Schema(
   {
@@ -14,6 +15,7 @@ const paymentSchema = new mongoose.Schema(
     stripeEventId: { type: String },
     stripeLivemode: { type: Boolean, default: null },
     amount: { type: Number, required: true, min: 0 },
+    amountMinor: { type: Number, min: 0 }, // øre twin of amount, written by the model
     capturedAmountMinor: { type: Number, min: 0 },
     refundStatus: {
       type: String,
@@ -59,5 +61,10 @@ paymentSchema.index({ orderId: 1 }, { unique: true });
 // Reconciliation lookups by Stripe object.
 paymentSchema.index({ stripePaymentIntentId: 1 }, { sparse: true });
 paymentSchema.index({ stripeSessionId: 1 }, { sparse: true });
+
+// Øre twins of the kroner amounts, kept in step by the model (utils/minorUnits.js).
+paymentSchema.plugin(dualWriteMinor, {
+  pairs: [['amount', 'amountMinor']],
+});
 
 module.exports = mongoose.model('Payment', paymentSchema);

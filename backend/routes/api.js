@@ -42,6 +42,8 @@ const ROUTES = [
   ['/api/lists', './lists'],
   ['/api/ai', './ai'],
   ['/api/renovation', './renovation'],
+  ['/api/promotions', './promotion'],
+  ['/api/subscriptions/vipps', './subscriptionVipps'],
   ['/api/explore', './explore'],
   ['/api/applicants', './applicant'],
   ['/api/safepay', './safepay'],

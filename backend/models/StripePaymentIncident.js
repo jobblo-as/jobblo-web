@@ -45,6 +45,10 @@ const stripePaymentIncidentSchema = new mongoose.Schema(
     },
     adminAlertedAt: Date,
     recoveryLockedAt: Date, // lease lock for an admin transfer recovery in flight
+    // «Marker som kontrollert» (unmatched / refund / charge_refund): who closed it and why.
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    reviewedAt: Date,
+    reviewNote: String,
     receivedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }

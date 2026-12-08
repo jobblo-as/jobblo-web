@@ -25,6 +25,21 @@ const jobRequestSchema = new mongoose.Schema(
     message: {
       type: String,
     },
+    // A business's offer on a renovation project (renovation PDF section 10), checked by
+    // services/renovation/offers.parseOffer. Absent on ordinary applications. Kroner.
+    offer: {
+      type: {
+        _id: false,
+        price: Number,
+        // Whether `price` includes VAT (mva). Older offers lack it and were quoted with VAT.
+        vatIncluded: Boolean,
+        includes: String,
+        startDate: Date,
+        durationDays: Number,
+        validUntil: Date,
+      },
+      default: undefined,
+    },
     favorite: {
       type: Boolean,
       default: false,
@@ -40,6 +55,8 @@ const jobRequestSchema = new mongoose.Schema(
      * the chat created at application time. The record is kept and marked instead, so
      * "declined by the owner" and "withdrawn by the applicant" stay distinguishable.
      */
+    // The applicant asks to be paid through SafePay (shown to the owner when hiring).
+    providerWantsSafePay: { type: Boolean, default: false },
     withdrawnAt: {
       type: Date,
       default: null,

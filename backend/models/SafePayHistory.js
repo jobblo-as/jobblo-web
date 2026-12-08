@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { dualWriteMinor } = require('../utils/minorUnits');
 
 const safePayHistorySchema = new mongoose.Schema(
   {
@@ -32,6 +33,14 @@ const safePayHistorySchema = new mongoose.Schema(
       tax: { type: Number, default: 0, min: 0 },
       totalCustomer: { type: Number, required: true, min: 0 },
       netProvider: { type: Number, required: true, min: 0 },
+    },
+    // Øre twins of amounts.* (written by the model, utils/minorUnits.js).
+    amountsMinor: {
+      agreedPrice: { type: Number, min: 0 },
+      fee: { type: Number, min: 0 },
+      tax: { type: Number, min: 0 },
+      totalCustomer: { type: Number, min: 0 },
+      netProvider: { type: Number, min: 0 },
     },
     status: {
       type: String,
@@ -100,5 +109,16 @@ safePayHistorySchema.statics.OPEN_STATUSES = [
   'waiting_connect',
   'in_progress',
 ];
+
+// Øre twins of the kroner amounts, kept in step by the model (utils/minorUnits.js).
+safePayHistorySchema.plugin(dualWriteMinor, {
+  pairs: [
+    ['amounts.agreedPrice', 'amountsMinor.agreedPrice'],
+    ['amounts.fee', 'amountsMinor.fee'],
+    ['amounts.tax', 'amountsMinor.tax'],
+    ['amounts.totalCustomer', 'amountsMinor.totalCustomer'],
+    ['amounts.netProvider', 'amountsMinor.netProvider'],
+  ],
+});
 
 module.exports = mongoose.model('SafePayHistory', safePayHistorySchema);
