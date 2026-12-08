@@ -1543,7 +1543,7 @@ describe('Subscription V2 management lifecycle', () => {
 
     expect(result).toEqual({ handled: 'subscription_upgrade_payment_failed' });
     expect(f.SubscriptionModel.updateOne).toHaveBeenCalledWith(
-      { _id: f.record._id },
+      { _id: f.record._id, status: { $nin: ['canceled', 'expired'] } },
       { $set: expect.objectContaining({ status: 'past_due' }) }
     );
     expect(f.SubscriptionModel.updateOne.mock.calls[0][1].$set).not.toHaveProperty('planId');

@@ -89,6 +89,7 @@ const getReportById = asyncHandler(async (req, res) => {
     .populate('reportedUser', 'name email role avatarUrl accountStatus verified')
     .populate('assignedAdminId', 'name email')
     .populate('resolvedBy', 'name email')
+    .populate('history.by', 'name')
     .lean();
 
   if (!report) return sendError(res, 'Rapport ikke funnet.', 404);
@@ -142,11 +143,27 @@ const updateStatus = asyncHandler(async (req, res) => {
   const report = await JobReport.findById(id);
   if (!report) return sendError(res, 'Rapport ikke funnet.', 404);
 
+  // Reopening cleared the decision (note, who, when) without a trace. A decision made before
+  // `history` existed goes in first, so it is kept.
+  const reopening =
+    TERMINAL_STATUSES.includes(report.status) && !TERMINAL_STATUSES.includes(status);
+  const last = report.history?.at(-1);
+  if (reopening && report.resolvedAt && !(last && +last.at === +report.resolvedAt)) {
+    report.history.push({
+      status: report.status,
+      note: report.resolutionNote || undefined,
+      by: report.resolvedBy,
+      at: report.resolvedAt,
+    });
+  }
+  const now = new Date();
+  report.history.push({ status, note: note?.trim() || undefined, by: req.user._id, at: now });
+
   report.status = status;
   if (TERMINAL_STATUSES.includes(status)) {
     report.resolutionNote = note?.trim() || report.resolutionNote || null;
     report.resolvedBy = req.user._id;
-    report.resolvedAt = new Date();
+    report.resolvedAt = now;
   } else {
     report.resolutionNote = null;
     report.resolvedBy = undefined;

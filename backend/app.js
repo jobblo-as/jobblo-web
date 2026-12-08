@@ -50,6 +50,29 @@ const stripeWebhook = require('./services/stripe/webhookDispatcher').stripeWebho
 const rawJson = express.raw({ type: 'application/json' });
 app.post('/api/stripe/webhook', rawJson, faults.webhookGuard, stripeWebhook);
 app.post('/api/safepay-checkout/webhook', rawJson, faults.webhookGuard, stripeWebhook);
+// Idura Signatures (BankID signing of renovation contracts): HMAC over the raw body, so also
+// mounted before express.json(). The event only says which order to read; nothing in it is trusted.
+app.post('/api/renovation/bankid/webhook', rawJson, async (req, res) => {
+  try {
+    const status = await require('./services/renovation/bankidSigning').handleWebhook(
+      req.body,
+      req.get('x-criipto-signature')
+    );
+    res.sendStatus(status);
+  } catch (err) {
+    console.error('[renovation] BankID webhook failed:', err.message);
+    res.sendStatus(500); // Idura retries
+  }
+});
+// Vipps webhooks (promotion): HMAC over the raw body (VIPPS_WEBHOOK_SECRET), so also mounted
+// before express.json(). The event only says which payment to read; nothing in it is trusted.
+app.post('/api/promotions/vipps/webhook', rawJson, ...require('./routes/promotion').vippsWebhook);
+// Vipps webhooks (a plan paid with Vipps, recurring.*): VIPPS_RECURRING_WEBHOOK_SECRET.
+app.post(
+  '/api/subscriptions/vipps/webhook',
+  rawJson,
+  ...require('./routes/subscriptionVipps').vippsWebhook
+);
 
 // req.ip is a getter that re-runs proxy-addr on every read (rate limiter, metrics, security
 // events, ip blocks read it several times per request): resolve it once per request.
@@ -113,6 +136,7 @@ app.use((req, _res, next) => {
 });
 app.use(requestId);
 app.use(require('./utils/azureUpload').signPrivateUrls); // private evidence URLs -> 15-min SAS links
+app.use('/api', require('./middleware/minorTwins').minorTwins); // money in øre next to kroner
 app.use(passport.initialize());
 // express-session holds OAuth / BankID transaction state only, and every reader of req.session
 // (config/passport.js Google state store, utils/iduraTransaction, utils/oauthReturn) sits under

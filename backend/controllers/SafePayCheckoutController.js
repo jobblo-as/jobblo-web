@@ -8,19 +8,38 @@ const Notification = require('../models/Notification');
 const SafePayHistory = require('../models/SafePayHistory');
 const Review = require('../models/Review');
 const StripePaymentIncident = require('../models/StripePaymentIncident');
+const { minorOf } = require('../utils/minorUnits');
 const Chat = require('../models/ChatMessage');
 const { getStripeConfiguration, getStripeForMode } = require('../config/stripe');
 const { getStripeWebhookReadiness } = require('../services/stripe/webhookReadiness');
 const { resolveStripeCustomer } = require('../services/stripe/customers');
 const { notify, emitToUser } = require('../services/notifications');
 const { normaliseReviewPhotos, MAX_REVIEW_PHOTOS } = require('../utils/reviewPhotos');
-const { safePayCalculation, safePayFee, customerTotal } = require('../utils/safePayAmounts');
+const {
+  safePayCalculation,
+  safePayFee,
+  feeRuleOf,
+  checkoutTotal,
+  customerTotal,
+  feeSplit,
+} = require('../utils/safePayAmounts');
 const {
   getProviderConnectDeadlineDays,
   deadlineSnapshot,
 } = require('../services/safepay/providerConnectDeadline');
+const {
+  isDirect,
+  chargeOptions,
+  onAccountArgs,
+  eventMatchesOrder,
+  directAccountFor,
+} = require('../services/safepay/directCharges');
 
 const PAID_STATUSES = ['paid', 'in_progress', 'ready_for_review', 'completed'];
+
+// Vipps in SafePay, through Stripe (Abdi's payments task 2): the admin switch, shared with
+// «Haster» and promotion (services/stripe/vippsCheckout.js). The fallback to cards is below.
+const { stripeVipps: safePayVipps } = require('../services/stripe/vippsCheckout');
 
 function truncateStripeText(value, limit) {
   return Array.from(String(value)).slice(0, limit).join('');
@@ -101,19 +120,24 @@ async function verifyPaidCheckoutSession(session, order, allowAlternateAttempt =
   }
 
   const stripe = await getStripeForMode(testMode);
-  const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+  // A direct order's intent and charge live on the provider's account (point 2).
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, ...onAccountArgs(order));
   if (
     intent.status !== 'succeeded' ||
     intent.amount_received !== expectedAmount ||
     intent.currency !== session.currency ||
-    (order.checkoutCustomerId && String(intent.customer) !== order.checkoutCustomerId)
+    (order.checkoutCustomerId && String(intent.customer) !== order.checkoutCustomerId) ||
+    // Only the platform can set an application fee: a session the provider made on their own
+    // account, copying our metadata, carries none (or another one) and is refused here.
+    (isDirect(order) &&
+      intent.application_fee_amount !== expectedAmount - minorOf(order, 'agreedPrice'))
   ) {
     return { ok: false, reason: 'payment_intent_mismatch' };
   }
   const chargeId =
     typeof intent.latest_charge === 'string' ? intent.latest_charge : intent.latest_charge?.id;
   if (!chargeId) return { ok: false, reason: 'charge_missing' };
-  const charge = await stripe.charges.retrieve(chargeId);
+  const charge = await stripe.charges.retrieve(chargeId, ...onAccountArgs(order));
   if (
     !charge.paid ||
     !charge.captured ||
@@ -128,7 +152,12 @@ async function verifyPaidCheckoutSession(session, order, allowAlternateAttempt =
     ok: true,
     paymentIntentId,
     chargeId,
-    paymentMethodBrand: typeof card?.brand === 'string' ? card.brand : undefined,
+    paymentMethodBrand:
+      typeof card?.brand === 'string'
+        ? card.brand
+        : charge.payment_method_details?.type === 'vipps'
+          ? 'vipps'
+          : undefined,
     paymentMethodLast4: /^\d{4}$/.test(card?.last4 || '') ? card.last4 : undefined,
   };
 }
@@ -138,12 +167,17 @@ async function verifyPaidCheckoutSession(session, order, allowAlternateAttempt =
  * never call this function. Stripe's PaymentIntent and captured charge are verified
  * against the immutable attempt snapshot before state changes.
  */
-async function confirmPaidSession(session, io) {
+async function confirmPaidSession(session, io, { eventAccount } = {}) {
   const orderId = session?.metadata?.orderId;
   if (!orderId) return { ok: false, reason: 'missing_order_metadata' };
 
   const order = await Order.findById(orderId);
   if (!order) return { ok: false, reason: 'order_not_found' };
+  // From a webhook: the event must come from where this order's money sits (the platform, or
+  // the provider's own account for a direct order). Other callers read the session from there.
+  if (eventAccount !== undefined && !eventMatchesOrder(eventAccount, order)) {
+    return { ok: false, reason: 'charge_account_mismatch' };
+  }
 
   // The session must be the one this order was created for. Stripe set this
   // metadata when we created the session, so it is trusted — but an order whose
@@ -377,9 +411,9 @@ async function confirmPaidSession(session, io) {
     const service = await Service.findById(updatedOrder.serviceId).select('title');
     const originalPayment = updatedOrder.checkoutAmountMinor / 100;
     const agreedPrice = Number(updatedOrder.agreedPrice) || 0;
-    // Jobblo's 3 %, taken from the payout. It was `paid − price`, which only matched while
-    // the customer paid the fee on top; now that they pay the price, it recorded 0.
-    const fee = safePayFee(agreedPrice);
+    // Jobblo's fee at this order's own percent. Who paid it follows from what was charged
+    // (safePayAmounts): on top for new orders, out of the payout for orders charged the price.
+    const { fee, providerFee } = feeSplit(agreedPrice, originalPayment, feeRuleOf(updatedOrder));
     await SafePayHistory.updateOne(
       { orderId: updatedOrder._id },
       {
@@ -405,7 +439,7 @@ async function confirmPaidSession(session, io) {
             fee,
             tax: 0,
             totalCustomer: originalPayment,
-            netProvider: Math.max(0, agreedPrice - fee),
+            netProvider: Math.max(0, agreedPrice - providerFee),
           },
           status: 'payment_received',
           providerConnectStatus: 'pending',
@@ -464,6 +498,15 @@ async function confirmPaidSession(session, io) {
     ]);
   }
 
+  // A chargeback that arrived before this confirmation was stored unmatched; it freezes the
+  // order now. A failure here must not undo the payment: the incident stays in manual review.
+  try {
+    const { rematchEarlyChargebacks } = require('../services/stripe/paymentLifecycle');
+    await rematchEarlyChargebacks(updatedOrder, paymentIntentId);
+  } catch (err) {
+    console.error('confirmPaidSession: early chargeback rematch failed: %s', err.message);
+  }
+
   if (io) {
     io.to(`user_${order.providerId}`).emit('payment_confirmed', { orderId: order._id });
     io.to(`user_${order.customerId}`).emit('payment_confirmed', { orderId: order._id });
@@ -506,7 +549,7 @@ exports.getCheckoutDetails = async (req, res) => {
       return res.status(403).json({ error: 'Ikke autorisert til å se denne kontrakten' });
     }
 
-    // The customer pays the job price; the 3 % fee comes out of the payout (safePayAmounts).
+    // The customer pays the price + the fee; the provider gets the price (safePayAmounts).
     const calculation = safePayCalculation(order);
 
     // The start deadline the customer is promised before paying: not started in time
@@ -526,6 +569,8 @@ exports.getCheckoutDetails = async (req, res) => {
       order,
       calculation,
       startDeadline,
+      // What the checkout will offer, so the page names only methods that are really there.
+      paymentMethods: safePayVipps()?.paymentMethodTypes ?? ['card'],
     });
   } catch (err) {
     console.error('Error fetching checkout details:', err);
@@ -673,14 +718,15 @@ function buildCheckoutRedirects({ orderId, mobile, req }) {
  * with more than that falls back to the support message.
  */
 async function resolveStaleReservation(stripe, order) {
-  if (!order.checkoutCustomerId || !order.checkoutAttemptId) return false;
+  // A direct order has no platform customer: its sessions are the provider account's own.
+  if ((!order.checkoutCustomerId && !isDirect(order)) || !order.checkoutAttemptId) return false;
   let match = null;
   try {
     let seen = 0;
-    for await (const session of stripe.checkout.sessions.list({
-      customer: order.checkoutCustomerId,
-      limit: 100,
-    })) {
+    for await (const session of stripe.checkout.sessions.list(
+      isDirect(order) ? { limit: 100 } : { customer: order.checkoutCustomerId, limit: 100 },
+      ...(isDirect(order) ? [chargeOptions(order)] : [])
+    )) {
       if (
         session.metadata?.checkoutAttemptId === order.checkoutAttemptId &&
         String(session.metadata?.orderId) === String(order._id)
@@ -770,6 +816,14 @@ exports.createSafePaySession = async (req, res) => {
         .json({ error: 'Ikke tilgang. Kun oppdragsgiver kan gjøre betalinger.' });
     }
 
+    // Hired without SafePay ("Velg uten SafePay"): the parties pay each other, never through us.
+    if (order.paymentMethod === 'direct') {
+      return res.status(409).json({
+        error: 'Dette oppdraget ble avtalt uten SafePay og betales direkte.',
+        code: 'order_direct_payment',
+      });
+    }
+
     // `serviceId` is populated above; if the underlying service was deleted it comes back
     // null and the line-item name below (`order.serviceId.title`) threw a TypeError that
     // surfaced as a bare 500.
@@ -784,7 +838,8 @@ exports.createSafePaySession = async (req, res) => {
     const jobId = String(order.serviceId._id);
     const jobTitle = truncateStripeText(order.serviceId.title || 'Uten navn', 500);
     const paymentDescriptionPrefix = 'SafePay | Job: ';
-    const paymentDescriptionSuffix = ` | Job ID: ${jobId}`;
+    // No fixed "3 %": the fee has a 29 kr floor (safePayAmounts), and it includes VAT.
+    const paymentDescriptionSuffix = ` | Inkl. SafePay-gebyr (inkl. mva) | Job ID: ${jobId}`;
     const paymentDescription = `${paymentDescriptionPrefix}${truncateStripeText(
       jobTitle,
       500 - paymentDescriptionPrefix.length - paymentDescriptionSuffix.length
@@ -802,6 +857,22 @@ exports.createSafePaySession = async (req, res) => {
         code: 'missing_agreed_price',
       });
     }
+    // Where the money will sit (point 2): the provider's own account when direct charges are on
+    // and that account is ready, else the platform, as before. A reservation already made keeps
+    // the account it was made for (its idempotency key is bound to it).
+    const directAccount =
+      order.checkoutSessionStatus === 'pending'
+        ? isDirect(order)
+          ? order.chargeAccountId
+          : null
+        : await directAccountFor(order.providerId, { stripe, testMode: stripeConfig.testMode });
+
+    // The last gate before money moves: a contract made before the limit, or past it somehow.
+    // The limit bounds what Jobblo holds; a direct charge is never held by Jobblo.
+    const overLimit = directAccount
+      ? null
+      : require('../utils/safePayAmounts').safePayLimitError(order.agreedPrice);
+    if (overLimit) return res.status(400).json(overLimit);
 
     // Already paid — return 409
     if (order.paymentStatus === 'paid') {
@@ -849,10 +920,16 @@ exports.createSafePaySession = async (req, res) => {
     // Verifies the stored id against Stripe before reusing it, so a customer left
     // over from the other Stripe mode is replaced rather than producing a
     // resource_missing 500 on the way into checkout.
-    const stripeCustomerId = await resolveStripeCustomer(stripe, user, stripeConfig.testMode);
+    // A platform customer cannot pay on the provider's account: a direct checkout has none.
+    const stripeCustomerId = directAccount
+      ? null
+      : await resolveStripeCustomer(stripe, user, stripeConfig.testMode);
 
-    // The job price only — the 3 % fee is deducted from the provider's payout instead.
-    const amountMinor = Math.round(order.agreedPrice * 100);
+    // The job price plus Jobblo's fee (percent with a floor, VAT included); the provider
+    // receives the full price. One rule for both the amount and the snapshot below, even if a
+    // setting moves now.
+    const feeRule = feeRuleOf({});
+    const amountMinor = Math.round(checkoutTotal(order.agreedPrice, feeRule) * 100);
 
     if (amountMinor < 300) {
       return res.status(400).json({
@@ -879,7 +956,7 @@ exports.createSafePaySession = async (req, res) => {
       });
     const retrieveExistingSession = async (sessionId) => {
       try {
-        return await stripe.checkout.sessions.retrieve(sessionId);
+        return await stripe.checkout.sessions.retrieve(sessionId, ...onAccountArgs(order));
       } catch (err) {
         if (err?.code === 'resource_missing' || err?.statusCode === 404) return null;
         throw err;
@@ -1023,9 +1100,18 @@ exports.createSafePaySession = async (req, res) => {
             checkoutSessionCreatedAt: new Date(),
             checkoutAttemptId: attempt,
             checkoutAmountMinor: amountMinor,
+            // The fee rule is fixed now: a later admin change must not touch this order.
+            safePayFeePercent: feeRule.percent,
+            safePayFeeMinNok: feeRule.minNok,
             checkoutCurrency: 'nok',
             checkoutMode: stripeConfig.mode,
             checkoutCustomerId: stripeCustomerId,
+            // Fixed with the attempt: a later switch change never moves where it is charged.
+            ...(directAccount
+              ? { chargeModel: 'direct', chargeAccountId: directAccount }
+              : isDirect(order)
+                ? { chargeModel: 'platform', chargeAccountId: null }
+                : {}),
             checkoutSuccessUrl: redirects.success,
             checkoutCancelUrl: redirects.cancel,
             checkoutProductName: stripeProductName,
@@ -1043,7 +1129,7 @@ exports.createSafePaySession = async (req, res) => {
     }
 
     if (
-      !attemptCustomerId ||
+      (!attemptCustomerId && !directAccount) ||
       !successUrl ||
       !cancelUrl ||
       !productName ||
@@ -1053,54 +1139,81 @@ exports.createSafePaySession = async (req, res) => {
     }
 
     const idempotencyKey = `safepay:${orderId}:${attemptId}`;
+    // Direct: Jobblo's fee (VAT included) is all the platform keeps; the price stays on the
+    // provider's account until a release rule pays it out.
+    const applicationFeeMinor = directAccount
+      ? amountSnapshot - minorOf(order, 'agreedPrice')
+      : null;
+    if (directAccount && !(applicationFeeMinor > 0 && applicationFeeMinor < amountSnapshot)) {
+      return conflict();
+    }
+    const onAccount = directAccount ? { stripeAccount: directAccount } : {};
 
     // `redirects` was resolved above, before the session-reuse check.
     let session;
-    try {
-      session = await stripe.checkout.sessions.create(
+    const vipps = safePayVipps();
+    const sessionParams = (methods) => ({
+      ...(directAccount
+        ? user.email
+          ? { customer_email: user.email }
+          : {}
+        : { customer: attemptCustomerId }),
+      payment_method_types: methods,
+      line_items: [
         {
-          customer: attemptCustomerId,
-          payment_method_types: ['card'],
-          line_items: [
-            {
-              price_data: {
-                currency: 'nok',
-                product_data: {
-                  name: productName,
-                  description: paymentDescription,
-                },
-                unit_amount: amountSnapshot,
-              },
-              quantity: 1,
+          price_data: {
+            currency: 'nok',
+            product_data: {
+              name: productName,
+              description: paymentDescription,
             },
-          ],
-          mode: 'payment',
-          success_url: successUrl,
-          cancel_url: cancelUrl,
-          metadata: {
-            userId: String(user._id),
-            orderId: orderId.toString(),
-            type: 'safepay_payment',
-            jobId,
-            jobTitle,
-            checkoutAttemptId: attemptId,
-            stripeMode: stripeConfig.mode,
+            unit_amount: amountSnapshot,
           },
-          payment_intent_data: {
-            description: paymentDescription,
-            metadata: {
-              userId: String(user._id),
-              orderId: orderId.toString(),
-              type: 'safepay_payment',
-              jobId,
-              jobTitle,
-              checkoutAttemptId: attemptId,
-              stripeMode: stripeConfig.mode,
-            },
-          },
+          quantity: 1,
         },
-        { idempotencyKey }
-      );
+      ],
+      mode: 'payment',
+      success_url: successUrl,
+      cancel_url: cancelUrl,
+      metadata: {
+        userId: String(user._id),
+        orderId: orderId.toString(),
+        type: 'safepay_payment',
+        jobId,
+        jobTitle,
+        checkoutAttemptId: attemptId,
+        stripeMode: stripeConfig.mode,
+      },
+      payment_intent_data: {
+        description: paymentDescription,
+        ...(directAccount ? { application_fee_amount: applicationFeeMinor } : {}),
+        metadata: {
+          userId: String(user._id),
+          orderId: orderId.toString(),
+          type: 'safepay_payment',
+          jobId,
+          jobTitle,
+          checkoutAttemptId: attemptId,
+          stripeMode: stripeConfig.mode,
+        },
+      },
+    });
+    try {
+      try {
+        session = await stripe.checkout.sessions.create(
+          sessionParams(vipps ? vipps.paymentMethodTypes : ['card']),
+          { idempotencyKey, ...(vipps && { apiVersion: vipps.apiVersion }), ...onAccount }
+        );
+      } catch (err) {
+        // Vipps switched on before Stripe enabled it: Stripe refuses the request outright (no
+        // session was made), so cards only, under a key of their own. Anything else stays unknown.
+        if (!vipps || err?.type !== 'StripeInvalidRequestError') throw err;
+        console.error('[safepay] Stripe refused Vipps; cards only:', err.code || err.message);
+        session = await stripe.checkout.sessions.create(sessionParams(['card']), {
+          idempotencyKey: `${idempotencyKey}:card`,
+          ...onAccount,
+        });
+      }
     } catch (_err) {
       return res.status(503).json({
         error: 'Kunne ikke bekrefte opprettelsen av betalingslenken. Prøv igjen.',
@@ -1556,10 +1669,11 @@ exports.approveAndPayout = async (req, res) => {
       return res.status(400).json({ error: 'Jobben er allerede fullført' });
     }
 
-    const fee = safePayFee(order.agreedPrice);
     const tax = 0;
     const totalCustomer = customerTotal(order);
-    const netProvider = order.agreedPrice - fee;
+    // providerFee is 0 when the customer paid the fee on top (every order since 2026-11-24).
+    const { fee, providerFee } = feeSplit(order.agreedPrice, totalCustomer, feeRuleOf(order));
+    const netProvider = order.agreedPrice - providerFee;
 
     // The order is `completed` from here on, so approving again is refused. If one of
     // these bookkeeping steps (chat, listing, history, review, stats) threw, the request
@@ -1695,7 +1809,7 @@ exports.approveAndPayout = async (req, res) => {
         customerId: order.customerId,
         serviceId: order.serviceId._id,
         grossAmount: order.agreedPrice,
-        platformFee: fee,
+        platformFee: providerFee,
         releaseSource: 'customer_approve',
         releasedBy: userId,
         stripePaymentIntentId: sourcePayment?.stripePaymentIntentId,

@@ -6,6 +6,25 @@ const Review = require('../../models/Review');
 const Notification = require('../../models/Notification');
 const AdminActivity = require('../../models/AdminActivity');
 const SubscriptionV2 = require('../../models/SubscriptionV2');
+const VippsSubscription = require('../../models/VippsSubscription');
+const { getStripeConfiguration } = require('../../config/stripe');
+
+async function activeSubscriptionCount() {
+  let mode = 'live';
+  try {
+    mode = (await getStripeConfiguration()).testMode ? 'test' : 'live';
+  } catch {
+    // Stripe config unreadable: count live, the safe reading for a dashboard.
+  }
+  const [stripe, vipps] = await Promise.all([
+    SubscriptionV2.countDocuments({
+      stripeMode: mode,
+      status: { $in: ['active', 'canceling', 'past_due'] },
+    }),
+    VippsSubscription.countDocuments({ vippsMode: mode, status: { $in: ['active', 'canceling'] } }),
+  ]);
+  return stripe + vipps;
+}
 const {
   asyncHandler,
   sendSuccess,
@@ -112,8 +131,9 @@ const getOverview = asyncHandler(async (req, res) => {
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]),
 
-    // Active Subscription V2 records
-    SubscriptionV2.countDocuments({ status: 'active' }),
+    // Paying subscribers in the current Stripe mode: canceling and past_due still pay, and the
+    // older Vipps subscribers count too. It counted Stripe `active` only, test and live mixed.
+    activeSubscriptionCount(),
 
     // Reviews (total — as "pending moderation" flag — adjust when moderation field exists)
     Review.countDocuments(),

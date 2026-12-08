@@ -140,10 +140,13 @@ beforeEach(() => {
 });
 
 describe('Subscription V2 recovery policy flags and grace tracking', () => {
-  test('all recovery flags default off and reminder schedule is configurable', () => {
-    expect(recoveryEnabled({})).toBe(false);
-    expect(recoveryJobEnabled({})).toBe(false);
-    expect(recoveryEmailsEnabled({})).toBe(false);
+  test('all recovery flags default on, "false" turns each off, reminder schedule is configurable', () => {
+    expect(recoveryEnabled({})).toBe(true);
+    expect(recoveryJobEnabled({})).toBe(true);
+    expect(recoveryEmailsEnabled({})).toBe(true);
+    expect(recoveryEnabled({ SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'false' })).toBe(false);
+    expect(recoveryJobEnabled({ SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'false' })).toBe(false);
+    expect(recoveryEmailsEnabled({ SUBSCRIPTION_V2_RECOVERY_EMAILS_ENABLED: 'false' })).toBe(false);
     expect(reminderSchedule({})).toEqual([
       { kind: 'reminder_day_3', day: 3 },
       { kind: 'reminder_day_6', day: 6 },
@@ -465,6 +468,8 @@ describe('grace-expiry recovery worker', () => {
       env: {
         SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
         SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
       },
       now: () => now,
       SubscriptionModel: Subscription,
@@ -483,6 +488,8 @@ describe('grace-expiry recovery worker', () => {
       env: {
         SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
         SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
       },
       now: () => now,
       SubscriptionModel: Subscription,
@@ -523,6 +530,8 @@ describe('grace-expiry recovery worker', () => {
       env: {
         SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
         SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
       },
       now: () => now,
       SubscriptionModel: Subscription,
@@ -542,6 +551,8 @@ describe('grace-expiry recovery worker', () => {
       env: {
         SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
         SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
       },
       now: () => now,
       SubscriptionModel: Subscription,
@@ -564,6 +575,8 @@ describe('grace-expiry recovery worker', () => {
       env: {
         SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
         SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
+        SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
       },
       now: () => now,
       SubscriptionModel: Subscription,
@@ -586,6 +599,7 @@ describe('grace-expiry recovery worker', () => {
     env: {
       SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
       SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
+      SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
     },
     now: () => now,
     SubscriptionModel: Subscription,
@@ -663,9 +677,15 @@ describe('grace-expiry recovery worker', () => {
     expect(f.stripe.subscriptions.cancel).not.toHaveBeenCalled();
   });
 
-  test('the job performs no Stripe work unless both dedicated flags are enabled', async () => {
+  test('the job performs no Stripe work when either dedicated flag is "false"', async () => {
     const stripeForMode = jest.fn();
-    const result = await cancelExpiredRecoveries({ env: {}, stripeForMode });
+    const result = await cancelExpiredRecoveries({
+      env: {
+        SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'false',
+        SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'false',
+      },
+      stripeForMode,
+    });
     expect(result.skipped).toBe(true);
     expect(stripeForMode).not.toHaveBeenCalled();
   });

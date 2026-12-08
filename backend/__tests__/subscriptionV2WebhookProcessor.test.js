@@ -309,7 +309,8 @@ describe('Subscription V2 webhook processor', () => {
       handled: 'subscription_state_updated',
     });
     expect(f.subscriptionModel.updateOne).toHaveBeenCalledWith(
-      { _id: expect.any(mongoose.Types.ObjectId) },
+      // A finished (canceled/expired) record is never revived (bug 25, 2026-12-02).
+      { _id: expect.any(mongoose.Types.ObjectId), status: { $nin: ['canceled', 'expired'] } },
       {
         $set: expect.objectContaining({
           status: 'active',
@@ -400,7 +401,8 @@ describe('Subscription V2 webhook processor', () => {
       handled: 'subscription_state_updated',
     });
     expect(f.subscriptionModel.updateOne).toHaveBeenCalledWith(
-      { _id: expect.any(mongoose.Types.ObjectId) },
+      // A finished (canceled/expired) record is never revived (bug 25, 2026-12-02).
+      { _id: expect.any(mongoose.Types.ObjectId), status: { $nin: ['canceled', 'expired'] } },
       {
         $set: expect.objectContaining({
           status: 'active',
@@ -608,7 +610,7 @@ describe('Subscription V2 webhook processor', () => {
     );
 
     expect(f.subscriptionModel.updateOne).toHaveBeenCalledWith(
-      { _id: record._id },
+      { _id: record._id, status: { $nin: ['canceled', 'expired'] } },
       {
         $set: expect.objectContaining({
           status: 'active',
@@ -885,5 +887,60 @@ describe('Subscription V2 webhook processor', () => {
       processVerifiedEvent(checkoutEvent(f), 'test', f.stripe, f.overrides)
     ).rejects.toThrow('subscription_event_in_flight');
     expect(f.stripe.subscriptions.retrieve).not.toHaveBeenCalled();
+  });
+});
+
+describe('renewal payment failure notice (in-app + push)', () => {
+  const run = async (attempts) => {
+    const record = {
+      _id: new mongoose.Types.ObjectId(),
+      userId,
+      planId,
+      stripeMode: 'test',
+      stripeSubscriptionId: 'sub_v2',
+      stripeCustomerId: 'cus_v2',
+      status: 'active',
+      paymentRecoveryStatus: 'none',
+      currentPeriodStart: new Date(periodStart * 1000),
+    };
+    const f = fixture({ existingSubscription: record, invoiceStatus: 'open' });
+    f.invoice.billing_reason = 'subscription_cycle';
+    f.subscription.status = 'past_due';
+    f.stripe.invoices.retrieve.mockResolvedValue(f.invoice);
+    f.operationModel.findOneAndUpdate.mockImplementation(async (filter) =>
+      filter.operationId === 'invoice:in_v2' ? { attempts } : f.operation
+    );
+    const notify = jest.fn(async () => null);
+    // Grace flags off (the default): the notice must not depend on them.
+    await processVerifiedEvent(
+      {
+        id: `evt_failed_${attempts}`,
+        type: 'invoice.payment_failed',
+        livemode: false,
+        created: periodEnd,
+        data: { object: f.invoice },
+      },
+      'test',
+      f.stripe,
+      { ...f.overrides, notify, env: {} }
+    );
+    return notify;
+  };
+
+  test('the first failure of an invoice tells the user once, as an always-pushed alert', async () => {
+    const notify = await run(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId,
+        type: 'alert',
+        content: expect.stringContaining('abonnementet'),
+        data: { type: 'subscription_payment_failed' },
+      })
+    );
+  });
+
+  test('a Stripe retry (or a replayed event) of the same invoice sends nothing more', async () => {
+    expect(await run(2)).not.toHaveBeenCalled();
   });
 });

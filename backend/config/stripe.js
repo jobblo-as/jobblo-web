@@ -65,6 +65,13 @@ function getStripeConfigurationForMode(testMode) {
   const webhookSecret = (
     testMode ? process.env.STRIPE_TEST_WEBHOOK_SECRET : process.env.STRIPE_WEBHOOK_SECRET
   )?.trim();
+  // The Connect endpoint's own secret: events on providers' accounts (direct charges, point 2)
+  // are signed by a second endpoint registered for "connected accounts".
+  const connectWebhookSecret = (
+    testMode
+      ? process.env.STRIPE_TEST_CONNECT_WEBHOOK_SECRET
+      : process.env.STRIPE_CONNECT_WEBHOOK_SECRET
+  )?.trim();
   const expectedPrefix = testMode ? /^(?:sk|rk)_test_.+/ : /^(?:sk|rk)_live_.+/;
   const keyModeValid = Boolean(secretKey && expectedPrefix.test(secretKey));
 
@@ -75,6 +82,9 @@ function getStripeConfigurationForMode(testMode) {
     webhookSecret: webhookSecret || null,
     keyModeValid,
     webhookSecretValid: Boolean(webhookSecret && /^whsec_.+/.test(webhookSecret)),
+    connectWebhookSecret: /^whsec_.+/.test(connectWebhookSecret || '')
+      ? connectWebhookSecret
+      : null,
     fingerprint:
       secretKey && webhookSecret
         ? crypto
@@ -83,15 +93,6 @@ function getStripeConfigurationForMode(testMode) {
             .digest('hex')
         : null,
   };
-}
-
-/**
- * Signing secret for the currently selected mode. The webhook itself does not use
- * this: it verifies against both modes' secrets (getStripeConfigurationForMode) and
- * processes each event with the client of the event's own livemode.
- */
-async function getStripeWebhookSecret() {
-  return (await getStripeConfiguration()).webhookSecret;
 }
 
 function secretKeyForMode(testMode) {
@@ -185,7 +186,6 @@ module.exports = {
   getStripeForMode,
   getStripeConfiguration,
   getStripeConfigurationForMode,
-  getStripeWebhookSecret,
   getStripeModeReport,
   isTestMode,
   parseBool,
