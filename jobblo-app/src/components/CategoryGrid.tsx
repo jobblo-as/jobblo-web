@@ -72,7 +72,7 @@ export function CategoryGrid({ categories, selected, onSelect }: CategoryGridPro
                   <Icon size={24} color={active ? '#FFFFFF' : TC.brandText} strokeWidth={1.75} />
                 </View>
                 <Text
-                  className={`mt-1.5 text-center ${narrow ? 'text-[0.75rem]' : 'text-[0.8125rem]'} leading-4 ${active ? 'font-semibold text-brand-text' : 'text-ink'}`}
+                  className={`mt-1.5 text-center text-[0.8125rem] leading-4 ${active ? 'font-semibold text-brand-text' : 'text-ink'}`}
                   numberOfLines={2}
                   adjustsFontSizeToFit
                   minimumFontScale={0.85}

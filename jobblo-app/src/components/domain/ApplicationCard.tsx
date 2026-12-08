@@ -17,6 +17,7 @@ import { ApplicationFlowSteps } from './ApplicationFlowSteps';
 import { orderStatusLabel } from '../../constants/orderStatus';
 import { ApplicationStatusBadge } from './ApplicationStatusBadge';
 import { TC, tc } from '../../theme/colors';
+import { nok } from '../../utils/money';
 import { GlassFill, useGlass } from '../ui/GlassButton';
 import { badgeText } from '../../utils/badgeText';
 
@@ -30,8 +31,9 @@ const ORDER_STATUS: Record<
   ready_for_review: { label: 'Til godkjenning', tone: 'quiet' },
   completed: { label: 'Fullført', tone: 'closed' },
   disputed: { label: 'Tvist', tone: 'action' },
-  refunded: { label: 'Refundert', tone: 'closed' },
   cancelled: { label: 'Kansellert', tone: 'closed' },
+  // `refunded` is a paymentStatus, never an order status; `accepted` (a direct hire) is one.
+  accepted: { label: 'Avtalt uten SafePay', tone: 'moving' },
 };
 
 const STATUS_TONE = {
@@ -87,8 +89,14 @@ export function ApplicationCard({
   const glass = useGlass(12);
   const service = application.service;
   const status = application.status;
-  const badgeStatus =
-    status === 'pending' ? 'pending' : status === 'accepted' ? 'accepted' : 'declined';
+  const badgeStatus = application.withdrawnAt
+    ? 'withdrawn'
+    : status === 'accepted'
+      ? 'accepted'
+      : status === 'declined'
+        ? 'declined'
+        : // Only an actual decline reads "Avslått"; anything else is still waiting.
+          'pending';
   const orderStatus = application.order?.status ?? null;
   const orderStatusLabel = getOrderStatusLabel(orderStatus);
   const orderStatusTone = getOrderStatusTone(orderStatus);
@@ -97,7 +105,12 @@ export function ApplicationCard({
     typeof application.order?._id === 'string' && application.order._id.trim()
       ? application.order._id.trim()
       : null;
-  const price = application.order?.agreedPrice ?? service?.price;
+  const price =
+    application.order?.agreedPrice != null
+      ? nok(application.order, 'agreedPrice')
+      : service?.price != null
+        ? nok(service, 'price')
+        : undefined;
   const showAgreedPrice =
     application.order?.agreedPrice != null && application.order.agreedPrice !== service?.price;
   const hasOrder = !!orderId;
@@ -226,8 +239,10 @@ export function ApplicationCard({
           </Pressable>
         ) : null}
 
+        {/* A disputed order had no action at all; it opens the order, where the dispute is. */}
         {(application.order?.status === 'ready_for_review' ||
-          application.order?.status === 'completed') &&
+          application.order?.status === 'completed' ||
+          application.order?.status === 'disputed') &&
         orderId ? (
           <Pressable
             onPress={() => onOrder?.(application.order?._id)}

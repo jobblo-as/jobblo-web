@@ -2,7 +2,8 @@ import React from 'react';
 import { Check } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
-import { safePayFee, safePayNetToProvider } from '../../utils/safePayFee';
+import { safePayFee, safePayCustomerTotal } from '../../utils/safePayFee';
+import { usePublicSettings } from '../../hooks/usePublicSettings';
 import { TC } from '../../theme/colors';
 
 const STEPS = ['Velg søker', 'Kontrakt og betaling', 'Jobb utføres', 'Godkjenn og utbetal'];
@@ -113,7 +114,8 @@ export function SafePayProgressSteps({
 
 export function getApplicantProgressStep(status?: string) {
   if (status === 'awaiting_payment') return 2;
-  if (status === 'paid' || status === 'in_progress') return 3;
+  // A dispute needs a paid order: it stays at the paid step (it fell back to step 1).
+  if (status === 'paid' || status === 'in_progress' || status === 'disputed') return 3;
   if (status === 'ready_for_review' || status === 'completed') return 4;
   return 1;
 }
@@ -185,6 +187,7 @@ export function ApplicantNextSteps({
 }
 
 export function SafePayInfoCard({ price }: { price: number }) {
+  const { SAFEPAY_FEE_PERCENT: feePercent, SAFEPAY_FEE_MIN_NOK: feeMin } = usePublicSettings();
   return (
     <View className="rounded-2xl bg-surface p-5">
       <Text className="text-[0.8125rem] font-medium text-ink">SafePay beskytter deg</Text>
@@ -200,14 +203,22 @@ export function SafePayInfoCard({ price }: { price: number }) {
           <Text className="text-[0.8125rem] font-semibold text-ink">{price} kr</Text>
         </View>
         <View className="flex-row justify-between">
-          <Text className="text-[0.8125rem] text-muted">SafePay-gebyr (3%):</Text>
-          <Text className="text-[0.8125rem] font-semibold text-ink">{safePayFee(price)} kr</Text>
+          <Text className="text-[0.8125rem] text-muted">
+            SafePay-gebyr ({feePercent.toLocaleString('nb-NO')} %, min. {feeMin} kr, inkl. mva):
+          </Text>
+          <Text className="text-[0.8125rem] font-semibold text-ink">
+            {safePayFee(price, feePercent, feeMin)} kr
+          </Text>
+        </View>
+        <View className="flex-row justify-between">
+          <Text className="text-[0.8125rem] text-muted">Du betaler:</Text>
+          <Text className="text-[0.8125rem] font-semibold text-ink">
+            {safePayCustomerTotal(price, feePercent, feeMin)} kr
+          </Text>
         </View>
         <View className="flex-row justify-between">
           <Text className="text-[0.8125rem] text-muted">Utbetalt til søker:</Text>
-          <Text className="text-[0.8125rem] font-semibold text-brand-text">
-            {safePayNetToProvider(price)} kr
-          </Text>
+          <Text className="text-[0.8125rem] font-semibold text-brand-text">{price} kr</Text>
         </View>
       </View>
     </View>

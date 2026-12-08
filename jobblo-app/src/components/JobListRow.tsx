@@ -60,11 +60,16 @@ export function JobListRow({ job }: { job: Job }) {
               {place}
             </Text>
           </View>
-          <Text className="text-[0.8125rem] text-muted">·</Text>
-          <View className="flex-row items-center gap-1">
-            <ShieldCheck size={13} color={TC.brandText} strokeWidth={2.2} />
-            <Text className="text-[0.8125rem] font-medium text-brand-text">SafePay</Text>
-          </View>
+          {/* Only when the job uses SafePay: the owner may have chosen direct payment. */}
+          {job.safePayPreferred !== false ? (
+            <>
+              <Text className="text-[0.8125rem] text-muted">·</Text>
+              <View className="flex-row items-center gap-1">
+                <ShieldCheck size={13} color={TC.brandText} strokeWidth={2.2} />
+                <Text className="text-[0.8125rem] font-medium text-brand-text">SafePay</Text>
+              </View>
+            </>
+          ) : null}
         </View>
       </View>
 

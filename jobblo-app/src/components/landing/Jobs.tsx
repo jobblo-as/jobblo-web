@@ -139,22 +139,27 @@ export function Jobs() {
                     gap: 12,
                   }}
                 >
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      backgroundColor: TC.tint,
-                      borderRadius: 999,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                    }}
-                  >
-                    <ShieldCheck size={12} color={TC.brandText} />
-                    <Text style={{ color: TC.brandText, fontSize: 13, fontWeight: '700' }}>
-                      SafePay
-                    </Text>
-                  </View>
+                  {job.safePayPreferred !== false ? (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        backgroundColor: TC.tint,
+                        borderRadius: 999,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                      }}
+                    >
+                      <ShieldCheck size={12} color={TC.brandText} />
+                      <Text style={{ color: TC.brandText, fontSize: 13, fontWeight: '700' }}>
+                        SafePay
+                      </Text>
+                    </View>
+                  ) : (
+                    // Keeps the time on the right (space-between).
+                    <View />
+                  )}
                   <Text style={{ color: tc('#63665F', 'muted'), fontSize: 13 }}>
                     {index < 2 ? 'Nå' : 'Ny'}
                   </Text>

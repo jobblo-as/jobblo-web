@@ -29,7 +29,7 @@ export function CTABand() {
           Klar til å komme i gang?
         </Text>
         <Text style={{ color: 'rgba(255,255,255,0.75)', fontSize: 16, lineHeight: 22 }}>
-          Gratis å registrere seg — ingen abonnement nødvendig.
+          Gratis å registrere seg.
         </Text>
 
         <View style={{ gap: 10 }}>

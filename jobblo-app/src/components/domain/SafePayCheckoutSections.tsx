@@ -11,6 +11,7 @@ import { Button } from '../ui/Button';
 import { PartyContact } from './PartyContact';
 import { fullAddress } from '../../utils/address';
 import { TC, tc } from '../../theme/colors';
+import { nok } from '../../utils/money';
 
 function nameOf(party: SafePayOrder['customerId']) {
   return `${party?.name ?? 'Ukjent'} ${party?.lastName ?? ''}`.trim();
@@ -54,7 +55,7 @@ function Party({
         )}
       </View>
       <View className="min-w-0 flex-1">
-        <Text className="text-[0.75rem] font-medium text-muted">{role}</Text>
+        <Text className="text-[0.8125rem] font-medium text-muted">{role}</Text>
         <Text className="mt-0.5 text-[0.9375rem] font-semibold text-ink" numberOfLines={1}>
           {name}
         </Text>
@@ -89,7 +90,7 @@ export function SafePayPartiesCard({ order }: { order: SafePayOrder }) {
         <View className="h-2.5 w-px bg-line-strong" />
         <View className="flex-row items-center gap-1.5 rounded-full bg-tint px-3 py-1">
           <ShieldCheck size={14} color={TC.brandText} />
-          <Text className="text-[0.75rem] font-semibold text-brand-text">Trygt via SafePay</Text>
+          <Text className="text-[0.8125rem] font-semibold text-brand-text">Trygt via SafePay</Text>
         </View>
         <View className="h-2.5 w-px bg-line-strong" />
       </View>
@@ -166,7 +167,7 @@ export function DigitalContractCard({
         {duration ? <Row label="Estimert tid" value={duration} /> : null}
         <Row
           label="Oppdragsbeløp"
-          value={`${calculation.basePrice.toLocaleString('nb-NO')} kr`}
+          value={`${nok(calculation, 'basePrice').toLocaleString('nb-NO')} kr`}
           strong
         />
         <Row label="Betalingsmetode" value="SafePay — holdes til godkjenning" />
@@ -187,6 +188,7 @@ export function SafePayPaymentCard({
   onPay,
   isPending,
   startDeadline,
+  paymentMethods,
   paidAction,
 }: {
   calculation: SafePayCalculation;
@@ -196,9 +198,12 @@ export function SafePayPaymentCard({
   isPending: boolean;
   /** The auto-refund promise shown before paying (same sentence as the web checkout). */
   startDeadline?: SafePayStartDeadline | null;
+  /** From the checkout details: Vipps is named only when the server offers it. */
+  paymentMethods?: string[];
   /** Shown once paid, e.g. "Se status på oppdraget". */
   paidAction?: { label: string; onPress: () => void };
 }) {
+  const withVipps = !!paymentMethods?.includes('vipps');
   const deadlineText = startDeadline
     ? startDeadline.testMinutes
       ? `${startDeadline.testMinutes} minutter`
@@ -210,27 +215,43 @@ export function SafePayPaymentCard({
         <CreditCard size={16} color={TC.brandText} />
         <Text className="text-[0.9375rem] font-semibold text-ink">Betaling</Text>
       </View>
-      <Row label="Oppdragsbeløp" value={`${calculation.basePrice.toLocaleString('nb-NO')} kr`} />
-      {/* The 3 % comes out of the provider's payout; only an order charged under the old rule
-          (fee on top, kept in its checkout snapshot) still shows it here. */}
-      {calculation.total > calculation.basePrice ? (
-        <Row
-          label="SafePay-gebyr (3 %)"
-          value={`${(calculation.total - calculation.basePrice).toLocaleString('nb-NO')} kr`}
-        />
+      <Row
+        label="Oppdragsbeløp"
+        value={`${nok(calculation, 'basePrice').toLocaleString('nb-NO')} kr`}
+      />
+      {/* The customer pays the fee on top (from the server's checkout total): a percent with a
+          floor, VAT included. Orders charged before 2026-11-24 paid the price only and had it
+          taken from the payout (note below). */}
+      {nok(calculation, 'total') > nok(calculation, 'basePrice') ? (
+        <>
+          <Row
+            label="SafePay-gebyr (inkl. mva)"
+            value={`${(nok(calculation, 'total') - nok(calculation, 'basePrice')).toLocaleString('nb-NO')} kr`}
+          />
+          {nok(calculation, 'feeVat') > 0 ? (
+            <Text className="-mt-1 text-right text-[0.8125rem] text-muted">
+              herav mva{' '}
+              {nok(calculation, 'feeVat').toLocaleString('nb-NO', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}{' '}
+              kr
+            </Text>
+          ) : null}
+        </>
       ) : null}
       <View className="flex-row items-baseline justify-between gap-3 pt-3">
         <Text className="text-[0.9375rem] font-semibold text-ink">
           {isPaid ? 'Betalt' : 'Totalt å betale nå'}
         </Text>
         <Text className="text-[1.25rem] font-bold text-ink">
-          {calculation.total.toLocaleString('nb-NO')} kr
+          {nok(calculation, 'total').toLocaleString('nb-NO')} kr
         </Text>
       </View>
-      {calculation.total <= calculation.basePrice ? (
+      {nok(calculation, 'total') <= nok(calculation, 'basePrice') ? (
         <Text className="mt-2 text-[0.8125rem] text-muted">
           Du betaler ikke noe ekstra. SafePay-gebyret på 3 % (
-          {calculation.fee.toLocaleString('nb-NO')} kr) trekkes fra utbetalingen til{' '}
+          {nok(calculation, 'fee').toLocaleString('nb-NO')} kr) trekkes fra utbetalingen til{' '}
           {providerName ?? 'oppdragstakeren'}.
         </Text>
       ) : null}
@@ -241,7 +262,16 @@ export function SafePayPaymentCard({
               <CreditCard size={16} color={tc('#63665F', 'muted')} />
             </View>
             <View className="min-w-0 flex-1">
-              <Text className="text-[0.875rem] font-semibold text-ink">Kort</Text>
+              <Text className="text-[0.875rem] font-semibold text-ink">
+                {withVipps ? 'Kort eller Vipps' : 'Kort'}
+              </Text>
+              {/* Who needs what (Abdi's payments task 1): the customer needs no Stripe account.
+                  The checkout takes cards only (no Vipps in SafePay); Apple Pay and Google Pay
+                  show in Stripe's checkout where they are switched on. */}
+              <Text className="text-[0.8125rem] text-ink">
+                Du trenger ikke Stripe-konto. Betal med kort{withVipps ? ' eller Vipps' : ''}, eller
+                Apple Pay og Google Pay der det er tilgjengelig.
+              </Text>
               <Text className="text-[0.8125rem] text-muted">
                 Du fullfører betalingen sikkert hos Stripe i neste steg.
               </Text>
@@ -250,12 +280,12 @@ export function SafePayPaymentCard({
           <View className="mt-4 flex-row gap-3 rounded-2xl bg-tint p-4">
             <Lock size={16} color={TC.brand} />
             <Text className="flex-1 text-[0.8125rem] leading-relaxed text-brand-text">
-              {calculation.total.toLocaleString('nb-NO')} kr trekkes nå, men{' '}
+              {nok(calculation, 'total').toLocaleString('nb-NO')} kr trekkes nå, men{' '}
               {providerName ?? 'oppdragstakeren'} mottar{' '}
-              {calculation.providerNet.toLocaleString('nb-NO')} kr først når du har godkjent jobben.
-              Er du ikke fornøyd, kan du opprette en tvist.
+              {nok(calculation, 'providerNet').toLocaleString('nb-NO')} kr først når du har godkjent
+              jobben. Er du ikke fornøyd, kan du opprette en tvist.
               {deadlineText
-                ? `\n\nStarter ikke ${providerName ?? 'oppdragstakeren'} oppdraget innen ${deadlineText} etter betaling, kanselleres det automatisk og du får hele beløpet (${calculation.total.toLocaleString('nb-NO')} kr) refundert.`
+                ? `\n\nStarter ikke ${providerName ?? 'oppdragstakeren'} oppdraget innen ${deadlineText} etter betaling, kanselleres det automatisk og du får hele beløpet (${nok(calculation, 'total').toLocaleString('nb-NO')} kr) refundert.`
                 : ''}
             </Text>
           </View>
@@ -272,7 +302,7 @@ export function SafePayPaymentCard({
             label={
               isPending
                 ? 'Sender deg til Stripe…'
-                : `Bekreft og betal ${calculation.total.toLocaleString('nb-NO')} kr`
+                : `Bekreft og betal ${nok(calculation, 'total').toLocaleString('nb-NO')} kr`
             }
             onPress={onPay}
             disabled={isPending}
@@ -291,11 +321,14 @@ export function SafePayPaymentCard({
 
 /** Same texts as the web ContractViewModal's cancellation section. */
 export function SafePayCancelledCard({ order, total }: { order: SafePayOrder; total: number }) {
-  const reason = ['provider_stripe_connect_timeout', 'provider_no_start_deadline'].includes(
-    order.cancellationReason ?? ''
-  )
-    ? 'Oppdragstakeren startet ikke oppdraget innen fristen.'
-    : order.cancellationReason || 'Oppdraget er kansellert.';
+  const declined = order.status === 'declined';
+  const reason = declined
+    ? 'Avtalen ble avslått og kan ikke betales.'
+    : ['provider_stripe_connect_timeout', 'provider_no_start_deadline'].includes(
+          order.cancellationReason ?? ''
+        )
+      ? 'Oppdragstakeren startet ikke oppdraget innen fristen.'
+      : order.cancellationReason || 'Oppdraget er kansellert.';
   const refund =
     order.paymentStatus === 'refunded'
       ? `Full refusjon (${total.toLocaleString('nb-NO')} kr) er bekreftet. Det kan ta 1–2 virkedager før pengene vises på kontoen din.`
@@ -307,7 +340,7 @@ export function SafePayCancelledCard({ order, total }: { order: SafePayOrder; to
   return (
     <View className="rounded-3xl border border-[#F1D9D5] bg-danger-tint p-5">
       <Text className="text-[0.8125rem] font-semibold uppercase tracking-[0.12em] text-danger">
-        Kansellert
+        {declined ? 'Avslått' : 'Kansellert'}
       </Text>
       <Text className="mt-2 text-[0.9375rem] font-semibold text-ink">{reason}</Text>
       {refund ? (

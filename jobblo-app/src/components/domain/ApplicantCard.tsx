@@ -42,7 +42,8 @@ function appliedLabel(value: string) {
   return `Søkte ${formatDate(value)}`;
 }
 
-function statusLabel(status: string) {
+function statusLabel(status: string, withdrawnAt?: string | null) {
+  if (withdrawnAt) return 'Trukket'; // the applicant withdrew it themselves
   if (status === 'accepted') return 'Valgt';
   if (status === 'declined') return 'Avslått';
   return 'Venter på svar';
@@ -50,6 +51,7 @@ function statusLabel(status: string) {
 
 function activeOrderLabel(order: ActiveApplicantOrder | null) {
   if (!order) return 'Velg og start SafePay';
+  if (order.paymentMethod === 'direct') return 'Avtalt uten SafePay';
   if (order.status === 'awaiting_payment') return 'Gå til betaling';
   if (order.status === 'paid' || order.status === 'in_progress') return 'Betalt';
   if (order.status === 'ready_for_review' || order.status === 'completed') return 'Se godkjenning';
@@ -69,7 +71,10 @@ export function ApplicantCard({
   onArchive,
   onDecline,
   onSelect,
+  onSelectDirect,
   onChat,
+  isRenovation = false,
+  safePayLimitNote = null,
 }: {
   application: ApplicantApplication;
   activeOrder: ActiveApplicantOrder | null;
@@ -84,7 +89,13 @@ export function ApplicantCard({
   onArchive: (requestId: string) => void;
   onDecline: (requestId: string) => void;
   onSelect: (application: ApplicantApplication) => void;
+  /** "Velg uten SafePay": hire this applicant without SafePay. */
+  onSelectDirect?: (application: ApplicantApplication) => void;
   onChat: (applicantId: string) => void;
+  /** A renovation project: the button leads to the offers and the contract instead. */
+  isRenovation?: boolean;
+  /** Set when the price is above the SafePay limit: shown, and the SafePay award is off. */
+  safePayLimitNote?: string | null;
 }) {
   const { applicant } = application;
   // "0 · 0 anmeldelser" and "—★" read as a bad score; a new applicant has none yet.
@@ -93,13 +104,17 @@ export function ApplicantCard({
   // so a declined one gets no "Velg og start SafePay" — pressing it was a 400. When the job
   // has an ended order, the button opens its last step instead (handleSelect).
   const declined = !activeOrder && application.status === 'declined';
+  // A new SafePay award above the limit: the server refuses it, so say so and leave the direct hire.
+  const overLimit = !activeOrder && !declined && !isRenovation && Boolean(safePayLimitNote);
   const actionLabel = declined
     ? lastOrder
       ? 'Søknaden er avslått · Se status'
       : 'Søknaden er avslått'
     : isSelecting
       ? 'Starter…'
-      : activeOrderLabel(activeOrder);
+      : isRenovation && !activeOrder
+        ? 'Gå til tilbud og avtale'
+        : activeOrderLabel(activeOrder);
 
   return (
     <View
@@ -133,7 +148,7 @@ export function ApplicantCard({
             {applicant.verified ? <ShieldCheck size={15} color={TC.brandText} /> : null}
             {isTop ? (
               <View className="rounded-full bg-brand px-2 py-0.5">
-                <Text className="text-[0.75rem] font-semibold text-white">Topp</Text>
+                <Text className="text-[0.8125rem] font-semibold text-white">Topp</Text>
               </View>
             ) : null}
           </View>
@@ -163,8 +178,8 @@ export function ApplicantCard({
         </View>
 
         <View className="self-start rounded-full bg-surface-2 px-2.5 py-1">
-          <Text className="text-[0.75rem] font-semibold text-muted">
-            {statusLabel(application.status)}
+          <Text className="text-[0.8125rem] font-semibold text-muted">
+            {statusLabel(application.status, application.withdrawnAt)}
           </Text>
         </View>
       </View>
@@ -178,11 +193,13 @@ export function ApplicantCard({
         ].map((stat) => (
           <View key={stat.label} className="flex-1 items-center rounded-xl bg-surface-2 py-2.5">
             <Text className="text-[1rem] font-semibold text-ink">{stat.value}</Text>
-            <Text className="mt-0.5 text-[0.75rem] text-muted">{stat.label}</Text>
+            <Text className="mt-0.5 text-[0.8125rem] text-muted">{stat.label}</Text>
           </View>
         ))}
       </View>
-      <Text className="mt-2 text-[0.75rem] text-subtle">{appliedLabel(application.appliedAt)}</Text>
+      <Text className="mt-2 text-[0.8125rem] text-muted">
+        {appliedLabel(application.appliedAt)}
+      </Text>
 
       <View className="mt-3 flex-row gap-2">
         {[
@@ -225,27 +242,31 @@ export function ApplicantCard({
             onPress: () => onDecline(application._id),
             icon: <X size={16} color={TC.dangerSolid} />,
           },
-        ].map((action) => (
-          <Pressable
-            key={action.key}
-            onPress={action.onPress}
-            accessibilityRole="button"
-            accessibilityLabel={action.a11y}
-            accessibilityState={{ selected: action.active }}
-            className={[
-              'flex-1 items-center gap-1 rounded-xl py-2',
-              action.active ? 'bg-tint' : action.danger ? 'bg-danger-tint' : 'bg-surface-2',
-            ].join(' ')}
-          >
-            {action.icon}
-            <Text
-              numberOfLines={1}
-              className={`text-[0.6875rem] font-medium ${action.danger ? 'text-danger' : action.active ? 'text-brand-text' : 'text-muted'}`}
+        ]
+          // Only an open application can be declined: the contracted one is `accepted` (the
+          // server answers 409 applicant_has_active_order) and a declined one is done.
+          .filter((action) => action.key !== 'decline' || application.status === 'pending')
+          .map((action) => (
+            <Pressable
+              key={action.key}
+              onPress={action.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={action.a11y}
+              accessibilityState={{ selected: action.active }}
+              className={[
+                'flex-1 items-center gap-1 rounded-xl py-2',
+                action.active ? 'bg-tint' : action.danger ? 'bg-danger-tint' : 'bg-surface-2',
+              ].join(' ')}
             >
-              {action.label}
-            </Text>
-          </Pressable>
-        ))}
+              {action.icon}
+              <Text
+                numberOfLines={1}
+                className={`text-[0.8125rem] font-medium ${action.danger ? 'text-danger' : action.active ? 'text-brand-text' : 'text-muted'}`}
+              >
+                {action.label}
+              </Text>
+            </Pressable>
+          ))}
       </View>
 
       {application.message ? (
@@ -261,13 +282,37 @@ export function ApplicantCard({
       ) : null}
 
       <View className="mt-4 gap-2">
+        {application.providerWantsSafePay && !activeOrder ? (
+          <Text className="self-start rounded-full bg-tint px-3 py-1 text-[0.8125rem] font-semibold text-brand-text">
+            Ønsker SafePay
+          </Text>
+        ) : null}
+        {overLimit ? (
+          <Text testID="safepay-limit-note" className="text-[0.8125rem] leading-5 text-warn">
+            {safePayLimitNote}
+          </Text>
+        ) : null}
         <Button
           label={actionLabel}
           onPress={() => onSelect(application)}
-          disabled={isSelecting || (declined && !lastOrder)}
+          disabled={
+            isSelecting ||
+            overLimit ||
+            (declined && !lastOrder) ||
+            activeOrder?.paymentMethod === 'direct'
+          }
           icon={<Check size={16} color="#FFFFFF" />}
           fullWidth
         />
+        {!activeOrder && !declined && onSelectDirect ? (
+          <Button
+            label="Velg uten SafePay"
+            onPress={() => onSelectDirect(application)}
+            disabled={isSelecting}
+            variant="secondary"
+            fullWidth
+          />
+        ) : null}
         <Button
           label={isStartingChat ? 'Åpner melding…' : 'Send melding'}
           onPress={() => onChat(applicant._id)}
