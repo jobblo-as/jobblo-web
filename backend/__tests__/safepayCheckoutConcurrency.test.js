@@ -550,7 +550,7 @@ describe('SafePay checkout reservations', () => {
         _id: ORDER_ID,
         checkoutSessionId: 'PENDING_attempt_123',
         checkoutAttemptId: 'attempt_123',
-        checkoutAmountMinor: 100000,
+        checkoutAmountMinor: 103000,
         checkoutCurrency: 'nok',
         checkoutMode: 'test',
         checkoutCustomerId: 'cus_test_123',
@@ -589,7 +589,8 @@ describe('SafePay checkout reservations', () => {
       orderId: ORDER_ID,
     });
     expect(params.payment_intent_data).toMatchObject({
-      description: 'SafePay | Job: Design mockup | Job ID: 507f1f77bcf86cd799439014',
+      description:
+        'SafePay | Job: Design mockup | Inkl. SafePay-gebyr (inkl. mva) | Job ID: 507f1f77bcf86cd799439014',
       metadata: {
         type: 'safepay_payment',
         jobId: '507f1f77bcf86cd799439014',
@@ -598,10 +599,11 @@ describe('SafePay checkout reservations', () => {
       },
     });
     expect(params.line_items[0].price_data).toMatchObject({
-      unit_amount: 100000,
+      unit_amount: 103000,
       product_data: {
         name: 'SafePay: Design mockup',
-        description: 'SafePay | Job: Design mockup | Job ID: 507f1f77bcf86cd799439014',
+        description:
+          'SafePay | Job: Design mockup | Inkl. SafePay-gebyr (inkl. mva) | Job ID: 507f1f77bcf86cd799439014',
       },
     });
     expect(res.statusCode).toBe(200);
@@ -636,7 +638,7 @@ describe('SafePay checkout reservations', () => {
         _id: ORDER_ID,
         checkoutSessionId: 'PENDING_attempt_long_title',
         checkoutAttemptId: 'attempt_long_title',
-        checkoutAmountMinor: 100000,
+        checkoutAmountMinor: 103000,
         checkoutCurrency: 'nok',
         checkoutMode: 'test',
         checkoutCustomerId: 'cus_test_123',

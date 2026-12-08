@@ -46,9 +46,9 @@ describe('legacy subscription endpoints', () => {
     expect(response.body.code).toBe(code);
   });
 
-  it('keeps the V2 checkout route disabled unless its server-side flag is enabled', async () => {
+  it('keeps the V2 checkout route disabled when its server-side flag is "false"', async () => {
     const previous = process.env.SUBSCRIPTION_V2_CHECKOUT_ENABLED;
-    delete process.env.SUBSCRIPTION_V2_CHECKOUT_ENABLED;
+    process.env.SUBSCRIPTION_V2_CHECKOUT_ENABLED = 'false';
     try {
       const response = await request(app).post('/api/stripe/v2/create-checkout-session');
       expect(response.status).toBe(503);
@@ -62,9 +62,9 @@ describe('legacy subscription endpoints', () => {
     }
   });
 
-  it('keeps V2 management endpoints disabled unless their server-side flag is enabled', async () => {
+  it('keeps V2 management endpoints disabled when their server-side flag is "false"', async () => {
     const previous = process.env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED;
-    delete process.env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED;
+    process.env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED = 'false';
     try {
       const responses = await Promise.all([
         request(app).get('/api/stripe/v2/subscription'),
@@ -86,9 +86,9 @@ describe('legacy subscription endpoints', () => {
     }
   });
 
-  it('keeps V2 entitlements disabled unless their server-side flag is enabled', async () => {
+  it('keeps V2 entitlements disabled when their server-side flag is "false"', async () => {
     const previous = process.env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED;
-    delete process.env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED;
+    process.env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED = 'false';
     try {
       const response = await request(app).get('/api/stripe/v2/entitlements');
       expect(response.status).toBe(503);

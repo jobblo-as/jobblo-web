@@ -1,3 +1,6 @@
+jest.mock('../services/order/releaseListing', () => ({
+  releaseListingAfterCancel: jest.fn(async () => true),
+}));
 jest.mock('../models/Order', () => ({ findById: jest.fn() }));
 jest.mock('../models/Payment', () => ({ findOne: jest.fn() }));
 jest.mock('../models/Payout', () => ({
@@ -29,6 +32,7 @@ jest.mock('../services/stripe/financialOperations', () => ({
 }));
 jest.mock('../services/admin/activityService', () => ({ logActivity: jest.fn() }));
 
+const { releaseListingAfterCancel } = require('../services/order/releaseListing');
 const Order = require('../models/Order');
 const Payment = require('../models/Payment');
 const Payout = require('../models/Payout');
@@ -362,6 +366,10 @@ describe('final review: chargeback close paths', () => {
       Payout.updateOne = jest.fn().mockResolvedValue({ matchedCount: 1 });
       Payment.updateOne = jest.fn().mockResolvedValue({});
       Order.updateOne = jest.fn().mockResolvedValue({});
+      // The cancel returns the order now, so its listing can be released (bug 21).
+      Order.findOneAndUpdate = jest
+        .fn()
+        .mockResolvedValue({ _id: 'order_1', serviceId: 'service_1', status: 'cancelled' });
       stripe.charges.retrieve.mockResolvedValue({
         id: 'ch_test_1',
         payment_intent: 'pi_test_1',
@@ -393,7 +401,10 @@ describe('final review: chargeback close paths', () => {
         { _id: 'payment_1' },
         { $set: { status: 'refunded' } }
       );
-      expect(Order.updateOne.mock.calls[0][1].$set).toEqual({
+      expect(releaseListingAfterCancel).toHaveBeenCalledWith(
+        expect.objectContaining({ _id: 'order_1' })
+      );
+      expect(Order.findOneAndUpdate.mock.calls[0][1].$set).toEqual({
         status: 'cancelled',
         paymentStatus: 'refunded',
       });
@@ -453,7 +464,7 @@ describe('final review: chargeback close paths', () => {
       const res = await close();
       expect(res.statusCode).toBe(409);
       expect(res.body.code).toBe(code);
-      expect(Order.updateOne).not.toHaveBeenCalled();
+      expect(Order.findOneAndUpdate).not.toHaveBeenCalled();
       expect(StripePaymentIncident.updateMany).not.toHaveBeenCalled();
     });
   });

@@ -4,6 +4,9 @@
  * replays never re-run side effects, and a genuine failure stays retryable.
  */
 
+jest.mock('../services/stripeConnectReadiness', () => ({
+  syncConnectAccountFromStripe: jest.fn(async () => true),
+}));
 jest.mock('../config/stripe', () => ({
   getStripeConfigurationForMode: jest.fn(),
   getStripeForMode: jest.fn(),
@@ -126,7 +129,8 @@ describe('signature verification', () => {
     const payload = JSON.stringify({
       id: 'evt_signed_fixture',
       object: 'event',
-      type: 'account.updated',
+      // An event the dispatcher does not act on (account.updated is handled since bug 20).
+      type: 'customer.created',
       livemode: false,
       data: { object: { id: 'acct_test' } },
     });
@@ -408,7 +412,9 @@ describe('routing by session type', () => {
 
     await stripeWebhook(makeReq(), makeRes());
 
-    expect(confirmPaidSession).toHaveBeenCalledWith(paidSafePaySession, null);
+    expect(confirmPaidSession).toHaveBeenCalledWith(paidSafePaySession, null, {
+      eventAccount: null,
+    });
   });
 
   it('ignores a completed session that was never actually paid', async () => {
@@ -613,5 +619,145 @@ describe('SafePay event routing', () => {
 
     expect(ledger.claimEvent).not.toHaveBeenCalled();
     expect(res.body).toEqual(expect.objectContaining({ ignored: true }));
+  });
+});
+
+// Bug 20 (2026-12-02): a provider's Connect account changes reach the cached status.
+it('account.updated refreshes the cached Connect status of the account owner', async () => {
+  const { handleEvent } = require('../services/stripe/webhookDispatcher');
+  const { syncConnectAccountFromStripe } = require('../services/stripeConnectReadiness');
+  const outcome = await handleEvent({
+    id: 'evt_acct',
+    type: 'account.updated',
+    livemode: false,
+    data: { object: { id: 'acct_1' } },
+  });
+  expect(syncConnectAccountFromStripe).toHaveBeenCalledWith('acct_1', false);
+  expect(outcome).toEqual({ handled: 'connect_account_synced' });
+});
+
+// Promotion paid with Stripe (2026-12-07): its Checkout events go to the promotion service only.
+it.each(['checkout.session.completed', 'checkout.session.expired'])(
+  '%s for a promotion goes to the promotion service, never to SafePay',
+  async (type) => {
+    const promotion = require('../services/promotion/promotion');
+    const spy = jest
+      .spyOn(promotion, 'handleStripeSession')
+      .mockResolvedValue({ handled: 'promotion_paid' });
+    const { handleEvent } = require('../services/stripe/webhookDispatcher');
+    const { confirmPaidSession } = require('../controllers/SafePayCheckoutController');
+    const session = {
+      id: 'cs_promo',
+      mode: 'payment',
+      payment_status: 'paid',
+      metadata: { type: 'promotion', reference: 'jobblo-promo-abc12345' },
+    };
+    const outcome = await handleEvent({
+      id: `evt_${type}`,
+      type,
+      livemode: false,
+      data: { object: session },
+    });
+    expect(spy).toHaveBeenCalledWith(session);
+    expect(confirmPaidSession).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ handled: 'promotion_paid' });
+    spy.mockRestore();
+  }
+);
+
+describe('events on a provider account (direct charges, point 2)', () => {
+  const connectConfig = {
+    testMode: true,
+    mode: 'test',
+    secretKey: 'sk_test_fake',
+    webhookSecret: 'whsec_test',
+    connectWebhookSecret: 'whsec_connect',
+    keyModeValid: true,
+    webhookSecretValid: true,
+    fingerprint: 'fingerprint_test',
+  };
+  // Signed by the Connect endpoint's secret only.
+  function signedByConnect(event) {
+    constructEvent.mockImplementation((_body, _sig, secret) => {
+      if (secret !== 'whsec_connect') throw new Error('No signatures found');
+      return { livemode: false, ...event };
+    });
+  }
+  beforeEach(() => mockTestModeConfig(connectConfig));
+
+  it('verifies with the Connect secret and confirms the SafePay session with its account', async () => {
+    signedByConnect({
+      id: 'evt_c1',
+      type: 'checkout.session.completed',
+      account: 'acct_provider',
+      data: { object: paidSafePaySession },
+    });
+    const res = makeRes();
+    await stripeWebhook(makeReq(), res);
+    expect(res.statusCode).toBe(200);
+    expect(confirmPaidSession).toHaveBeenCalledWith(paidSafePaySession, null, {
+      eventAccount: 'acct_provider',
+    });
+  });
+
+  it('refuses a Connect-signed event that names no account', async () => {
+    signedByConnect({
+      id: 'evt_c2',
+      type: 'checkout.session.completed',
+      data: { object: paidSafePaySession },
+    });
+    const res = makeRes();
+    await stripeWebhook(makeReq(), res);
+    expect(res.statusCode).toBe(400);
+    expect(confirmPaidSession).not.toHaveBeenCalled();
+  });
+
+  it.each(['promotion', 'urgent', 'extra_contact', 'subscription'])(
+    'never acts on a «%s» session made on a provider account',
+    async (type) => {
+      signedByConnect({
+        id: `evt_c_${type}`,
+        type: 'checkout.session.completed',
+        account: 'acct_provider',
+        data: {
+          object: { ...paidSafePaySession, metadata: { type, purchaseId: 'p1' } },
+        },
+      });
+      const res = makeRes();
+      await stripeWebhook(makeReq(), res);
+      expect(res.body).toMatchObject({ handled: 'ignored_connected_account_session' });
+      expect(confirmPaidSession).not.toHaveBeenCalled();
+    }
+  );
+
+  it('an expired direct session is closed only on its own account', async () => {
+    signedByConnect({
+      id: 'evt_c3',
+      type: 'checkout.session.expired',
+      account: 'acct_provider',
+      data: { object: { ...paidSafePaySession, payment_status: 'unpaid' } },
+    });
+    await stripeWebhook(makeReq(), makeRes());
+    expect(Order.updateOne).toHaveBeenCalledWith(
+      {
+        checkoutSessionId: 'cs_safepay_1',
+        chargeAccountId: 'acct_provider',
+        paymentStatus: { $ne: 'paid' },
+      },
+      { $set: { checkoutSessionStatus: 'expired' } }
+    );
+  });
+
+  it('a chargeback on a provider account goes to the payment lifecycle', async () => {
+    signedByConnect({
+      id: 'evt_c4',
+      type: 'charge.dispute.created',
+      account: 'acct_provider',
+      data: { object: { id: 'dp_1', charge: 'ch_1' } },
+    });
+    const res = makeRes();
+    await stripeWebhook(makeReq(), res);
+    expect(paymentLifecycle.recordStripePaymentLifecycle).toHaveBeenCalled();
+    expect(res.body).toMatchObject({ handled: 'stripe_payment_incident' });
   });
 });

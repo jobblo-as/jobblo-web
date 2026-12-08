@@ -129,7 +129,7 @@ describe('H6: paid orders are not left open', () => {
     ]);
     expect(Payment.updateOne).toHaveBeenCalledTimes(1);
     expect(Payment.updateOne).toHaveBeenCalledWith(
-      { orderId: 'o2' },
+      { orderId: 'o2', status: { $in: ['completed', 'released'] } },
       { $set: { status: 'released' } }
     );
     expect(notify).toHaveBeenCalledTimes(2);

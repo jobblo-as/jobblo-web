@@ -58,6 +58,11 @@ jest.mock('../services/subscriptions/v2Checkout', () => ({
   createSubscriptionCheckoutSession: jest.fn(),
   getSubscriptionCheckoutStatus: jest.fn(),
 }));
+// The extra-contact balance is read from its own collection; one unused contact here.
+jest.mock('../services/subscriptions/v2ExtraContacts', () => ({
+  ...jest.requireActual('../services/subscriptions/v2ExtraContacts'),
+  extraBalance: jest.fn(async () => 1),
+}));
 jest.mock('../models/SubscriptionPlan', () => ({ find: jest.fn() }));
 jest.mock('../models/SubscriptionV2', () => ({ exists: jest.fn() }));
 jest.mock('../models/Transaction', () => ({ aggregate: jest.fn() }));
@@ -82,10 +87,10 @@ function enabledFlags() {
 }
 
 function disableFlags() {
-  delete process.env.SUBSCRIPTION_V2_CHECKOUT_ENABLED;
-  delete process.env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED;
-  delete process.env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED;
-  delete process.env.SUBSCRIPTION_V2_PLAN_CATALOGUE_ENABLED;
+  process.env.SUBSCRIPTION_V2_CHECKOUT_ENABLED = 'false';
+  process.env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED = 'false';
+  process.env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED = 'false';
+  process.env.SUBSCRIPTION_V2_PLAN_CATALOGUE_ENABLED = 'false';
 }
 
 beforeEach(() => {
@@ -326,6 +331,8 @@ describe('legacy URLs backed by Subscription V2', () => {
       user: { _id: mockUserId },
       planId: 'plan-v2',
       couponCode: undefined,
+      // No checkbox sent: no consent recorded (older app builds).
+      immediateStartConsent: false,
     });
 
     const status = await request(app)
