@@ -1,274 +1,790 @@
 <!doctype html>
 <html lang="ur">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Subscriptions spec status</title>
-<style>
-  :root {
-    --bg: #f4f5f0; --surface: #ffffff; --ink: #0b0b0b; --muted: #63665f; --line: #e6e7e1;
-    --brand: #2e6641; --done-bg: #e3f4e6; --done: #14532d; --part-bg: #fdf1d6; --part: #7a4b0a;
-    --diff-bg: #e4ecf8; --diff: #2a4c86; --miss-bg: #fde4df; --miss: #8a1c12;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-      --brand: #7fc79a; --done-bg: #173322; --done: #9be3b1; --part-bg: #3a2d10; --part: #f3cf86;
-      --diff-bg: #172540; --diff: #a9c3f2; --miss-bg: #3d1a15; --miss: #f4a99c;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-    --brand: #7fc79a; --done-bg: #173322; --done: #9be3b1; --part-bg: #3a2d10; --part: #f3cf86;
-    --diff-bg: #172540; --diff: #a9c3f2; --miss-bg: #3d1a15; --miss: #f4a99c;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); letter-spacing: -0.03em; margin: 0; }
-  h2 { font-size: 1.2rem; margin: 36px 0 12px; letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin: 6px 0 0; }
-  .note { background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-    padding: 12px 14px; color: var(--muted); margin-top: 16px; font-size: 0.9rem; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
-  .card b { display: block; font-size: 1.8rem; letter-spacing: -0.03em; }
-  .card span { color: var(--muted); font-size: 0.85rem; }
-  .bar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; margin-top: 16px; background: var(--line); }
-  .bar i { display: block; }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
-  .filters button { border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-    border-radius: 99px; padding: 6px 14px; font: inherit; font-size: 0.85rem; cursor: pointer; }
-  .filters button[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); font-weight: 600; }
-  .table { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .row { display: grid; grid-template-columns: minmax(0, 1.2fr) 110px minmax(0, 1.6fr); gap: 12px;
-    padding: 12px 16px; border-top: 1px solid var(--line); align-items: start; }
-  .row:first-child { border-top: 0; }
-  .row.head { background: var(--bg); color: var(--muted); font-size: 0.8rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em; }
-  .req { font-weight: 600; }
-  .code { color: var(--muted); font-size: 0.9rem; }
-  .pill { display: inline-block; border-radius: 99px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
-  .done { background: var(--done-bg); color: var(--done); }
-  .part { background: var(--part-bg); color: var(--part); }
-  .diff { background: var(--diff-bg); color: var(--diff); }
-  .miss { background: var(--miss-bg); color: var(--miss); }
-  ol, ul { padding-left: 20px; }
-  li { margin: 4px 0; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 4px 18px 10px; }
-  code { font-size: 0.85em; background: var(--bg); padding: 1px 5px; border-radius: 5px; }
-  @media (max-width: 680px) {
-    .row { grid-template-columns: 1fr; gap: 6px; }
-    .row.head { display: none; }
-    .two { grid-template-columns: 1fr; }
-  }
-</style>
-</head>
-<body>
-<main>
-  <h1>Jobblo subscriptions — kya hua, kya baqi</h1>
-  <p class="sub">"Jobblo subscriptions" developer spec (20 Nov 2026) ko code se milaya. Haal: 1 Dec 2026, update 8 Dec 2026 (promotion ab Stripe se, Vipps subscription band).</p>
-  <div class="note">
-    Plans ke numbers <code>backend/seeds/plan.seed.js</code> se hain, jo ab PDF jaise hain. Seed sirf naye plans banata hai:
-    maujooda DB (production bhi) ke plans admin mein khud badalne honge. Is spec ke liye code mein ye badla (sab uncommitted): app mein contact khatam par offer (403), Admin Kontakter, Admin Nøkkeltall, Admin Promotering, payment fail par app notification + push, free contact ki had 10,000 se 5,000, SafePay fee customer upar se (500 → 515), aur <b>promotion («Fremhev», «Sponset»)</b>, Haster se alag. <b>8 Dec update:</b> Abdi (7 Dec) ke faisle se promotion ab Stripe Checkout se hoti hai (paisa foran, Haster jaisa), seedha Vipps nahi; Vipps admin switch se aayega jab Stripe approve kare. Direct Vipps subscription band (sirf card).
-  </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Subscriptions spec status</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --done-bg: #e3f4e6;
+        --done: #14532d;
+        --part-bg: #fdf1d6;
+        --part: #7a4b0a;
+        --diff-bg: #e4ecf8;
+        --diff: #2a4c86;
+        --miss-bg: #fde4df;
+        --miss: #8a1c12;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #101311;
+          --surface: #181c19;
+          --ink: #eef0ea;
+          --muted: #a3a79e;
+          --line: #2a2f2b;
+          --brand: #7fc79a;
+          --done-bg: #173322;
+          --done: #9be3b1;
+          --part-bg: #3a2d10;
+          --part: #f3cf86;
+          --diff-bg: #172540;
+          --diff: #a9c3f2;
+          --miss-bg: #3d1a15;
+          --miss: #f4a99c;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #101311;
+        --surface: #181c19;
+        --ink: #eef0ea;
+        --muted: #a3a79e;
+        --line: #2a2f2b;
+        --brand: #7fc79a;
+        --done-bg: #173322;
+        --done: #9be3b1;
+        --part-bg: #3a2d10;
+        --part: #f3cf86;
+        --diff-bg: #172540;
+        --diff: #a9c3f2;
+        --miss-bg: #3d1a15;
+        --miss: #f4a99c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 36px 0 12px;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: var(--muted);
+        margin-top: 16px;
+        font-size: 0.9rem;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-top: 24px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px 16px;
+      }
+      .card b {
+        display: block;
+        font-size: 1.8rem;
+        letter-spacing: -0.03em;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      .bar {
+        display: flex;
+        height: 10px;
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 16px;
+        background: var(--line);
+      }
+      .bar i {
+        display: block;
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 24px;
+      }
+      .filters button {
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        border-radius: 99px;
+        padding: 6px 14px;
+        font: inherit;
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+      .filters button[aria-pressed='true'] {
+        border-color: var(--brand);
+        color: var(--brand);
+        font-weight: 600;
+      }
+      .table {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) 110px minmax(0, 1.6fr);
+        gap: 12px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        align-items: start;
+      }
+      .row:first-child {
+        border-top: 0;
+      }
+      .row.head {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .req {
+        font-weight: 600;
+      }
+      .code {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 99px;
+        padding: 2px 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .done {
+        background: var(--done-bg);
+        color: var(--done);
+      }
+      .part {
+        background: var(--part-bg);
+        color: var(--part);
+      }
+      .diff {
+        background: var(--diff-bg);
+        color: var(--diff);
+      }
+      .miss {
+        background: var(--miss-bg);
+        color: var(--miss);
+      }
+      ol,
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 4px 18px 10px;
+      }
+      code {
+        font-size: 0.85em;
+        background: var(--bg);
+        padding: 1px 5px;
+        border-radius: 5px;
+      }
+      @media (max-width: 680px) {
+        .row {
+          grid-template-columns: 1fr;
+          gap: 6px;
+        }
+        .row.head {
+          display: none;
+        }
+        .two {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Jobblo subscriptions — kya hua, kya baqi</h1>
+      <p class="sub">
+        "Jobblo subscriptions" developer spec (20 Nov 2026) ko code se milaya. Haal: 1 Dec 2026,
+        update 8 Dec 2026 (promotion ab Stripe se, Vipps subscription band).
+      </p>
+      <div class="note">
+        Plans ke numbers <code>backend/seeds/plan.seed.js</code> se hain, jo ab PDF jaise hain. Seed
+        sirf naye plans banata hai: maujooda DB (production bhi) ke plans admin mein khud badalne
+        honge. Is spec ke liye code mein ye badla (sab uncommitted): app mein contact khatam par
+        offer (403), Admin Kontakter, Admin Nøkkeltall, Admin Promotering, payment fail par app
+        notification + push, free contact ki had 10,000 se 5,000, SafePay fee customer upar se (500
+        → 515), aur <b>promotion («Fremhev», «Sponset»)</b>, Haster se alag.
+        <b>8 Dec update:</b> Abdi (7 Dec) ke faisle se promotion ab Stripe Checkout se hoti hai
+        (paisa foran, Haster jaisa), seedha Vipps nahi; Vipps admin switch se aayega jab Stripe
+        approve kare. Direct Vipps subscription band (sirf card).
+      </div>
 
-  <div class="cards" id="cards"></div>
-  <div class="bar" id="bar" aria-hidden="true"></div>
+      <div class="cards" id="cards"></div>
+      <div class="bar" id="bar" aria-hidden="true"></div>
 
-  <div class="filters" role="group" aria-label="Filter">
-    <button type="button" data-f="all" aria-pressed="true">Sab</button>
-    <button type="button" data-f="done" aria-pressed="false">✅ Ho chuka</button>
-    <button type="button" data-f="part" aria-pressed="false">⚠️ Aadha</button>
-    <button type="button" data-f="diff" aria-pressed="false">🔄 Alag bana</button>
-    <button type="button" data-f="miss" aria-pressed="false">❌ Nahi hai</button>
-  </div>
+      <div class="filters" role="group" aria-label="Filter">
+        <button type="button" data-f="all" aria-pressed="true">Sab</button>
+        <button type="button" data-f="done" aria-pressed="false">✅ Ho chuka</button>
+        <button type="button" data-f="part" aria-pressed="false">⚠️ Aadha</button>
+        <button type="button" data-f="diff" aria-pressed="false">🔄 Alag bana</button>
+        <button type="button" data-f="miss" aria-pressed="false">❌ Nahi hai</button>
+      </div>
 
-  <div id="sections"></div>
+      <div id="sections"></div>
 
-  <h2>Ab tak kya theek hua (code, uncommitted)</h2>
-  <div class="box">
-    <ul>
-      <li><b>App: contact khatam</b> — 403 samajhti hai; Android par "Kjøp én kontakt" + "Se medlemskap", iOS par sirf message.</li>
-      <li><b>Free contact ki had 5,000</b> — pehle 10,000 thi; ab admin setting, tests 4,999 / 5,000 / balance 0 / business.</li>
-      <li><b>Payment fail</b> — app notification + push, har failed invoice par ek baar.</li>
-      <li><b>Admin → Kontakter</b> — balance, gratis/belastet, har user ki history.</li>
-      <li><b>Admin → Nøkkeltall</b> — MRR, abonnenter per pakke, kontakter, promoteringer, refusjoner.</li>
-      <li><b>Admin → Promotering</b> — aktive Haster posts, start, utløp, saare kjøp.</li>
-      <li><b>Admin → Priser og grenser</b> — gratis-grense, SafePay %, Haster pris + varighet; har change log hota hai (STRIPE_TEST_MODE bhi).</li>
-      <li><b>Admin → Abonnementer: qeemat badalna</b> — Stripe mein naya price (live + test), har change log; agar pakke par live abonnent hon to mana.</li>
-      <li><b>Admin → Abonnenter</b> — kaun kis pakke par, pris, status, neste betaling.</li>
-      <li><b>Øre</b> — Order, Payment, Payout, SafePayHistory mein *Minor øre fields; payout ka Stripe amount øre se. Backfill script deploy par.</li>
-      <li><b>SafePay fee customer upar se</b> — 500 kr job: customer 515 deta hai, provider ko 500. Purane orders purane hisaab par.</li>
-      <li><b>Timepris / bina price</b> — contact ka faisla andaze ke total se; total na pata ho to 1 contact.</li>
-      <li><b>SafePay optional</b> — job par toggle, provider "Jeg ønsker SafePay", customer "Velg uten SafePay" se seedha hire kar sakta hai.</li>
-      <li><b>Sab paise øre mein</b> — database, API aur web/app ki paison wali screens øre (integer) par; kroner purani app ke liye saath mein.</li>
-      <li><b>Extra contacts ka balance</b> — Kontakter page se 1-10 khareedo, expire nahi hote; plan ke contacts ke baad lagte hain; cooldown sirf khareede contacts par.</li>
-      <li><b>Kontakter page (user)</b> — settings mein contacts baqi, har application ka contact (plan, khareeda, gratis, same job) aur khareede contacts; web aur app.</li>
-      <li><b>Charge aur chat ek transaction mein</b> — apply par contact, application aur chat ek saath likhe jate hain; chat fail ho to sab wapas.</li>
-      <li><b>Ek job par ek contact</b> — reject/withdraw ke baad usi job par dobara apply par contact dobara nahi katta.</li>
-      <li><b>/team page</b> hata diya.</li>
-      <li><b>Promotion</b> (7 Dec se Stripe Checkout, pehle Vipps): «Fremhev annonsen», 15 kr / 24 timer (admin settings), label «Sponset», list mein Haster ke baad. Teen jagah se: job page, «Mine annonser» ka ••• menu, aur «Nesten ferdig».</li>
-      <li><b>«Nesten ferdig» ka rule</b>: Standard par switch free; Hast chuna aur pay nahi hua to switch band, Hast pay hone ke baad free; promotion on ho to pehle 15 kr ki payment (7 Dec se Stripe Checkout), phir «Publiser oppdrag».</li>
-      <li><b>Paisa kab katta hai</b> (7 Dec se): Stripe par foran katta hai; «Nesten ferdig» wali payment 24 ghante mein kisi job par na lage to refund. Double charge nahi; server crash ho to scheduler poora karta hai. (Pehle Vipps sirf reserve karta tha, publish par capture.)</li>
-      <li><b>Plans seed</b> PDF ke mutabiq (Start 10/39 kr, Pro 25, Premium 639 kr, Flexible, Jobblo Plus).</li>
-    </ul>
-  </div>
+      <h2>Ab tak kya theek hua (code, uncommitted)</h2>
+      <div class="box">
+        <ul>
+          <li>
+            <b>App: contact khatam</b> — 403 samajhti hai; Android par "Kjøp én kontakt" + "Se
+            medlemskap", iOS par sirf message.
+          </li>
+          <li>
+            <b>Free contact ki had 5,000</b> — pehle 10,000 thi; ab admin setting, tests 4,999 /
+            5,000 / balance 0 / business.
+          </li>
+          <li><b>Payment fail</b> — app notification + push, har failed invoice par ek baar.</li>
+          <li><b>Admin → Kontakter</b> — balance, gratis/belastet, har user ki history.</li>
+          <li>
+            <b>Admin → Nøkkeltall</b> — MRR, abonnenter per pakke, kontakter, promoteringer,
+            refusjoner.
+          </li>
+          <li><b>Admin → Promotering</b> — aktive Haster posts, start, utløp, saare kjøp.</li>
+          <li>
+            <b>Admin → Priser og grenser</b> — gratis-grense, SafePay %, Haster pris + varighet; har
+            change log hota hai (STRIPE_TEST_MODE bhi).
+          </li>
+          <li>
+            <b>Admin → Abonnementer: qeemat badalna</b> — Stripe mein naya price (live + test), har
+            change log; agar pakke par live abonnent hon to mana.
+          </li>
+          <li><b>Admin → Abonnenter</b> — kaun kis pakke par, pris, status, neste betaling.</li>
+          <li>
+            <b>Øre</b> — Order, Payment, Payout, SafePayHistory mein *Minor øre fields; payout ka
+            Stripe amount øre se. Backfill script deploy par.
+          </li>
+          <li>
+            <b>SafePay fee customer upar se</b> — 500 kr job: customer 515 deta hai, provider ko
+            500. Purane orders purane hisaab par.
+          </li>
+          <li>
+            <b>Timepris / bina price</b> — contact ka faisla andaze ke total se; total na pata ho to
+            1 contact.
+          </li>
+          <li>
+            <b>SafePay optional</b> — job par toggle, provider "Jeg ønsker SafePay", customer "Velg
+            uten SafePay" se seedha hire kar sakta hai.
+          </li>
+          <li>
+            <b>Sab paise øre mein</b> — database, API aur web/app ki paison wali screens øre
+            (integer) par; kroner purani app ke liye saath mein.
+          </li>
+          <li>
+            <b>Extra contacts ka balance</b> — Kontakter page se 1-10 khareedo, expire nahi hote;
+            plan ke contacts ke baad lagte hain; cooldown sirf khareede contacts par.
+          </li>
+          <li>
+            <b>Kontakter page (user)</b> — settings mein contacts baqi, har application ka contact
+            (plan, khareeda, gratis, same job) aur khareede contacts; web aur app.
+          </li>
+          <li>
+            <b>Charge aur chat ek transaction mein</b> — apply par contact, application aur chat ek
+            saath likhe jate hain; chat fail ho to sab wapas.
+          </li>
+          <li>
+            <b>Ek job par ek contact</b> — reject/withdraw ke baad usi job par dobara apply par
+            contact dobara nahi katta.
+          </li>
+          <li><b>/team page</b> hata diya.</li>
+          <li>
+            <b>Promotion</b> (7 Dec se Stripe Checkout, pehle Vipps): «Fremhev annonsen», 15 kr / 24
+            timer (admin settings), label «Sponset», list mein Haster ke baad. Teen jagah se: job
+            page, «Mine annonser» ka ••• menu, aur «Nesten ferdig».
+          </li>
+          <li>
+            <b>«Nesten ferdig» ka rule</b>: Standard par switch free; Hast chuna aur pay nahi hua to
+            switch band, Hast pay hone ke baad free; promotion on ho to pehle 15 kr ki payment (7
+            Dec se Stripe Checkout), phir «Publiser oppdrag».
+          </li>
+          <li>
+            <b>Paisa kab katta hai</b> (7 Dec se): Stripe par foran katta hai; «Nesten ferdig» wali
+            payment 24 ghante mein kisi job par na lage to refund. Double charge nahi; server crash
+            ho to scheduler poora karta hai. (Pehle Vipps sirf reserve karta tha, publish par
+            capture.)
+          </li>
+          <li>
+            <b>Plans seed</b> PDF ke mutabiq (Start 10/39 kr, Pro 25, Premium 639 kr, Flexible,
+            Jobblo Plus).
+          </li>
+        </ul>
+      </div>
 
-  <h2>Aage kya</h2>
-  <div class="two">
-    <div class="box">
-      <h3>Pehle Abdi ka faisla chahiye</h3>
-      <ol>
-        <li>SafePay fee par VAT (MVA) lagega ya nahi?</li>
-        <li>Plans: seed PDF jaisa ho gaya; production ke plans admin mein badalne hain (Stripe prices bhi). Kya yahi final numbers hain?</li>
-        <li><s>Vipps: eCom sales unit ki keys</s> Jawab (7 Dec): promotion Stripe se; Vipps keys ki zaroorat nahi.</li>
-        <li>Jobblo ke Stripe balance mein paisa rehna theek hai, ya destination charges?</li>
-        <li>Upgrade par pro-rata, aur cancel ke rules.</li>
-      </ol>
-    </div>
-    <div class="box">
-      <h3>Bina faisle ke abhi ho sakta hai</h3>
-      <ul>
-        <li>App (jobblo-app) mein promotion.</li>
-        <li><s>Vipps webhook register karna</s>: ab zaroorat nahi (promotion Stripe se, 7 Dec).</li>
-        <li>Production DB: purane urgent indexes haath se hatana (naye { urgent, promoted, createdAt } index ke baad).</li>
-        <li>Admin → Abonnementer: har plan ka "Ekstra kontakter: maks kjøp per måned" set karna, warna extra contact kahin nahi bikta (table mein "Av").</li>
-      </ul>
-    </div>
-  </div>
-</main>
+      <h2>Aage kya</h2>
+      <div class="two">
+        <div class="box">
+          <h3>Pehle Abdi ka faisla chahiye</h3>
+          <ol>
+            <li>SafePay fee par VAT (MVA) lagega ya nahi?</li>
+            <li>
+              Plans: seed PDF jaisa ho gaya; production ke plans admin mein badalne hain (Stripe
+              prices bhi). Kya yahi final numbers hain?
+            </li>
+            <li>
+              <s>Vipps: eCom sales unit ki keys</s> Jawab (7 Dec): promotion Stripe se; Vipps keys
+              ki zaroorat nahi.
+            </li>
+            <li>Jobblo ke Stripe balance mein paisa rehna theek hai, ya destination charges?</li>
+            <li>Upgrade par pro-rata, aur cancel ke rules.</li>
+          </ol>
+        </div>
+        <div class="box">
+          <h3>Bina faisle ke abhi ho sakta hai</h3>
+          <ul>
+            <li>App (jobblo-app) mein promotion.</li>
+            <li>
+              <s>Vipps webhook register karna</s>: ab zaroorat nahi (promotion Stripe se, 7 Dec).
+            </li>
+            <li>
+              Production DB: purane urgent indexes haath se hatana (naye { urgent, promoted,
+              createdAt } index ke baad).
+            </li>
+            <li>
+              Admin → Abonnementer: har plan ka "Ekstra kontakter: maks kjøp per måned" set karna,
+              warna extra contact kahin nahi bikta (table mein "Av").
+            </li>
+          </ul>
+        </div>
+      </div>
+    </main>
 
-<script>
-  // [requirement, status, what the code does]
-  const SECTIONS = [
-    ['1. Main rules', [
-      ['Private: 5,000 kr se kam job par contact free', 'done', 'Had ab 5,000 (backend + web). Sirf jab admin setting FREE_PRIVATE_JOBS_UNDER_10000 on ho (naam purana, default off).'],
-      ['5,000+ job par 1 contact', 'done', 'Test: theek 5,000 par 1 contact. Owner ka faisla (1 Dec 2026): theek 5,000 kr par contact katega (PDF checklist ke mutabiq), code jaisa hai.'],
-      ['SafePay optional, 3% fee', 'done', 'Job banate waqt "Betal trygt med SafePay" toggle (default on); provider apply par "Jeg ønsker SafePay" maang sakta hai; customer hire par "Velg og start SafePay" ya "Velg uten SafePay" chunta hai. Fee customer upar se, % admin setting.'],
-      ['Promotion 15 kr, Vipps se', 'done', 'Alag «Fremhev annonsen» (label «Sponset»), Vipps ePayment se, default 15 kr / 24 timer (admin setting). Haster (Stripe, 39 kr) waisa hi. Asli Vipps keys lagne tak band (button chhupa).'],
-      ['Registration/posting: private ke liye abonnement optional, business pay kare', 'done', 'Private free tier; business bina plan PAID_SUBSCRIPTION_REQUIRED.'],
-    ]],
-    ['2. Private plans', [
-      ['Standard 0 kr / 5 / extra 49 kr', 'done', 'Same.'],
-      ['Flexible 99 kr / 10 / 29 kr', 'part', 'Seed ab "Flexible" 99 kr / 10 / 29 kr. Maujooda DB mein "Plus" / 15: admin mein naam aur contacts badalna (pehle rename, warna seed naya plan bhi bana dega).'],
-      ['Jobblo Plus 149 kr / 20 / 19 kr', 'part', 'Seed ab "Jobblo Plus" 149 kr / 20 / 19 kr. Maujooda DB mein "Pro" / 35: admin mein badalna.'],
-      ['5,000 se kam par unlimited (sab plans)', 'part', '5,000 se kam, sirf private aur setting on ho to.'],
-    ]],
-    ['3. Business plans', [
-      ['Start 199 kr / 10 / 39 kr', 'part', 'Seed ab 199 kr / 10 / 39 kr. Maujooda DB mein 8 / 49 kr: admin mein badalna.'],
-      ['Pro 399 kr / 25 / 29 kr', 'part', 'Seed ab 399 kr / 25 / 29 kr. Maujooda DB mein 20: admin mein badalna.'],
-      ['Premium 599 kr / 40 / 19 kr', 'done', 'Launch price 599 (7 Dec). Seed 599; maujooda DB 599. «Lanseringspriser» label web + app.'],
-      ['Chhoti job par bhi 1 contact, koi free contact nahi', 'done', 'Sirf private ko chhoot milti hai. Business bina plan ke bhi apne khareede contacts (balance) se apply kar sakta hai.'],
-    ]],
-    ['4. Contact logic', [
-      ['Job active ho, apni job na ho, block na ho', 'done', 'orderController mein teeno check.'],
-      ['Purani conversation par dobara charge nahi', 'done', 'Contact har job aur har insaan par ek dafa: reject/withdraw ke baad usi job par dobara apply free. Chat sirf apply ke baad (owner ka faisla).'],
-      ['5,000 se kam: private ko balance 0 par bhi free', 'done', 'Test hai. Setting on honi chahiye.'],
-      ['5,000+: included ya khareeda contact kate', 'done', 'Pehle plan ke contacts, phir sab se purana khareeda (balance).'],
-      ['Contact khatam: extra ya upgrade ka offer', 'done', 'Web pehle se. App ab 403 samajhti hai: Android par "Kjøp én kontakt" + "Se medlemskap", iOS par sirf message (App Store 3.1.1). Extra tab hi bikta hai jab plan ka maxContact > 0.'],
-      ['Reply / message par charge nahi', 'done', 'Sirf application banate waqt charge.'],
-      ['Timepris / bina price: 1 contact, andaze ka total', 'done', 'Contact ka faisla andaze ke total se: Timepris = timepris × timer (dag = 8 t), baaki = price. Total na pata ho (price 0, Timepris bina timer) to kabhi gratis nahi, 1 contact. backend utils/jobTotal.js + web job page.'],
-      ['Contact user + saamne wala + job se juda', 'done', 'JobRequest ke zariye (operationId job-request:<id>).'],
-      ['Charge aur conversation ek transaction mein', 'done', 'Contact, application aur chat ek hi transaction mein. Chat fail ho to contact aur application bhi wapas (applyChatTransaction.realmongo).'],
-      ['Double click par double charge nahi', 'done', 'Transaction + unique index + idempotent operationId; tests hain.'],
-      ['Price baad mein badle to purana charge nahi badle', 'done', 'Charge ek dafa, application par.'],
-      ['Charge us account par jo conversation shuru kare', 'diff', 'Hamesha apply karne wale par; chat sirf apply ke baad khulti hai (owner ka faisla, apply se pehle chat nahi).'],
-    ]],
-    ['5. Subscription aur balance', [
-      ['Naya account: private 5, business 0', 'done', 'DB Standard plan se.'],
-      ['Payment confirm ke baad activate, contacts ek dafa', 'done', 'Invoice check + unique usage period.'],
-      ['Upgrade bina double, downgrade agle mahine', 'done', 'v2Management + webhook.'],
-      ['Cancel: period end tak access, phir free / kuch nahi', 'done', ''],
-      ['Extra contacts alag balance, mahine ke baad bhi', 'done', 'Balance: 1-10 ek dafa mein, kabhi expire nahi, mahina aur plan badalne par bhi; maxContact mahine ki khareed limit.'],
-      ['Payment fail par user ko batana', 'done', 'App notification + push (har failed invoice par ek baar, flags ke baghair). Email abhi bhi do env flags par. 7 din grace (PDF mein nahi).'],
-      ['Expire par purani chats/SafePay band na hon', 'done', 'Entitlements sirf naye application par lagte hain.'],
-    ]],
-    ['6. SafePay', [
-      ['Hamesha optional', 'done', 'Web + app: bina SafePay hire (seedha payment). Jobblo us order par paisa nahi chhoota: checkout, payout aur SafePay tvist band.'],
-      ['Badi jobs par highlight', 'done', 'Job form par "Anbefalt", aur 5,000 kr se badi job par applicants page "SafePay anbefales" dikhata hai.'],
-      ['Fee 3%', 'done', 'safePayAmounts.js.'],
-      ['Customer fee upar se de (500 → 515)', 'done', 'Customer price + fee deta hai (500 → 515), provider ko poora price (500). Purane orders (sirf price diya) ka fee payout se hi katta hai. Fee % admin setting; order checkout par apni % rakhta hai. VAT abhi nahi (Abdi).'],
-      ['Flow: price → SafePay → paid → kaam → approve → payout', 'done', ''],
-      ['States: pending, paid, completion, payout, fail, cancel, refund, dispute', 'done', ''],
-      ['Dispute mein payout ruke', 'done', 'Lock + transfer se pehle dobara check; tests hain.'],
-      ['Stripe Connect', 'done', ''],
-      ['Jobblo customer ka paisa na rakhe', 'diff', 'Separate charges & transfers: payout tak paisa Jobblo ke Stripe balance mein.'],
-    ]],
-    ['7. Promotion with Vipps', [
-      ['Vipps se payment', 'done', 'Badla (Abdi, 7 Dec): Stripe Checkout (services/promotion), job page, «Mine annonser» menu aur «Nesten ferdig»; paisa foran. Vipps usi Stripe Checkout mein admin switch se (8 Dec), Stripe approval ke baad. Pehle: Vipps ePayment (reserve, publish par capture); wo code sirf purani payments settle karta hai.'],
-      ['15 kr per post', 'done', 'Admin setting «Pris for fremheving», default 15 kr. Har kjøp apni qeemat rakhta hai.'],
-      ['Har user apni post promote kare', 'done', ''],
-      ['24 ghante', 'done', 'Admin setting «Varighet for fremheving», default 24 timer; scheduler har 5 min par khatam hui promotion hatata hai.'],
-      ['Category/area mein upar, label "Promoted"', 'done', 'Default order: Haster, phir promoted, phir nayi (category/area filter ke andar bhi). Label «Sponset». Price sort mein sirf price.'],
-      ['Auto renew nahi', 'done', 'Ek-baar ki payment.'],
-      ['Server verify → activate → expiry par hat jaye', 'done', 'Server khud Stripe session padhta hai (return, signed webhook, sweep), paid hone ke baad hi «Sponset»; scheduler expiry par hatata hai. Purani Vipps payments ke liye wahi Vipps se.'],
-      ['Cancel/fail par activate nahi', 'done', 'Expired/failed Stripe session par kuch nahi; «Nesten ferdig» ki paid payment 24 ghante mein istemal na ho to refund. Purani Vipps: ABORTED/EXPIRED/TERMINATED par kuch nahi.'],
-      ['SafePay aur promotion contact na katein', 'done', ''],
-    ]],
-    ['8. Admin panel', [
-      ['Membership: packages, prices, benefits, subscriptions, status', 'done', 'Packages + benefits + pris: Abonnementer page (pris endres via Stripe: naya Price live+test, log). Pris sirf tab badle jab pakke par koi live abonnent/checkout na ho. Subscribers + status: Abonnenter page. Naam locked (clients naam se match karte hain).'],
-      ['Contacts: balance, free/paid, history', 'done', 'Admin → Kontakter (/dashboard/contacts): is period ka included/extra balance, belastet aur gratis, har user ki history aur ekstra kjøp. Sirf dekhne ke liye.'],
-      ['SafePay: agreements, payments, fees, payouts, refunds, disputes', 'done', 'Poora hai.'],
-      ['Promotion: Vipps payments, active posts, start/expiry', 'done', 'Admin → Promotering ke do tab: «Haster (Stripe)» aur «Fremheving» (7 Dec se Stripe, purane kharid Vipps). Fremheving tab: aktive «Sponset» posts (start, utløp, kitna waqt baqi, satt av admin warning), is mahine ki Vipps kamai, reserved-not-published, aur saari Vipps-betalinger status filter aur Vipps-referanse ke saath. Sirf dekhne ke liye.'],
-      ['Finance: revenue, MRR, subscribers per package, contacts, promotions, refunds', 'done', 'Admin → Nøkkeltall (/dashboard/finance-kpis): MRR, abonnenter per pakke (gratis Standard ogsaa), belastede/gratis kontakter, promoteringer, refusjoner denne maaneden; SafePay volum vs fee alag (SafePay-siden). Live som standard. Promoteringer: Haster aur Fremheving (Vipps) ka total card par, neeche dono alag (Vipps sirf captured, aur Live/Test filter ke mutabiq).'],
-      ['Settings: contact limit, packages, SafePay rate, promotion price/duration, changes logged', 'done', 'Admin → Priser og grenser (/dashboard/business-settings): gratis-grense, SafePay %, Haster pris + varighet, endringslogg. Packages Planer page par. Har config change ab logged (STRIPE_TEST_MODE bhi). Naya SafePay % sirf naye checkouts par; purana order apni % rakhta hai.'],
-    ]],
-    ['9. Technical', [
-      ['Backend prices/balance/payment status control kare', 'done', ''],
-      ['Sab amounts øre integers mein', 'done', 'Database: Order, Payment, Payout, SafePayHistory, Service (price, timepris) aur Transaction øre twins (*Minor) khud likhte hain; extra contacts aur Hast pehle se øre. API: har response mein paise øre mein bhi (agreedPriceMinor waghera, middleware/minorTwins.js). Web aur app ki paison wali screens øre padhti hain (nok()). Kroner fields purani App Store app ke liye abhi rahenge; deploy par backfill-minor-amounts.js chalana hai.'],
-      ['Verified payment events', 'done', 'Stripe signature check. Vipps webhook: HMAC-SHA256 signature check jab VIPPS_WEBHOOK_SECRET set ho (galat ya bina signature 401); event par bharosa phir bhi nahi, server khud Vipps se padhta hai.'],
-      ['Duplicate se bachav', 'done', 'StripeEvent unique + idempotency keys.'],
-      ['Role-based access + audit log', 'done', ''],
-      ['Purani qeematein mehfooz', 'done', 'planHistory, checkout snapshot.'],
-    ]],
-    ['10. Checklist tests', [
-      ['4,999 / 5,000 / balance 0', 'done', 'subscriptionV2Entitlements.test.js: 4,999 free, 5,000 kata, balance 0, business chhoti job.'],
-      ['Same conversation / double click', 'done', 'jobRequestContactUsage, subscriptionV2Entitlements.'],
-      ['Renewal / cancel / payment fail', 'done', 'Webhook, management, recovery tests.'],
-      ['SafePay subscription ke saath/baghair, PDF amounts', 'done', 'safePaySubscriptionParity.realmongo: paid plan wala aur bina plan wala customer, PDF ke 4 amounts (500→515 … 50 000→51 500); Stripe amount, order fee 3 % aur provider ko poora price dono ke liye barabar; dono ke liye har amount par direct hire bhi.'],
-      ['SafePay fail / refund / dispute', 'done', 'Kai tests.'],
-      ['Vipps cancel / confirm / expire', 'done', 'promotionStripe.realmongo (Stripe flow, 7 Dec se) + promotion.realmongo (15, fake Vipps, purani payments): confirm, cancel, expire, double capture nahi, job band, crash retry, prepaid reserve/publish/24 t. e2e promotion (7). Asli Vipps test environment abhi nahi.'],
-    ]],
-  ];
+    <script>
+      // [requirement, status, what the code does]
+      const SECTIONS = [
+        [
+          '1. Main rules',
+          [
+            [
+              'Private: 5,000 kr se kam job par contact free',
+              'done',
+              'Had ab 5,000 (backend + web). Sirf jab admin setting FREE_PRIVATE_JOBS_UNDER_10000 on ho (naam purana, default off).',
+            ],
+            [
+              '5,000+ job par 1 contact',
+              'done',
+              'Test: theek 5,000 par 1 contact. Owner ka faisla (1 Dec 2026): theek 5,000 kr par contact katega (PDF checklist ke mutabiq), code jaisa hai.',
+            ],
+            [
+              'SafePay optional, 3% fee',
+              'done',
+              'Job banate waqt "Betal trygt med SafePay" toggle (default on); provider apply par "Jeg ønsker SafePay" maang sakta hai; customer hire par "Velg og start SafePay" ya "Velg uten SafePay" chunta hai. Fee customer upar se, % admin setting.',
+            ],
+            [
+              'Promotion 15 kr, Vipps se',
+              'done',
+              'Alag «Fremhev annonsen» (label «Sponset»), Vipps ePayment se, default 15 kr / 24 timer (admin setting). Haster (Stripe, 39 kr) waisa hi. Asli Vipps keys lagne tak band (button chhupa).',
+            ],
+            [
+              'Registration/posting: private ke liye abonnement optional, business pay kare',
+              'done',
+              'Private free tier; business bina plan PAID_SUBSCRIPTION_REQUIRED.',
+            ],
+          ],
+        ],
+        [
+          '2. Private plans',
+          [
+            ['Standard 0 kr / 5 / extra 49 kr', 'done', 'Same.'],
+            [
+              'Flexible 99 kr / 10 / 29 kr',
+              'part',
+              'Seed ab "Flexible" 99 kr / 10 / 29 kr. Maujooda DB mein "Plus" / 15: admin mein naam aur contacts badalna (pehle rename, warna seed naya plan bhi bana dega).',
+            ],
+            [
+              'Jobblo Plus 149 kr / 20 / 19 kr',
+              'part',
+              'Seed ab "Jobblo Plus" 149 kr / 20 / 19 kr. Maujooda DB mein "Pro" / 35: admin mein badalna.',
+            ],
+            [
+              '5,000 se kam par unlimited (sab plans)',
+              'part',
+              '5,000 se kam, sirf private aur setting on ho to.',
+            ],
+          ],
+        ],
+        [
+          '3. Business plans',
+          [
+            [
+              'Start 199 kr / 10 / 39 kr',
+              'part',
+              'Seed ab 199 kr / 10 / 39 kr. Maujooda DB mein 8 / 49 kr: admin mein badalna.',
+            ],
+            [
+              'Pro 399 kr / 25 / 29 kr',
+              'part',
+              'Seed ab 399 kr / 25 / 29 kr. Maujooda DB mein 20: admin mein badalna.',
+            ],
+            [
+              'Premium 599 kr / 40 / 19 kr',
+              'done',
+              'Launch price 599 (7 Dec). Seed 599; maujooda DB 599. «Lanseringspriser» label web + app.',
+            ],
+            [
+              'Chhoti job par bhi 1 contact, koi free contact nahi',
+              'done',
+              'Sirf private ko chhoot milti hai. Business bina plan ke bhi apne khareede contacts (balance) se apply kar sakta hai.',
+            ],
+          ],
+        ],
+        [
+          '4. Contact logic',
+          [
+            [
+              'Job active ho, apni job na ho, block na ho',
+              'done',
+              'orderController mein teeno check.',
+            ],
+            [
+              'Purani conversation par dobara charge nahi',
+              'done',
+              'Contact har job aur har insaan par ek dafa: reject/withdraw ke baad usi job par dobara apply free. Chat sirf apply ke baad (owner ka faisla).',
+            ],
+            [
+              '5,000 se kam: private ko balance 0 par bhi free',
+              'done',
+              'Test hai. Setting on honi chahiye.',
+            ],
+            [
+              '5,000+: included ya khareeda contact kate',
+              'done',
+              'Pehle plan ke contacts, phir sab se purana khareeda (balance).',
+            ],
+            [
+              'Contact khatam: extra ya upgrade ka offer',
+              'done',
+              'Web pehle se. App ab 403 samajhti hai: Android par "Kjøp én kontakt" + "Se medlemskap", iOS par sirf message (App Store 3.1.1). Extra tab hi bikta hai jab plan ka maxContact > 0.',
+            ],
+            ['Reply / message par charge nahi', 'done', 'Sirf application banate waqt charge.'],
+            [
+              'Timepris / bina price: 1 contact, andaze ka total',
+              'done',
+              'Contact ka faisla andaze ke total se: Timepris = timepris × timer (dag = 8 t), baaki = price. Total na pata ho (price 0, Timepris bina timer) to kabhi gratis nahi, 1 contact. backend utils/jobTotal.js + web job page.',
+            ],
+            [
+              'Contact user + saamne wala + job se juda',
+              'done',
+              'JobRequest ke zariye (operationId job-request:<id>).',
+            ],
+            [
+              'Charge aur conversation ek transaction mein',
+              'done',
+              'Contact, application aur chat ek hi transaction mein. Chat fail ho to contact aur application bhi wapas (applyChatTransaction.realmongo).',
+            ],
+            [
+              'Double click par double charge nahi',
+              'done',
+              'Transaction + unique index + idempotent operationId; tests hain.',
+            ],
+            [
+              'Price baad mein badle to purana charge nahi badle',
+              'done',
+              'Charge ek dafa, application par.',
+            ],
+            [
+              'Charge us account par jo conversation shuru kare',
+              'diff',
+              'Hamesha apply karne wale par; chat sirf apply ke baad khulti hai (owner ka faisla, apply se pehle chat nahi).',
+            ],
+          ],
+        ],
+        [
+          '5. Subscription aur balance',
+          [
+            ['Naya account: private 5, business 0', 'done', 'DB Standard plan se.'],
+            [
+              'Payment confirm ke baad activate, contacts ek dafa',
+              'done',
+              'Invoice check + unique usage period.',
+            ],
+            ['Upgrade bina double, downgrade agle mahine', 'done', 'v2Management + webhook.'],
+            ['Cancel: period end tak access, phir free / kuch nahi', 'done', ''],
+            [
+              'Extra contacts alag balance, mahine ke baad bhi',
+              'done',
+              'Balance: 1-10 ek dafa mein, kabhi expire nahi, mahina aur plan badalne par bhi; maxContact mahine ki khareed limit.',
+            ],
+            [
+              'Payment fail par user ko batana',
+              'done',
+              'App notification + push (har failed invoice par ek baar, flags ke baghair). Email abhi bhi do env flags par. 7 din grace (PDF mein nahi).',
+            ],
+            [
+              'Expire par purani chats/SafePay band na hon',
+              'done',
+              'Entitlements sirf naye application par lagte hain.',
+            ],
+          ],
+        ],
+        [
+          '6. SafePay',
+          [
+            [
+              'Hamesha optional',
+              'done',
+              'Web + app: bina SafePay hire (seedha payment). Jobblo us order par paisa nahi chhoota: checkout, payout aur SafePay tvist band.',
+            ],
+            [
+              'Badi jobs par highlight',
+              'done',
+              'Job form par "Anbefalt", aur 5,000 kr se badi job par applicants page "SafePay anbefales" dikhata hai.',
+            ],
+            ['Fee 3%', 'done', 'safePayAmounts.js.'],
+            [
+              'Customer fee upar se de (500 → 515)',
+              'done',
+              'Customer price + fee deta hai (500 → 515), provider ko poora price (500). Purane orders (sirf price diya) ka fee payout se hi katta hai. Fee % admin setting; order checkout par apni % rakhta hai. VAT abhi nahi (Abdi).',
+            ],
+            ['Flow: price → SafePay → paid → kaam → approve → payout', 'done', ''],
+            [
+              'States: pending, paid, completion, payout, fail, cancel, refund, dispute',
+              'done',
+              '',
+            ],
+            [
+              'Dispute mein payout ruke',
+              'done',
+              'Lock + transfer se pehle dobara check; tests hain.',
+            ],
+            ['Stripe Connect', 'done', ''],
+            [
+              'Jobblo customer ka paisa na rakhe',
+              'diff',
+              'Separate charges & transfers: payout tak paisa Jobblo ke Stripe balance mein.',
+            ],
+          ],
+        ],
+        [
+          '7. Promotion with Vipps',
+          [
+            [
+              'Vipps se payment',
+              'done',
+              'Badla (Abdi, 7 Dec): Stripe Checkout (services/promotion), job page, «Mine annonser» menu aur «Nesten ferdig»; paisa foran. Vipps usi Stripe Checkout mein admin switch se (8 Dec), Stripe approval ke baad. Pehle: Vipps ePayment (reserve, publish par capture); wo code sirf purani payments settle karta hai.',
+            ],
+            [
+              '15 kr per post',
+              'done',
+              'Admin setting «Pris for fremheving», default 15 kr. Har kjøp apni qeemat rakhta hai.',
+            ],
+            ['Har user apni post promote kare', 'done', ''],
+            [
+              '24 ghante',
+              'done',
+              'Admin setting «Varighet for fremheving», default 24 timer; scheduler har 5 min par khatam hui promotion hatata hai.',
+            ],
+            [
+              'Category/area mein upar, label "Promoted"',
+              'done',
+              'Default order: Haster, phir promoted, phir nayi (category/area filter ke andar bhi). Label «Sponset». Price sort mein sirf price.',
+            ],
+            ['Auto renew nahi', 'done', 'Ek-baar ki payment.'],
+            [
+              'Server verify → activate → expiry par hat jaye',
+              'done',
+              'Server khud Stripe session padhta hai (return, signed webhook, sweep), paid hone ke baad hi «Sponset»; scheduler expiry par hatata hai. Purani Vipps payments ke liye wahi Vipps se.',
+            ],
+            [
+              'Cancel/fail par activate nahi',
+              'done',
+              'Expired/failed Stripe session par kuch nahi; «Nesten ferdig» ki paid payment 24 ghante mein istemal na ho to refund. Purani Vipps: ABORTED/EXPIRED/TERMINATED par kuch nahi.',
+            ],
+            ['SafePay aur promotion contact na katein', 'done', ''],
+          ],
+        ],
+        [
+          '8. Admin panel',
+          [
+            [
+              'Membership: packages, prices, benefits, subscriptions, status',
+              'done',
+              'Packages + benefits + pris: Abonnementer page (pris endres via Stripe: naya Price live+test, log). Pris sirf tab badle jab pakke par koi live abonnent/checkout na ho. Subscribers + status: Abonnenter page. Naam locked (clients naam se match karte hain).',
+            ],
+            [
+              'Contacts: balance, free/paid, history',
+              'done',
+              'Admin → Kontakter (/dashboard/contacts): is period ka included/extra balance, belastet aur gratis, har user ki history aur ekstra kjøp. Sirf dekhne ke liye.',
+            ],
+            [
+              'SafePay: agreements, payments, fees, payouts, refunds, disputes',
+              'done',
+              'Poora hai.',
+            ],
+            [
+              'Promotion: Vipps payments, active posts, start/expiry',
+              'done',
+              'Admin → Promotering ke do tab: «Haster (Stripe)» aur «Fremheving» (7 Dec se Stripe, purane kharid Vipps). Fremheving tab: aktive «Sponset» posts (start, utløp, kitna waqt baqi, satt av admin warning), is mahine ki Vipps kamai, reserved-not-published, aur saari Vipps-betalinger status filter aur Vipps-referanse ke saath. Sirf dekhne ke liye.',
+            ],
+            [
+              'Finance: revenue, MRR, subscribers per package, contacts, promotions, refunds',
+              'done',
+              'Admin → Nøkkeltall (/dashboard/finance-kpis): MRR, abonnenter per pakke (gratis Standard ogsaa), belastede/gratis kontakter, promoteringer, refusjoner denne maaneden; SafePay volum vs fee alag (SafePay-siden). Live som standard. Promoteringer: Haster aur Fremheving (Vipps) ka total card par, neeche dono alag (Vipps sirf captured, aur Live/Test filter ke mutabiq).',
+            ],
+            [
+              'Settings: contact limit, packages, SafePay rate, promotion price/duration, changes logged',
+              'done',
+              'Admin → Priser og grenser (/dashboard/business-settings): gratis-grense, SafePay %, Haster pris + varighet, endringslogg. Packages Planer page par. Har config change ab logged (STRIPE_TEST_MODE bhi). Naya SafePay % sirf naye checkouts par; purana order apni % rakhta hai.',
+            ],
+          ],
+        ],
+        [
+          '9. Technical',
+          [
+            ['Backend prices/balance/payment status control kare', 'done', ''],
+            [
+              'Sab amounts øre integers mein',
+              'done',
+              'Database: Order, Payment, Payout, SafePayHistory, Service (price, timepris) aur Transaction øre twins (*Minor) khud likhte hain; extra contacts aur Hast pehle se øre. API: har response mein paise øre mein bhi (agreedPriceMinor waghera, middleware/minorTwins.js). Web aur app ki paison wali screens øre padhti hain (nok()). Kroner fields purani App Store app ke liye abhi rahenge; deploy par backfill-minor-amounts.js chalana hai.',
+            ],
+            [
+              'Verified payment events',
+              'done',
+              'Stripe signature check. Vipps webhook: HMAC-SHA256 signature check jab VIPPS_WEBHOOK_SECRET set ho (galat ya bina signature 401); event par bharosa phir bhi nahi, server khud Vipps se padhta hai.',
+            ],
+            ['Duplicate se bachav', 'done', 'StripeEvent unique + idempotency keys.'],
+            ['Role-based access + audit log', 'done', ''],
+            ['Purani qeematein mehfooz', 'done', 'planHistory, checkout snapshot.'],
+          ],
+        ],
+        [
+          '10. Checklist tests',
+          [
+            [
+              '4,999 / 5,000 / balance 0',
+              'done',
+              'subscriptionV2Entitlements.test.js: 4,999 free, 5,000 kata, balance 0, business chhoti job.',
+            ],
+            [
+              'Same conversation / double click',
+              'done',
+              'jobRequestContactUsage, subscriptionV2Entitlements.',
+            ],
+            ['Renewal / cancel / payment fail', 'done', 'Webhook, management, recovery tests.'],
+            [
+              'SafePay subscription ke saath/baghair, PDF amounts',
+              'done',
+              'safePaySubscriptionParity.realmongo: paid plan wala aur bina plan wala customer, PDF ke 4 amounts (500→515 … 50 000→51 500); Stripe amount, order fee 3 % aur provider ko poora price dono ke liye barabar; dono ke liye har amount par direct hire bhi.',
+            ],
+            ['SafePay fail / refund / dispute', 'done', 'Kai tests.'],
+            [
+              'Vipps cancel / confirm / expire',
+              'done',
+              'promotionStripe.realmongo (Stripe flow, 7 Dec se) + promotion.realmongo (15, fake Vipps, purani payments): confirm, cancel, expire, double capture nahi, job band, crash retry, prepaid reserve/publish/24 t. e2e promotion (7). Asli Vipps test environment abhi nahi.',
+            ],
+          ],
+        ],
+      ];
 
-  const LABEL = { done: '✅ Ho chuka', part: '⚠️ Aadha', diff: '🔄 Alag bana', miss: '❌ Nahi hai' };
-  const COLOR = { done: 'var(--done)', part: 'var(--part)', diff: 'var(--diff)', miss: 'var(--miss)' };
-  const all = SECTIONS.flatMap(([, rows]) => rows);
-  const count = (s) => all.filter((r) => r[1] === s).length;
-  const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+      const LABEL = {
+        done: '✅ Ho chuka',
+        part: '⚠️ Aadha',
+        diff: '🔄 Alag bana',
+        miss: '❌ Nahi hai',
+      };
+      const COLOR = {
+        done: 'var(--done)',
+        part: 'var(--part)',
+        diff: 'var(--diff)',
+        miss: 'var(--miss)',
+      };
+      const all = SECTIONS.flatMap(([, rows]) => rows);
+      const count = (s) => all.filter((r) => r[1] === s).length;
+      const esc = (t) =>
+        t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
-  document.getElementById('cards').innerHTML =
-    `<div class="card"><b>${all.length}</b><span>Kul requirements</span></div>` +
-    ['done', 'part', 'diff', 'miss']
-      .map((s) => `<div class="card"><b>${count(s)}</b><span>${LABEL[s]} · ${Math.round((count(s) / all.length) * 100)}%</span></div>`)
-      .join('');
-  document.getElementById('bar').innerHTML = ['done', 'part', 'diff', 'miss']
-    .map((s) => `<i style="width:${(count(s) / all.length) * 100}%;background:${COLOR[s]}"></i>`)
-    .join('');
+      document.getElementById('cards').innerHTML =
+        `<div class="card"><b>${all.length}</b><span>Kul requirements</span></div>` +
+        ['done', 'part', 'diff', 'miss']
+          .map(
+            (s) =>
+              `<div class="card"><b>${count(s)}</b><span>${LABEL[s]} · ${Math.round((count(s) / all.length) * 100)}%</span></div>`
+          )
+          .join('');
+      document.getElementById('bar').innerHTML = ['done', 'part', 'diff', 'miss']
+        .map(
+          (s) => `<i style="width:${(count(s) / all.length) * 100}%;background:${COLOR[s]}"></i>`
+        )
+        .join('');
 
-  const render = (filter) => {
-    document.getElementById('sections').innerHTML = SECTIONS.map(([title, rows]) => {
-      const shown = rows.filter((r) => filter === 'all' || r[1] === filter);
-      if (!shown.length) return '';
-      return `<h2>${esc(title)}</h2><div class="table" role="table">
+      const render = (filter) => {
+        document.getElementById('sections').innerHTML = SECTIONS.map(([title, rows]) => {
+          const shown = rows.filter((r) => filter === 'all' || r[1] === filter);
+          if (!shown.length) return '';
+          return `<h2>${esc(title)}</h2><div class="table" role="table">
         <div class="row head" role="row"><div>PDF requirement</div><div>Haal</div><div>Code mein kya hai</div></div>
-        ${shown.map(([req, s, note]) => `<div class="row" role="row">
+        ${shown
+          .map(
+            ([req, s, note]) => `<div class="row" role="row">
           <div class="req">${esc(req)}</div>
           <div><span class="pill ${s}">${LABEL[s]}</span></div>
-          <div class="code">${esc(note || '—')}</div></div>`).join('')}
+          <div class="code">${esc(note || '—')}</div></div>`
+          )
+          .join('')}
       </div>`;
-    }).join('');
-  };
-  render('all');
-  document.querySelectorAll('.filters button').forEach((b) =>
-    b.addEventListener('click', () => {
-      document.querySelectorAll('.filters button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      render(b.dataset.f);
-    })
-  );
-</script>
-</body>
+        }).join('');
+      };
+      render('all');
+      document.querySelectorAll('.filters button').forEach((b) =>
+        b.addEventListener('click', () => {
+          document
+            .querySelectorAll('.filters button')
+            .forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+          render(b.dataset.f);
+        })
+      );
+    </script>
+  </body>
 </html>

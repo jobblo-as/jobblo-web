@@ -1,476 +1,1089 @@
 <!doctype html>
 <html lang="ur">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>State machines scan 3</title>
-<style>
-  :root {
-    --bg: #f4f5f0; --surface: #ffffff; --ink: #0b0b0b; --muted: #63665f; --line: #e6e7e1;
-    --brand: #2e6641; --hi-bg: #fde4df; --hi: #8a1c12; --md-bg: #fdf1d6; --md: #7a4b0a;
-    --lo-bg: #e4ecf8; --lo: #2a4c86; --ok-bg: #e3f4e6; --ok: #14532d;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-      --brand: #7fc79a; --hi-bg: #3d1a15; --hi: #f4a99c; --md-bg: #3a2d10; --md: #f3cf86;
-      --lo-bg: #172540; --lo: #a9c3f2; --ok-bg: #173322; --ok: #9be3b1;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-    --brand: #7fc79a; --hi-bg: #3d1a15; --hi: #f4a99c; --md-bg: #3a2d10; --md: #f3cf86;
-    --lo-bg: #172540; --lo: #a9c3f2; --ok-bg: #173322; --ok: #9be3b1;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); letter-spacing: -0.03em; margin: 0; }
-  h2 { font-size: 1.2rem; margin: 32px 0 10px; letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin: 6px 0 0; }
-  .note { background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-    padding: 12px 14px; color: var(--muted); margin-top: 16px; font-size: 0.9rem; }
-  .warn { border-color: var(--hi); color: var(--ink); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 20px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
-  .card b { display: block; font-size: 1.7rem; letter-spacing: -0.03em; }
-  .card span { color: var(--muted); font-size: 0.85rem; }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
-  .filters button { border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-    border-radius: 99px; padding: 6px 14px; font: inherit; font-size: 0.85rem; cursor: pointer; }
-  .filters button[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); font-weight: 600; }
-  .table { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .row { display: grid; grid-template-columns: 34px minmax(0, 2.2fr) minmax(0, 1.2fr) 120px; gap: 12px;
-    padding: 11px 16px; border-top: 1px solid var(--line); align-items: start; }
-  .row:first-child { border-top: 0; }
-  .row.head { background: var(--bg); color: var(--muted); font-size: 0.78rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em; }
-  .num { font-weight: 700; color: var(--brand); }
-  .where { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
-  .pill { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; margin: 0 4px 4px 0; }
-  .hi { background: var(--hi-bg); color: var(--hi); }
-  .md { background: var(--md-bg); color: var(--md); }
-  .lo { background: var(--lo-bg); color: var(--lo); }
-  .ok { background: var(--ok-bg); color: var(--ok); }
-  code { font-size: 0.84em; background: var(--bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
-  ol, ul { padding-left: 20px; } li { margin: 5px 0; }
-  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 6px 18px 10px; }
-  @media (max-width: 720px) {
-    .row { grid-template-columns: 28px minmax(0, 1fr); gap: 4px 10px; }
-    .row > .where, .row > .tags { grid-column: 2; }
-    .row.head { display: none; }
-  }
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>State machines scan 3</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --hi-bg: #fde4df;
+        --hi: #8a1c12;
+        --md-bg: #fdf1d6;
+        --md: #7a4b0a;
+        --lo-bg: #e4ecf8;
+        --lo: #2a4c86;
+        --ok-bg: #e3f4e6;
+        --ok: #14532d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #101311;
+          --surface: #181c19;
+          --ink: #eef0ea;
+          --muted: #a3a79e;
+          --line: #2a2f2b;
+          --brand: #7fc79a;
+          --hi-bg: #3d1a15;
+          --hi: #f4a99c;
+          --md-bg: #3a2d10;
+          --md: #f3cf86;
+          --lo-bg: #172540;
+          --lo: #a9c3f2;
+          --ok-bg: #173322;
+          --ok: #9be3b1;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #101311;
+        --surface: #181c19;
+        --ink: #eef0ea;
+        --muted: #a3a79e;
+        --line: #2a2f2b;
+        --brand: #7fc79a;
+        --hi-bg: #3d1a15;
+        --hi: #f4a99c;
+        --md-bg: #3a2d10;
+        --md: #f3cf86;
+        --lo-bg: #172540;
+        --lo: #a9c3f2;
+        --ok-bg: #173322;
+        --ok: #9be3b1;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 32px 0 10px;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: var(--muted);
+        margin-top: 16px;
+        font-size: 0.9rem;
+      }
+      .warn {
+        border-color: var(--hi);
+        color: var(--ink);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 12px;
+        margin-top: 20px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px 16px;
+      }
+      .card b {
+        display: block;
+        font-size: 1.7rem;
+        letter-spacing: -0.03em;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      .filters button {
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        border-radius: 99px;
+        padding: 6px 14px;
+        font: inherit;
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+      .filters button[aria-pressed='true'] {
+        border-color: var(--brand);
+        color: var(--brand);
+        font-weight: 600;
+      }
+      .table {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 34px minmax(0, 2.2fr) minmax(0, 1.2fr) 120px;
+        gap: 12px;
+        padding: 11px 16px;
+        border-top: 1px solid var(--line);
+        align-items: start;
+      }
+      .row:first-child {
+        border-top: 0;
+      }
+      .row.head {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.78rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .num {
+        font-weight: 700;
+        color: var(--brand);
+      }
+      .where {
+        color: var(--muted);
+        font-size: 0.85rem;
+        overflow-wrap: anywhere;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 99px;
+        padding: 2px 9px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        white-space: nowrap;
+        margin: 0 4px 4px 0;
+      }
+      .hi {
+        background: var(--hi-bg);
+        color: var(--hi);
+      }
+      .md {
+        background: var(--md-bg);
+        color: var(--md);
+      }
+      .lo {
+        background: var(--lo-bg);
+        color: var(--lo);
+      }
+      .ok {
+        background: var(--ok-bg);
+        color: var(--ok);
+      }
+      code {
+        font-size: 0.84em;
+        background: var(--bg);
+        padding: 1px 5px;
+        border-radius: 5px;
+        overflow-wrap: anywhere;
+      }
+      ol,
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin: 5px 0;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 6px 18px 10px;
+      }
+      @media (max-width: 720px) {
+        .row {
+          grid-template-columns: 28px minmax(0, 1fr);
+          gap: 4px 10px;
+        }
+        .row > .where,
+        .row > .tags {
+          grid-column: 2;
+        }
+        .row.head {
+          display: none;
+        }
+      }
 
-  .bugs { display: grid; gap: 10px; margin-top: 8px; }
-  details.bug { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-  details.bug > summary { list-style: none; cursor: pointer; padding: 14px 16px; display: grid;
-    grid-template-columns: 56px 1fr; gap: 6px 12px; align-items: start; }
-  details.bug > summary::-webkit-details-marker { display: none; }
-  details.bug > summary .id { font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
-  details.bug > summary .t { font-weight: 600; line-height: 1.4; }
-  details.bug > summary .tags { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
-  details.bug[open] > summary { border-bottom: 1px solid var(--line); }
-  .explain { padding: 12px 16px 16px; display: grid; gap: 10px; }
-  .explain h4 { margin: 0 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-  .explain p { margin: 0; line-height: 1.55; }
-  .explain .k { border-left: 3px solid var(--line); padding-left: 10px; }
-  .explain .b { border-left: 3px solid var(--hi); padding-left: 10px; }
-  .explain .y { border-left: 3px solid var(--brand); padding-left: 10px; }
-  .explain .w { font-size: 13px; color: var(--muted); word-break: break-word; }
-  .pill.mine { background: #efe3fb; color: #5b2a86; }
-  .legend { display: grid; gap: 6px; }
-  @media (max-width: 560px) { details.bug > summary { grid-template-columns: 44px 1fr; } }
-</style>
-</head>
-<body>
-<main>
-  <h1>Implicit state machines: teesra scan</h1>
-  <p class="sub">Web (user pages + admin) aur app, 3 Dec 2026. Pichhli report ke 73 fix hone ke baad naya scan. Har masle par click karo: <b>kya kaam karta hai</b>, <b>bug kya hai</b>, <b>fix kyun zaroori</b>.</p>
+      .bugs {
+        display: grid;
+        gap: 10px;
+        margin-top: 8px;
+      }
+      details.bug {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      details.bug > summary {
+        list-style: none;
+        cursor: pointer;
+        padding: 14px 16px;
+        display: grid;
+        grid-template-columns: 56px 1fr;
+        gap: 6px 12px;
+        align-items: start;
+      }
+      details.bug > summary::-webkit-details-marker {
+        display: none;
+      }
+      details.bug > summary .id {
+        font-weight: 700;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      details.bug > summary .t {
+        font-weight: 600;
+        line-height: 1.4;
+      }
+      details.bug > summary .tags {
+        grid-column: 2;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      details.bug[open] > summary {
+        border-bottom: 1px solid var(--line);
+      }
+      .explain {
+        padding: 12px 16px 16px;
+        display: grid;
+        gap: 10px;
+      }
+      .explain h4 {
+        margin: 0 0 2px;
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .explain p {
+        margin: 0;
+        line-height: 1.55;
+      }
+      .explain .k {
+        border-left: 3px solid var(--line);
+        padding-left: 10px;
+      }
+      .explain .b {
+        border-left: 3px solid var(--hi);
+        padding-left: 10px;
+      }
+      .explain .y {
+        border-left: 3px solid var(--brand);
+        padding-left: 10px;
+      }
+      .explain .w {
+        font-size: 13px;
+        color: var(--muted);
+        word-break: break-word;
+      }
+      .pill.mine {
+        background: #efe3fb;
+        color: #5b2a86;
+      }
+      .legend {
+        display: grid;
+        gap: 6px;
+      }
+      @media (max-width: 560px) {
+        details.bug > summary {
+          grid-template-columns: 44px 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Implicit state machines: teesra scan</h1>
+      <p class="sub">
+        Web (user pages + admin) aur app, 3 Dec 2026. Pichhli report ke 73 fix hone ke baad naya
+        scan. Har masle par click karo: <b>kya kaam karta hai</b>, <b>bug kya hai</b>,
+        <b>fix kyun zaroori</b>.
+      </p>
 
-  <p class="note"><b>State machine kya hai?</b> Koi bhi cheez jo ek haal se doosre haal mein jati hai: order (paid → in_progress → completed), dispute (open → resolved), subscription, chat waghaira. "Implicit" ka matlab yeh rules ek jagah likhe nahi, balki har page apni apni if-conditions mein rakhta hai. Jab ek page ka rule doosre ya server se alag ho, bug banta hai: ghalat button, ghalat label, ya user phans jata hai.</p>
+      <p class="note">
+        <b>State machine kya hai?</b> Koi bhi cheez jo ek haal se doosre haal mein jati hai: order
+        (paid → in_progress → completed), dispute (open → resolved), subscription, chat waghaira.
+        "Implicit" ka matlab yeh rules ek jagah likhe nahi, balki har page apni apni if-conditions
+        mein rakhta hai. Jab ek page ka rule doosre ya server se alag ho, bug banta hai: ghalat
+        button, ghalat label, ya user phans jata hai.
+      </p>
 
-  <div class="cards">
-    <div class="card"><b id="c-all">0</b><span>Masle mile</span></div>
-    <div class="card"><b id="c-hi">0</b><span>Zaroori (paisa / ghalat button / atka)</span></div>
-    <div class="card"><b id="c-md">0</b><span>Darmiyani</span></div>
-    <div class="card"><b id="c-lo">0</b><span>Chhote</span></div>
-    <div class="card"><b id="c-me">0</b><span>Maine khud dekha</span></div>
-    <div class="card"><b id="c-mine">0</b><span>Mere aaj ke fix se juda</span></div>
-  </div>
+      <div class="cards">
+        <div class="card"><b id="c-all">0</b><span>Masle mile</span></div>
+        <div class="card">
+          <b id="c-hi">0</b><span>Zaroori (paisa / ghalat button / atka)</span>
+        </div>
+        <div class="card"><b id="c-md">0</b><span>Darmiyani</span></div>
+        <div class="card"><b id="c-lo">0</b><span>Chhote</span></div>
+        <div class="card"><b id="c-me">0</b><span>Maine khud dekha</span></div>
+        <div class="card"><b id="c-mine">0</b><span>Mere aaj ke fix se juda</span></div>
+      </div>
 
-  <h2>Yeh naye bug kahan se aaye?</h2>
-  <div class="box"><ul>
-    <li><b>Zyada tar purane thay:</b> pehle scans har hisse mein ~25 masle tak mehdood thay aur alag cheezon par focus tha, is liye yeh chhoot gaye.</li>
-    <li><b>Kuch fix adhoore thay:</b> A-3, A-5, A-11, W-8, W-9, P-3, P-4. Fix ek jagah laga, baaqi jagah nahi.</li>
-    <li><b>Meri apni ghalti (purple «Mera fix» tag):</b> A-1 (chat restriction maine aaj add ki, overwrite check nahi kiya), W-5 (app banner jo kabhi nahi dikhega), W-14 (declined applicant ko wajah nahi), P-12 (dead code sirf web se hataya).</li>
-  </ul></div>
+      <h2>Yeh naye bug kahan se aaye?</h2>
+      <div class="box">
+        <ul>
+          <li>
+            <b>Zyada tar purane thay:</b> pehle scans har hisse mein ~25 masle tak mehdood thay aur
+            alag cheezon par focus tha, is liye yeh chhoot gaye.
+          </li>
+          <li>
+            <b>Kuch fix adhoore thay:</b> A-3, A-5, A-11, W-8, W-9, P-3, P-4. Fix ek jagah laga,
+            baaqi jagah nahi.
+          </li>
+          <li>
+            <b>Meri apni ghalti (purple «Mera fix» tag):</b> A-1 (chat restriction maine aaj add ki,
+            overwrite check nahi kiya), W-5 (app banner jo kabhi nahi dikhega), W-14 (declined
+            applicant ko wajah nahi), P-12 (dead code sirf web se hataya).
+          </li>
+        </ul>
+      </div>
 
-  <h2>Pehle kya theek karein (mashwara)</h2>
-  <div class="box"><ol>
-    <li><b>A-1</b> chat restriction khud hat jati hai (safety, mera fix).</li>
-    <li><b>A-2</b> Stripe incident se order hamesha phans jata hai (paisa).</li>
-    <li><b>W-2, P-2</b> ek dispute ke baad customer dobara dispute nahi khol sakta (paisa).</li>
-    <li><b>P-1</b> app direct hire pe SafePay screen aur dispute dikhati hai.</li>
-    <li><b>W-1</b> refund chalte hue «Start jobben».</li>
-    <li>Phir adhoore fixes, phir baaqi md, aakhir mein lo.</li>
-  </ol></div>
+      <h2>Pehle kya theek karein (mashwara)</h2>
+      <div class="box">
+        <ol>
+          <li><b>A-1</b> chat restriction khud hat jati hai (safety, mera fix).</li>
+          <li><b>A-2</b> Stripe incident se order hamesha phans jata hai (paisa).</li>
+          <li>
+            <b>W-2, P-2</b> ek dispute ke baad customer dobara dispute nahi khol sakta (paisa).
+          </li>
+          <li><b>P-1</b> app direct hire pe SafePay screen aur dispute dikhati hai.</li>
+          <li><b>W-1</b> refund chalte hue «Start jobben».</li>
+          <li>Phir adhoore fixes, phir baaqi md, aakhir mein lo.</li>
+        </ol>
+      </div>
 
-  <div class="box legend">
-    <div><span class="pill hi">Zaroori</span> paisa, safety, ya user/order phans jata hai</div>
-    <div><span class="pill md">Darmiyani</span> ghalat haal ya button dikhta hai, ya list purani rehti hai</div>
-    <div><span class="pill lo">Chhota</span> label, copy, ya kabhi kabhar hone wala</div>
-    <div><span class="pill ok">Maine dekha</span> maine khud code mein dobara confirm kiya · <span class="pill mine">Mera fix</span> mere aaj ke kaam se juda</div>
-  </div>
+      <div class="box legend">
+        <div><span class="pill hi">Zaroori</span> paisa, safety, ya user/order phans jata hai</div>
+        <div>
+          <span class="pill md">Darmiyani</span> ghalat haal ya button dikhta hai, ya list purani
+          rehti hai
+        </div>
+        <div><span class="pill lo">Chhota</span> label, copy, ya kabhi kabhar hone wala</div>
+        <div>
+          <span class="pill ok">Maine dekha</span> maine khud code mein dobara confirm kiya ·
+          <span class="pill mine">Mera fix</span> mere aaj ke kaam se juda
+        </div>
+      </div>
 
-  <div class="filters" role="group" aria-label="Filter">
-    <button data-f="all" aria-pressed="true">Sab</button>
-    <button data-f="web">Web user</button>
-    <button data-f="admin">Web admin</button>
-    <button data-f="app">App</button>
-    <button data-f="hi">Sirf zaroori</button>
-    <button data-f="me">Maine dekha</button>
-    <button data-f="mine">Mera fix</button>
-    <button data-f="open">Abhi khule</button>
-  </div>
-  <p class="note"><button type="button" id="expand">Sab khol do</button> <button type="button" id="collapse">Sab band karo</button></p>
+      <div class="filters" role="group" aria-label="Filter">
+        <button data-f="all" aria-pressed="true">Sab</button>
+        <button data-f="web">Web user</button>
+        <button data-f="admin">Web admin</button>
+        <button data-f="app">App</button>
+        <button data-f="hi">Sirf zaroori</button>
+        <button data-f="me">Maine dekha</button>
+        <button data-f="mine">Mera fix</button>
+        <button data-f="open">Abhi khule</button>
+      </div>
+      <p class="note">
+        <button type="button" id="expand">Sab khol do</button>
+        <button type="button" id="collapse">Sab band karo</button>
+      </p>
 
-  <h2 id="list-title">Saare masle</h2>
-  <div class="bugs" id="list"></div>
+      <h2 id="list-title">Saare masle</h2>
+      <div class="bugs" id="list"></div>
 
-  <h2>Jad (root causes)</h2>
-  <div class="box"><ul>
-    <li><b>Ek field, do kaam:</b> <code>Chat.status</code> order ka stage bhi hai aur moderation flag bhi, isi liye restriction overwrite ho jati hai (A-1).</li>
-    <li><b>«Koi dispute» vs «active dispute»:</b> kai jagah sirf yeh dekha jata hai ke dispute kabhi hua, us ka status nahi (W-2, P-2).</li>
-    <li><b><code>paymentMethod</code> bhool jana:</b> direct hire ko SafePay ki tarah dikhaya aur gina jata hai (P-1, A-6, W-13, P-4).</li>
-    <li><b>Aadhi refresh:</b> server ek action mein order, Payment, listing aur chat badalta hai, client sirf apni ek list refresh karta hai (A-3, A-9, P-3, P-13, W-6).</li>
-    <li><b>Backend routes bina UI:</b> kuch incident types aur provider ka direct-hire cancel, in ke haal tak pahunch hi nahi (A-2, W-13, P-11).</li>
-  </ul></div>
-  <p class="sub">Koi file badli nahi gayi. Yeh sirf scan hai.</p>
-</main>
-<script>
-// { id, area, sev, me, mine, title, kaam, bug, kyun, where }
-// kaam = feature kya karta hai; bug = kya ghalat hota hai; kyun = fix kyun zaroori
-const D = [
-  // ───────────────────────── Web user ─────────────────────────
-  { id: 'W-1', area: 'web', sev: 'hi', me: 1,
-    title: '«Start jobben» refund chalte hue bhi dikhta hai',
-    kaam: 'SafePay order paid hone ke baad provider apne order page par «Start jobben» (kaam shuru karo) dabata hai. Agar provider waqt par Stripe account set nahi karta, to system customer ko paisa wapas (start-deadline refund) karna shuru kar deta hai.',
-    bug: 'Web page sirf order ka <code>paid</code> status dekhta hai, refund wala field (<code>providerConnectTimeout.status</code>) nahi. Refund ya manual review chalte hue bhi button dikhta hai, aur dabane par server 409 error deta hai.',
-    kyun: 'Provider ko lagta hai woh kaam shuru kar sakta hai, jabke customer ka paisa wapas ja raha hai. Ghalat button, ghalat umeed. App mein yeh check pehle se hai, sirf web mein missing hai.',
-    where: 'ProviderOrderDetailPage.tsx:477-478; providerWorkController.js:66-74' },
-  { id: 'W-2', area: 'web', sev: 'hi', me: 1,
-    title: 'Ek dispute ke baad customer dobara dispute nahi khol sakta',
-    kaam: 'Customer approval page par «Opprett en tvist» (dispute kholo) daba sakta hai jab kaam theek na ho. Admin faisla karta hai. <code>no_action</code> (koi tabdeeli nahi) faisle ke baad order wapas paid / in_progress / ready_for_review par aa jata hai, yani kaam jaari rehta hai.',
-    bug: 'Page check karta hai ke "kabhi koi dispute hua ya nahi" (<code>!dispute</code>), yeh nahi ke "abhi koi dispute chal raha hai ya nahi". Purana band dispute hone se button hamesha ke liye chhup jata hai. Checklist bhi lock rehti hai.',
-    kyun: 'Agar baad mein dobara masla ho (provider kaam adhoora chhore), customer ke paas apna paisa bachane ka koi raasta nahi bachta. Server naya dispute allow karta hai, sirf button ghayab hai. Provider page sahi check (<code>activeDispute</code>) karta hai.',
-    where: 'SafePayApproval.tsx:620,1386; safePayStateService.js:71-83' },
-  { id: 'W-3', area: 'web', sev: 'md', me: 0,
-    title: 'Membership: «nayi plan lo» kehta hai, lekin khareedne nahi deta',
-    kaam: 'Membership page subscription ka card dikhata hai. Subscription khatam ho to «Velg en plan under» (neeche plan chuno) aata hai.',
-    bug: 'Jab renewal ki payment fail ho (<code>unpaid</code> / <code>past_due</code>), server status <code>expired</code> bhejta hai. Card kehta hai nayi plan lo, lekin checkout doosra field (<code>stripeStatus</code>) dekh kar rok deta hai ke purani subscription abhi hai.',
-    kyun: 'User ko aisi cheez khareedne ko kaha jata hai jo woh khareed hi nahi sakta. User phans jata hai aur paisa dene ka raasta nahi milta. Seedha revenue ka nuqsan.',
-    where: 'MembershipPage.tsx:340,~838; subscriptionV2Controller.js:120-125' },
-  { id: 'W-4', area: 'web', sev: 'md', me: 0,
-    title: 'Owner ki apni job pe «Se søkere» button band ho jata hai',
-    kaam: 'Job page par owner ko «Se søkere» (applicants dekho) button milta hai. Band jobs par doosron ke liye apply button dim (band) kar diya jata hai.',
-    bug: 'Dim karne wali condition (<code>isServiceClosed</code>) owner aur doosron mein farq nahi karti. Owner ki job paid / in_progress / completed ho to owner ka apna button bhi dead ho jata hai, aur use «søke» (apply) ka message dikhta hai.',
-    kyun: 'Owner apni hi job ke applicants aur valgt utfører (chuna hua karne wala) tak job page se nahi pahunch sakta. Confusing aur ghalat message.',
-    where: 'JobListingDetailPage.tsx:456,1049-1051' },
-  { id: 'W-5', area: 'web', sev: 'md', me: 1, mine: 1,
-    title: 'Dispute wali job overview mein «Velg utfører» dikhati hai (web + app)',
-    kaam: 'Backend ka overview endpoint har job ke saath us ka active order bhejta hai. Web «Mine søkere» aur app «Mine annonser» isi se dikhate hain ke kaun chuna gaya aur order kis haal mein hai.',
-    bug: 'Backend ki order list mein <code>disputed</code> aur <code>cancelled</code> nahi. Dispute wali job ka order nahi aata, to card kehta hai «Velg utfører» (karne wala chuno). Aaj maine app mein «SafePay-ordren er kansellert» banner lagaya tha, woh bhi isi wajah se kabhi nahi dikhega.',
-    kyun: 'Owner ko lagta hai kisi ko chuna hi nahi gaya, jabke paisa dispute mein phansa hai. Woh ghalti se kisi aur ko chun sakta hai. Meri apni fix bhi bekaar reh gayi.',
-    where: 'applicantController.js:211-221; MyApplicantsOverview.tsx:482; app my-jobs.tsx:210' },
-  { id: 'W-6', area: 'web', sev: 'md', me: 0,
-    title: 'Web pe «Kontakter denne perioden» purana number dikhata hai',
-    kaam: 'Har plan mein mahine ke kuch contacts (applications) milte hain. Job page dikhata hai: «X brukt · Y igjen» (X istemal hue, Y bache).',
-    bug: 'Apply, extra contact khareedne ya plan badalne ke baad yeh query refresh nahi hoti. Page band kiye bina number wahi rehta hai.',
-    kyun: 'User ko lagta hai contacts bache hain, apply karta hai, aur error aata hai. Ya woh bina zaroorat extra contact khareed leta hai. App mein yeh aaj fix ho chuka, web mein nahi.',
-    where: 'JobListingDetailPage.tsx:198; features/jobDetail/hook.ts:27-29' },
-  { id: 'W-7', area: 'web', sev: 'md', me: 0,
-    title: 'Upgrade modal adhoori payment ko nahi samajhta',
-    kaam: 'Contacts khatam hon to modal extra contact khareedne ka option deta hai.',
-    bug: 'Agar user ne pehle checkout khola aur payment nahi ki, server <code>checkout_open</code> bhejta hai. Modal ise nahi samajhta: na button, na wajah, na «payment jaari rakho» link. Ek <code>cooldown</code> wali branch bhi dead hai, server yeh kabhi bhejta hi nahi.',
-    kyun: 'User ko khali modal dikhta hai aur woh phans jata hai. Settings ka Contacts page yeh sahi handle karta hai, modal nahi.',
-    where: 'UpgradeModal.tsx:18-25,70-75,131; v2ExtraContacts.js:109-132' },
-  { id: 'W-8', area: 'web', sev: 'md', me: 0,
-    title: 'Nayi job ka Haster poll refund ko «dobara pay karo» samajhta hai',
-    kaam: 'Nayi job banate waqt user «Haster» (urgent mark) khareed sakta hai. Stripe se wapas aane par page status poll karta hai.',
-    bug: 'Sirf <code>paid</code> aur <code>pending</code> samajhta hai. <code>consumed</code> (istemal ho chuka), <code>refunding</code> aur <code>refunded</code> par kehta hai «Prøv å betale på nytt» (dobara pay karo). Job page wala poll aaj sahi kiya tha, yeh copy reh gayi.',
-    kyun: 'User ko do baar pay karne ka nyota milta hai, jabke paisa ya to lag chuka hai ya wapas aa raha hai. Do baar charge ka khatra.',
-    where: 'CreateJobForm.tsx:274-286' },
-  { id: 'W-9', area: 'web', sev: 'lo', me: 0,
-    title: 'Success page dispute wale order pe ghalat agla qadam batata hai',
-    kaam: 'Payment ke baad success page batata hai ke ab kya hoga.',
-    bug: '<code>disputed</code> order par customer ko «Neste steg er utførerens» (agla qadam provider ka) aur provider ko «Du kan starte arbeidet» (kaam shuru kar sakte ho) dikhta hai, chahe kaam ho chuka ho.',
-    kyun: 'Ghalat hidayat, chhota lekin confusing masla.',
-    where: 'SafePaySuccess.tsx:~190,210-215' },
-  { id: 'W-10', area: 'web', sev: 'lo', me: 0,
-    title: 'Owner actions ka promotion button purani copy hai',
-    kaam: 'Listing par «Fremhev annonsen» (ad promote karo) Vipps checkout kholta hai.',
-    bug: 'Yeh PromoteJobCard ki copy hai, bina aaj ke fixes ke. Vipps link na mile to kuch nahi hota, aur «already promoted» par page refresh nahi hota.',
-    kyun: 'Button dabane par kuch nahi hota, user ko pata nahi chalta kyun. Ek hi cheez do jagah alag chal rahi hai.',
-    where: 'ListingOwnerActions.tsx:97-101' },
-  { id: 'W-11', area: 'web', sev: 'lo', me: 0,
-    title: 'Browser Back pe pay buttons atke rehte hain (suspect)',
-    kaam: 'Pay button dabane par spinner chalta hai aur page Stripe ya Vipps par chala jata hai.',
-    bug: 'Browser Back dabane par page cache (bfcache) se wapas aata hai, spinner wala flag reset nahi hota, aur button band rehta hai. Aaj sirf BankID card mein iska fix lagaya tha.',
-    kyun: 'User dobara pay nahi kar pata jab tak page reload na kare. Browser par depend karta hai, is liye suspect.',
-    where: 'MembershipPage.tsx:426,451; ChatWindow.tsx:176-178; ContactsView.tsx:310; UpgradeModal.tsx:57; CreateJobForm.tsx:229-331' },
-  { id: 'W-12', area: 'web', sev: 'lo', me: 0,
-    title: 'Restricted chat mein typing box ab bhi dikhta hai',
-    kaam: 'Admin kisi chat ko <code>restricted</code> (band) kar sakta hai. Server phir messages rok deta hai.',
-    bug: 'Action bar chhup jata hai, lekin message likhne ka box dikhta rehta hai. Har message 403 error deta hai.',
-    kyun: 'User likhta hai aur har baar error aata hai. Box hi nahi dikhna chahiye, aur wajah likhi honi chahiye.',
-    where: 'ChatWindow.tsx:263; chatController.js:340' },
-  { id: 'W-13', area: 'web', sev: 'lo', me: 0,
-    title: 'Direct hire provider ko SafePay jaisa dikhta hai',
-    kaam: 'Direct hire mein customer bina SafePay seedha pay karta hai (order <code>accepted</code>, payment <code>unpaid</code>).',
-    bug: 'Provider ko «Godkjent» aur «Betalingsstatus ⏳ Venter» (payment baqi) dikhta hai, jaise SafePay ka paisa aana ho. Provider ke liye deal cancel karne ka button bhi web par nahi, jabke server allow karta hai.',
-    kyun: 'Provider ghalat samajhta hai ke Jobblo paisa dega. Aur customer chup ho jaye to provider deal khatam nahi kar sakta.',
-    where: 'ProviderOrderDetailPage.tsx:56-92,617-623; safepayController.js:381-397' },
-  { id: 'W-14', area: 'web', sev: 'lo', me: 0, mine: 1,
-    title: 'Declined applicant ko band button ki wajah nahi dikhti',
-    kaam: 'Aaj maine job page par yeh lagaya: agar order job ko hold kar raha ho (<code>hasActiveOrder</code>) to apply band ho, aur «Utfører er valgt» (karne wala chun liya gaya) dikhe.',
-    bug: 'Woh message sirf un logon ko dikhta hai jinhon ne apply nahi kiya. Declined applicant ko «Du kan søke på nytt» (dobara apply kar sakte ho) aur ek greyed button dikhta hai, koi wajah nahi.',
-    kyun: 'Ek message kehta hai «dobara apply karo», button kehta hai «nahi». Mere aaj ke fix ka bacha hua hissa.',
-    where: 'JobButton.tsx:47-52; JobListingDetailPage.tsx:1042' },
+      <h2>Jad (root causes)</h2>
+      <div class="box">
+        <ul>
+          <li>
+            <b>Ek field, do kaam:</b> <code>Chat.status</code> order ka stage bhi hai aur moderation
+            flag bhi, isi liye restriction overwrite ho jati hai (A-1).
+          </li>
+          <li>
+            <b>«Koi dispute» vs «active dispute»:</b> kai jagah sirf yeh dekha jata hai ke dispute
+            kabhi hua, us ka status nahi (W-2, P-2).
+          </li>
+          <li>
+            <b><code>paymentMethod</code> bhool jana:</b> direct hire ko SafePay ki tarah dikhaya
+            aur gina jata hai (P-1, A-6, W-13, P-4).
+          </li>
+          <li>
+            <b>Aadhi refresh:</b> server ek action mein order, Payment, listing aur chat badalta
+            hai, client sirf apni ek list refresh karta hai (A-3, A-9, P-3, P-13, W-6).
+          </li>
+          <li>
+            <b>Backend routes bina UI:</b> kuch incident types aur provider ka direct-hire cancel,
+            in ke haal tak pahunch hi nahi (A-2, W-13, P-11).
+          </li>
+        </ul>
+      </div>
+      <p class="sub">Koi file badli nahi gayi. Yeh sirf scan hai.</p>
+    </main>
+    <script>
+      // { id, area, sev, me, mine, title, kaam, bug, kyun, where }
+      // kaam = feature kya karta hai; bug = kya ghalat hota hai; kyun = fix kyun zaroori
+      const D = [
+        // ───────────────────────── Web user ─────────────────────────
+        {
+          id: 'W-1',
+          area: 'web',
+          sev: 'hi',
+          me: 1,
+          title: '«Start jobben» refund chalte hue bhi dikhta hai',
+          kaam: 'SafePay order paid hone ke baad provider apne order page par «Start jobben» (kaam shuru karo) dabata hai. Agar provider waqt par Stripe account set nahi karta, to system customer ko paisa wapas (start-deadline refund) karna shuru kar deta hai.',
+          bug: 'Web page sirf order ka <code>paid</code> status dekhta hai, refund wala field (<code>providerConnectTimeout.status</code>) nahi. Refund ya manual review chalte hue bhi button dikhta hai, aur dabane par server 409 error deta hai.',
+          kyun: 'Provider ko lagta hai woh kaam shuru kar sakta hai, jabke customer ka paisa wapas ja raha hai. Ghalat button, ghalat umeed. App mein yeh check pehle se hai, sirf web mein missing hai.',
+          where: 'ProviderOrderDetailPage.tsx:477-478; providerWorkController.js:66-74',
+        },
+        {
+          id: 'W-2',
+          area: 'web',
+          sev: 'hi',
+          me: 1,
+          title: 'Ek dispute ke baad customer dobara dispute nahi khol sakta',
+          kaam: 'Customer approval page par «Opprett en tvist» (dispute kholo) daba sakta hai jab kaam theek na ho. Admin faisla karta hai. <code>no_action</code> (koi tabdeeli nahi) faisle ke baad order wapas paid / in_progress / ready_for_review par aa jata hai, yani kaam jaari rehta hai.',
+          bug: 'Page check karta hai ke "kabhi koi dispute hua ya nahi" (<code>!dispute</code>), yeh nahi ke "abhi koi dispute chal raha hai ya nahi". Purana band dispute hone se button hamesha ke liye chhup jata hai. Checklist bhi lock rehti hai.',
+          kyun: 'Agar baad mein dobara masla ho (provider kaam adhoora chhore), customer ke paas apna paisa bachane ka koi raasta nahi bachta. Server naya dispute allow karta hai, sirf button ghayab hai. Provider page sahi check (<code>activeDispute</code>) karta hai.',
+          where: 'SafePayApproval.tsx:620,1386; safePayStateService.js:71-83',
+        },
+        {
+          id: 'W-3',
+          area: 'web',
+          sev: 'md',
+          me: 0,
+          title: 'Membership: «nayi plan lo» kehta hai, lekin khareedne nahi deta',
+          kaam: 'Membership page subscription ka card dikhata hai. Subscription khatam ho to «Velg en plan under» (neeche plan chuno) aata hai.',
+          bug: 'Jab renewal ki payment fail ho (<code>unpaid</code> / <code>past_due</code>), server status <code>expired</code> bhejta hai. Card kehta hai nayi plan lo, lekin checkout doosra field (<code>stripeStatus</code>) dekh kar rok deta hai ke purani subscription abhi hai.',
+          kyun: 'User ko aisi cheez khareedne ko kaha jata hai jo woh khareed hi nahi sakta. User phans jata hai aur paisa dene ka raasta nahi milta. Seedha revenue ka nuqsan.',
+          where: 'MembershipPage.tsx:340,~838; subscriptionV2Controller.js:120-125',
+        },
+        {
+          id: 'W-4',
+          area: 'web',
+          sev: 'md',
+          me: 0,
+          title: 'Owner ki apni job pe «Se søkere» button band ho jata hai',
+          kaam: 'Job page par owner ko «Se søkere» (applicants dekho) button milta hai. Band jobs par doosron ke liye apply button dim (band) kar diya jata hai.',
+          bug: 'Dim karne wali condition (<code>isServiceClosed</code>) owner aur doosron mein farq nahi karti. Owner ki job paid / in_progress / completed ho to owner ka apna button bhi dead ho jata hai, aur use «søke» (apply) ka message dikhta hai.',
+          kyun: 'Owner apni hi job ke applicants aur valgt utfører (chuna hua karne wala) tak job page se nahi pahunch sakta. Confusing aur ghalat message.',
+          where: 'JobListingDetailPage.tsx:456,1049-1051',
+        },
+        {
+          id: 'W-5',
+          area: 'web',
+          sev: 'md',
+          me: 1,
+          mine: 1,
+          title: 'Dispute wali job overview mein «Velg utfører» dikhati hai (web + app)',
+          kaam: 'Backend ka overview endpoint har job ke saath us ka active order bhejta hai. Web «Mine søkere» aur app «Mine annonser» isi se dikhate hain ke kaun chuna gaya aur order kis haal mein hai.',
+          bug: 'Backend ki order list mein <code>disputed</code> aur <code>cancelled</code> nahi. Dispute wali job ka order nahi aata, to card kehta hai «Velg utfører» (karne wala chuno). Aaj maine app mein «SafePay-ordren er kansellert» banner lagaya tha, woh bhi isi wajah se kabhi nahi dikhega.',
+          kyun: 'Owner ko lagta hai kisi ko chuna hi nahi gaya, jabke paisa dispute mein phansa hai. Woh ghalti se kisi aur ko chun sakta hai. Meri apni fix bhi bekaar reh gayi.',
+          where:
+            'applicantController.js:211-221; MyApplicantsOverview.tsx:482; app my-jobs.tsx:210',
+        },
+        {
+          id: 'W-6',
+          area: 'web',
+          sev: 'md',
+          me: 0,
+          title: 'Web pe «Kontakter denne perioden» purana number dikhata hai',
+          kaam: 'Har plan mein mahine ke kuch contacts (applications) milte hain. Job page dikhata hai: «X brukt · Y igjen» (X istemal hue, Y bache).',
+          bug: 'Apply, extra contact khareedne ya plan badalne ke baad yeh query refresh nahi hoti. Page band kiye bina number wahi rehta hai.',
+          kyun: 'User ko lagta hai contacts bache hain, apply karta hai, aur error aata hai. Ya woh bina zaroorat extra contact khareed leta hai. App mein yeh aaj fix ho chuka, web mein nahi.',
+          where: 'JobListingDetailPage.tsx:198; features/jobDetail/hook.ts:27-29',
+        },
+        {
+          id: 'W-7',
+          area: 'web',
+          sev: 'md',
+          me: 0,
+          title: 'Upgrade modal adhoori payment ko nahi samajhta',
+          kaam: 'Contacts khatam hon to modal extra contact khareedne ka option deta hai.',
+          bug: 'Agar user ne pehle checkout khola aur payment nahi ki, server <code>checkout_open</code> bhejta hai. Modal ise nahi samajhta: na button, na wajah, na «payment jaari rakho» link. Ek <code>cooldown</code> wali branch bhi dead hai, server yeh kabhi bhejta hi nahi.',
+          kyun: 'User ko khali modal dikhta hai aur woh phans jata hai. Settings ka Contacts page yeh sahi handle karta hai, modal nahi.',
+          where: 'UpgradeModal.tsx:18-25,70-75,131; v2ExtraContacts.js:109-132',
+        },
+        {
+          id: 'W-8',
+          area: 'web',
+          sev: 'md',
+          me: 0,
+          title: 'Nayi job ka Haster poll refund ko «dobara pay karo» samajhta hai',
+          kaam: 'Nayi job banate waqt user «Haster» (urgent mark) khareed sakta hai. Stripe se wapas aane par page status poll karta hai.',
+          bug: 'Sirf <code>paid</code> aur <code>pending</code> samajhta hai. <code>consumed</code> (istemal ho chuka), <code>refunding</code> aur <code>refunded</code> par kehta hai «Prøv å betale på nytt» (dobara pay karo). Job page wala poll aaj sahi kiya tha, yeh copy reh gayi.',
+          kyun: 'User ko do baar pay karne ka nyota milta hai, jabke paisa ya to lag chuka hai ya wapas aa raha hai. Do baar charge ka khatra.',
+          where: 'CreateJobForm.tsx:274-286',
+        },
+        {
+          id: 'W-9',
+          area: 'web',
+          sev: 'lo',
+          me: 0,
+          title: 'Success page dispute wale order pe ghalat agla qadam batata hai',
+          kaam: 'Payment ke baad success page batata hai ke ab kya hoga.',
+          bug: '<code>disputed</code> order par customer ko «Neste steg er utførerens» (agla qadam provider ka) aur provider ko «Du kan starte arbeidet» (kaam shuru kar sakte ho) dikhta hai, chahe kaam ho chuka ho.',
+          kyun: 'Ghalat hidayat, chhota lekin confusing masla.',
+          where: 'SafePaySuccess.tsx:~190,210-215',
+        },
+        {
+          id: 'W-10',
+          area: 'web',
+          sev: 'lo',
+          me: 0,
+          title: 'Owner actions ka promotion button purani copy hai',
+          kaam: 'Listing par «Fremhev annonsen» (ad promote karo) Vipps checkout kholta hai.',
+          bug: 'Yeh PromoteJobCard ki copy hai, bina aaj ke fixes ke. Vipps link na mile to kuch nahi hota, aur «already promoted» par page refresh nahi hota.',
+          kyun: 'Button dabane par kuch nahi hota, user ko pata nahi chalta kyun. Ek hi cheez do jagah alag chal rahi hai.',
+          where: 'ListingOwnerActions.tsx:97-101',
+        },
+        {
+          id: 'W-11',
+          area: 'web',
+          sev: 'lo',
+          me: 0,
+          title: 'Browser Back pe pay buttons atke rehte hain (suspect)',
+          kaam: 'Pay button dabane par spinner chalta hai aur page Stripe ya Vipps par chala jata hai.',
+          bug: 'Browser Back dabane par page cache (bfcache) se wapas aata hai, spinner wala flag reset nahi hota, aur button band rehta hai. Aaj sirf BankID card mein iska fix lagaya tha.',
+          kyun: 'User dobara pay nahi kar pata jab tak page reload na kare. Browser par depend karta hai, is liye suspect.',
+          where:
+            'MembershipPage.tsx:426,451; ChatWindow.tsx:176-178; ContactsView.tsx:310; UpgradeModal.tsx:57; CreateJobForm.tsx:229-331',
+        },
+        {
+          id: 'W-12',
+          area: 'web',
+          sev: 'lo',
+          me: 0,
+          title: 'Restricted chat mein typing box ab bhi dikhta hai',
+          kaam: 'Admin kisi chat ko <code>restricted</code> (band) kar sakta hai. Server phir messages rok deta hai.',
+          bug: 'Action bar chhup jata hai, lekin message likhne ka box dikhta rehta hai. Har message 403 error deta hai.',
+          kyun: 'User likhta hai aur har baar error aata hai. Box hi nahi dikhna chahiye, aur wajah likhi honi chahiye.',
+          where: 'ChatWindow.tsx:263; chatController.js:340',
+        },
+        {
+          id: 'W-13',
+          area: 'web',
+          sev: 'lo',
+          me: 0,
+          title: 'Direct hire provider ko SafePay jaisa dikhta hai',
+          kaam: 'Direct hire mein customer bina SafePay seedha pay karta hai (order <code>accepted</code>, payment <code>unpaid</code>).',
+          bug: 'Provider ko «Godkjent» aur «Betalingsstatus ⏳ Venter» (payment baqi) dikhta hai, jaise SafePay ka paisa aana ho. Provider ke liye deal cancel karne ka button bhi web par nahi, jabke server allow karta hai.',
+          kyun: 'Provider ghalat samajhta hai ke Jobblo paisa dega. Aur customer chup ho jaye to provider deal khatam nahi kar sakta.',
+          where: 'ProviderOrderDetailPage.tsx:56-92,617-623; safepayController.js:381-397',
+        },
+        {
+          id: 'W-14',
+          area: 'web',
+          sev: 'lo',
+          me: 0,
+          mine: 1,
+          title: 'Declined applicant ko band button ki wajah nahi dikhti',
+          kaam: 'Aaj maine job page par yeh lagaya: agar order job ko hold kar raha ho (<code>hasActiveOrder</code>) to apply band ho, aur «Utfører er valgt» (karne wala chun liya gaya) dikhe.',
+          bug: 'Woh message sirf un logon ko dikhta hai jinhon ne apply nahi kiya. Declined applicant ko «Du kan søke på nytt» (dobara apply kar sakte ho) aur ek greyed button dikhta hai, koi wajah nahi.',
+          kyun: 'Ek message kehta hai «dobara apply karo», button kehta hai «nahi». Mere aaj ke fix ka bacha hua hissa.',
+          where: 'JobButton.tsx:47-52; JobListingDetailPage.tsx:1042',
+        },
 
-  // ───────────────────────── Web admin ─────────────────────────
-  { id: 'A-1', area: 'admin', sev: 'hi', me: 1, mine: 1,
-    title: 'Chat restriction khud hi hat jati hai',
-    kaam: 'Chat report par admin faisla «chat_restricted» chun sakta hai. Is se chat band ho jati hai (<code>Chat.status = restricted</code>) aur koi message nahi bhej sakta. Yeh line maine aaj add ki thi.',
-    bug: '<code>Chat.status</code> ek hi field mein do kaam karta hai: order ka stage (paid, in_progress, completed...) aur moderation flag. Job start, payment, dispute, complete ya cancel hote hi code bina check kiye nayi value likh deta hai, aur restriction chup chaap khatam. Restriction hatane ka koi admin button bhi nahi.',
-    kyun: 'Admin samajhta hai harassment wali chat band hai, lekin agle order step par woh khud khul jati hai. Safety ka masla, aur mere apne fix se aaya.',
-    where: 'chatReportsAdminController.js:350; providerWorkController.js:128; SafePayCheckoutController.js:361' },
-  { id: 'A-2', area: 'admin', sev: 'hi', me: 1,
-    title: 'Stripe incident se order hamesha ke liye phans jata hai',
-    kaam: 'Stripe se ajeeb payment aaye (double payment, chargeback, ya kisi order se match na ho), to system ek incident banata hai, aur admin use «Stripe-hendelser» page se hal karta hai.',
-    bug: 'Page par sirf <code>duplicate_payment</code> aur <code>charge_dispute</code> ke buttons hain. <code>unmatched</code>, <code>refund</code> aur <code>charge_refund</code> ka na button hai na backend route. Aur jab tak <code>unmatched</code> incident khula hai, us order ka checkout hamesha 409 deta hai.',
-    kyun: 'Customer pay hi nahi kar sakta aur admin kuch nahi kar sakta. Order sirf database mein haath se theek ho sakta hai. Paise ka raasta band.',
-    where: 'StripeIncidentsPage.tsx:106-119; SafePayCheckoutController.js:854-880; routes/admin/index.js:41-51' },
-  { id: 'A-3', area: 'admin', sev: 'md', me: 0,
-    title: 'Dispute reopen ke baad SafePay aur Orders lists purani',
-    kaam: 'Admin band dispute ko «Gjenåpne» (dobara kholo) kar sakta hai. Server order aur Payment dono ko <code>disputed</code> kar deta hai.',
-    bug: 'Page sirf disputes ki list refresh karta hai. SafePay aur Orders pages purana status dikhate rehte hain. Pichle batch ka A-11 fix adhoora tha.',
-    kyun: 'Admin purana status dekh kar ghalat action le sakta hai, jaise paisa release karna.',
-    where: 'hooks/admin/safepay.ts:154; disputesAdminController.js:1117,1138' },
-  { id: 'A-4', area: 'admin', sev: 'md', me: 0,
-    title: '«Gjenåpne» un disputes pe bhi jahan server hamesha mana karta hai',
-    kaam: 'Reopen sirf tab ho sakta hai jab faisle mein paisa na hila ho.',
-    bug: 'Button har band dispute par dikhta hai. Jahan refund, transfer ya reversal ho chuka, server hamesha 409 deta hai. Zaroori data (<code>resolution</code>) list mein pehle se aata hai, phir bhi page use nahi dekhta.',
-    kyun: 'Admin button dabata hai aur error aata hai. Button wahan dikhna hi nahi chahiye.',
-    where: 'DisputesPage.tsx:233; DisputeDetailPage.tsx:96; disputesAdminController.js:1076-1080' },
-  { id: 'A-5', area: 'admin', sev: 'md', me: 0,
-    title: 'SafePay list mein do status filter nahi ho sakte',
-    kaam: 'SafePay page par admin orders ko status se filter karta hai.',
-    bug: '<code>ready_for_review</code> (godkjenning ka intezar) aur <code>partially_refunded</code> na page ke options mein hain na server ki allowlist mein. Pichla A-10 fix sirf Orders page pe laga tha.',
-    kyun: 'Jin orders pe admin ko nazar rakhni chahiye (approval ka intezar, aadha refund), unhein alag nahi dekh sakta.',
-    where: 'safePayAdminController.js:31-47; SafePayPage.tsx:40-54' },
-  { id: 'A-6', area: 'admin', sev: 'md', me: 0,
-    title: 'Direct hire SafePay list aur totals mein gina jata hai',
-    kaam: 'SafePay page aur us ka summary SafePay orders aur Jobblo fee dikhate hain.',
-    bug: 'Query <code>paymentMethod</code> par filter nahi karti. Direct hire (bina SafePay, unpaid) bhi list mein aate hain, fee ke saath, aur totals mein gine jate hain.',
-    kyun: 'Admin ke finance numbers ghalat: woh paisa jo Jobblo ke paas kabhi aaya hi nahi.',
-    where: 'safePayAdminController.js:25-90,174' },
-  { id: 'A-7', area: 'admin', sev: 'md', me: 0,
-    title: 'Deleted (anonymised) user ko «Verifiser» kar sakte hain',
-    kaam: 'Admin user ko verify kar sakta hai. Delete hone par account anonymise hota hai (<code>isDeleted</code>, <code>deactivated</code>).',
-    bug: 'Deleted users par bhi button dikhta hai, aur server bina check <code>verified: true</code> likh deta hai.',
-    kyun: 'Deleted account ka data badalna nahi chahiye. Ghalat record ban jata hai.',
-    where: 'UsersPage.tsx:183-190; usersAdminController.js:298' },
-  { id: 'A-8', area: 'admin', sev: 'md', me: 0,
-    title: 'Role select ghalat accounts pe',
-    kaam: 'Admin user ka role badal sakta hai.',
-    bug: 'Deleted account par select dikhta hai (server 404), aur inactive account par superAdmin option (server 400).',
-    kyun: 'Admin ko aise options dikhte hain jo hamesha fail hote hain.',
-    where: 'UsersPage.tsx:216-240; usersAdminController.js:196-200' },
-  { id: 'A-9', area: 'admin', sev: 'md', me: 0,
-    title: 'Chat report ke faisle ke baad baaqi lists purani',
-    kaam: 'Chat report se admin dispute khol sakta hai, user suspend kar sakta hai, ya chat restrict kar sakta hai.',
-    bug: 'Sirf chat report ki list refresh hoti hai. Disputes, SafePay, Orders, Users aur Chats pages purana status dikhate hain.',
-    kyun: 'Admin dusre page par jaye to woh tabdeeli nazar hi nahi aati jo abhi ki.',
-    where: 'AdminChatReportDetailPage.tsx:209-236' },
-  { id: 'A-10', area: 'admin', sev: 'md', me: 0,
-    title: 'Vipps subscribers ka «Betaling feilet» filter kaam nahi karta',
-    kaam: 'Abonnenter page subscribers ko payment method aur status se filter karta hai.',
-    bug: 'Vipps subscription mein <code>past_due</code> hota hi nahi, is liye «Betaling feilet» (payment fail) filter kabhi kuch nahi laata. Jo Vipps rows retry kar rahi hain woh «Betaling feilet» dikhti hain, lekin sirf «Aktiv» filter mein aati hain.',
-    kyun: 'Admin un logon ko nahi dhoondh sakta jin ki payment fail ho rahi hai.',
-    where: 'SubscribersAdminPage.tsx:30,56-57; subscribersAdminController.js:53,70-72' },
-  { id: 'A-11', area: 'admin', sev: 'md', me: 0,
-    title: 'Dashboard ka «Aktive abonnementer» ghalat count',
-    kaam: 'Dashboard card active subscriptions ginta hai.',
-    bug: 'Sirf Stripe <code>active</code> ginta hai, test aur live mila kar. <code>canceling</code> (ab bhi paid), <code>past_due</code> aur saare Vipps subscribers bahar reh jate hain. Pichla A-15 fix adhoora tha.',
-    kyun: 'Business ka sabse ahem number ghalat hai, aur Abonnenter page se kabhi match nahi karta.',
-    where: 'dashboardController.js:116' },
-  { id: 'A-12', area: 'admin', sev: 'md', me: 0,
-    title: 'Renovation project ka stage direct payment pe atak jata hai',
-    kaam: 'Admin renovation page project ka stage order aur contract se nikalta hai.',
-    bug: 'Direct payment wala order (<code>accepted</code>) gina nahi jata, is liye project poore kaam ke dauran «contract_signed» par atka rehta hai, «in_progress» kabhi nahi hota. Cancelled order bhi ghalat stage deta hai.',
-    kyun: 'Admin ko lagta hai kaam shuru hi nahi hua.',
-    where: 'renovationAdminController.js:43-54' },
-  { id: 'A-13', area: 'admin', sev: 'md', me: 0,
-    title: 'Chargeback buttons waqt se pehle, error be-wazeh',
-    kaam: 'Chargeback ka faisla aane ke baad admin paisa wapas lene ya case band karne ke buttons dabata hai.',
-    bug: 'Buttons <code>disputeStatus</code> dekhe bina dikhte hain, aur status raw English mein (needs_response). Jab server mana kare to sirf code bhejta hai, aur admin ko «Handlingen mislyktes» (action fail hua) dikhta hai, bina wajah.',
-    kyun: 'Admin ko samajh nahi aata ke kyun fail hua aur kab dobara try kare.',
-    where: 'StripeIncidentsPage.tsx:23-31; stripePaymentIncidentController.js:258,363,519' },
-  { id: 'A-14', area: 'admin', sev: 'lo', me: 0,
-    title: 'Admin edit API listing status bina check badal deti hai',
-    kaam: 'Admin listing edit kar sakta hai. Status badalne ka alag route hai jo live orders check karta hai.',
-    bug: 'Edit route bhi status lena allow karta hai, bina un checks ke. Abhi UI status nahi bhejta, sirf seedhi API call se ho sakta hai.',
-    kyun: 'Paid order wali listing ko <code>open</code> kiya ja sakta hai, aur dobara bik sakti hai. Future mein UI badla to khatra.',
-    where: 'servicesAdminController.js:221' },
-  { id: 'A-15', area: 'admin', sev: 'lo', me: 0,
-    title: 'Incidents filter mein client ka object seedha Mongo mein',
-    kaam: 'Incidents list status se filter hoti hai.',
-    bug: '<code>req.query.status</code> bina allowlist seedha database filter mein jata hai, to <code>status[$ne]=...</code> jaisa object bhi pass ho jata hai.',
-    kyun: 'Repo ka security rule hai ke client ka object kabhi Mongo filter mein na jaye. Sirf admin route hai, phir bhi theek hona chahiye.',
-    where: 'stripePaymentIncidentController.js:27' },
-  { id: 'A-16', area: 'admin', sev: 'lo', me: 0,
-    title: 'User detail page ghalat labels',
-    kaam: 'User ka detail page us ke orders, disputes aur subscription dikhata hai.',
-    bug: 'Yeh developer console ka badge use karta hai: khula dispute «New» dikhta hai, baaqi values raw English, aur deleted user «deleted».',
-    kyun: 'Admin dashboard mein ek hi cheez ke alag naam, confusing.',
-    where: 'UserDetailPage.tsx:127,396' },
-  { id: 'A-17', area: 'admin', sev: 'lo', me: 0,
-    title: 'Disputes summary cards list se match nahi karte',
-    kaam: 'Disputes page ke upar cards ginti dikhate hain.',
-    bug: '«Ikke tildelt» (assign nahi hua) sirf do status ginta hai, jabke list baaqi statuses pe bhi «Ta sak» (case lo) deti hai. «Høy prioritet» band disputes bhi ginta hai. <code>evidence_submitted</code> ka card nahi.',
-    kyun: 'Numbers kaam ka asli bojh nahi dikhate.',
-    where: 'disputesAdminController.js:165-180' },
-  { id: 'A-18', area: 'admin', sev: 'lo', me: 0,
-    title: 'Job report reopen karne se faisla mit jata hai',
-    kaam: 'Job reports ka status admin badalta hai.',
-    bug: 'Band report ko dobara under_review karne par resolution note, kisne aur kab, sab mit jata hai, aur timeline mein kuch nahi likha jata.',
-    kyun: 'Purana faisla gum ho jata hai, audit trail nahi bachti.',
-    where: 'jobReportsAdminController.js:145-153' },
-  { id: 'A-19', area: 'admin', sev: 'lo', me: 0,
-    title: 'Khatam hua coupon «Aktiv» dikhta hai',
-    kaam: 'Voucher page Stripe promotion codes dikhata hai.',
-    bug: 'Jo code apni max redemptions tak pahunch gaya, woh bhi «Aktiv» (active) dikhta hai.',
-    kyun: 'Admin samajhta hai coupon abhi chal raha hai.',
-    where: 'VoucherPage.tsx:130' },
-  { id: 'A-20', area: 'admin', sev: 'lo', me: 0,
-    title: 'Band chat report se bhi dispute khul sakta hai',
-    kaam: 'Chat report se admin SafePay dispute khol sakta hai.',
-    bug: 'Resolved ya dismissed report par bhi button dikhta hai, aur server bhi mana nahi karta. Linked dispute ka status bhi galat label map se aata hai.',
-    kyun: 'Band case se naya paisa wala dispute khul sakta hai.',
-    where: 'AdminChatReportDetailPage.tsx:641-658; chatReportsAdminController.js:423-440' },
-  { id: 'A-21', area: 'admin', sev: 'lo', me: 0,
-    title: 'Dispute detail mein English text, Order detail ke alag labels',
-    kaam: 'Dispute detail faisla aur wajah dikhata hai.',
-    bug: '«Utfall» (natija) aur «Årsak» (wajah) English enum text mein ("full refund to customer"). Order detail ki apni label map baaqi pages se alag hai.',
-    kyun: 'Dashboard mein ek hi cheez ke alag naam.',
-    where: 'DisputeDetailPage.tsx:327; OrderDetailPage.tsx:40-67' },
+        // ───────────────────────── Web admin ─────────────────────────
+        {
+          id: 'A-1',
+          area: 'admin',
+          sev: 'hi',
+          me: 1,
+          mine: 1,
+          title: 'Chat restriction khud hi hat jati hai',
+          kaam: 'Chat report par admin faisla «chat_restricted» chun sakta hai. Is se chat band ho jati hai (<code>Chat.status = restricted</code>) aur koi message nahi bhej sakta. Yeh line maine aaj add ki thi.',
+          bug: '<code>Chat.status</code> ek hi field mein do kaam karta hai: order ka stage (paid, in_progress, completed...) aur moderation flag. Job start, payment, dispute, complete ya cancel hote hi code bina check kiye nayi value likh deta hai, aur restriction chup chaap khatam. Restriction hatane ka koi admin button bhi nahi.',
+          kyun: 'Admin samajhta hai harassment wali chat band hai, lekin agle order step par woh khud khul jati hai. Safety ka masla, aur mere apne fix se aaya.',
+          where:
+            'chatReportsAdminController.js:350; providerWorkController.js:128; SafePayCheckoutController.js:361',
+        },
+        {
+          id: 'A-2',
+          area: 'admin',
+          sev: 'hi',
+          me: 1,
+          title: 'Stripe incident se order hamesha ke liye phans jata hai',
+          kaam: 'Stripe se ajeeb payment aaye (double payment, chargeback, ya kisi order se match na ho), to system ek incident banata hai, aur admin use «Stripe-hendelser» page se hal karta hai.',
+          bug: 'Page par sirf <code>duplicate_payment</code> aur <code>charge_dispute</code> ke buttons hain. <code>unmatched</code>, <code>refund</code> aur <code>charge_refund</code> ka na button hai na backend route. Aur jab tak <code>unmatched</code> incident khula hai, us order ka checkout hamesha 409 deta hai.',
+          kyun: 'Customer pay hi nahi kar sakta aur admin kuch nahi kar sakta. Order sirf database mein haath se theek ho sakta hai. Paise ka raasta band.',
+          where:
+            'StripeIncidentsPage.tsx:106-119; SafePayCheckoutController.js:854-880; routes/admin/index.js:41-51',
+        },
+        {
+          id: 'A-3',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Dispute reopen ke baad SafePay aur Orders lists purani',
+          kaam: 'Admin band dispute ko «Gjenåpne» (dobara kholo) kar sakta hai. Server order aur Payment dono ko <code>disputed</code> kar deta hai.',
+          bug: 'Page sirf disputes ki list refresh karta hai. SafePay aur Orders pages purana status dikhate rehte hain. Pichle batch ka A-11 fix adhoora tha.',
+          kyun: 'Admin purana status dekh kar ghalat action le sakta hai, jaise paisa release karna.',
+          where: 'hooks/admin/safepay.ts:154; disputesAdminController.js:1117,1138',
+        },
+        {
+          id: 'A-4',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: '«Gjenåpne» un disputes pe bhi jahan server hamesha mana karta hai',
+          kaam: 'Reopen sirf tab ho sakta hai jab faisle mein paisa na hila ho.',
+          bug: 'Button har band dispute par dikhta hai. Jahan refund, transfer ya reversal ho chuka, server hamesha 409 deta hai. Zaroori data (<code>resolution</code>) list mein pehle se aata hai, phir bhi page use nahi dekhta.',
+          kyun: 'Admin button dabata hai aur error aata hai. Button wahan dikhna hi nahi chahiye.',
+          where:
+            'DisputesPage.tsx:233; DisputeDetailPage.tsx:96; disputesAdminController.js:1076-1080',
+        },
+        {
+          id: 'A-5',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'SafePay list mein do status filter nahi ho sakte',
+          kaam: 'SafePay page par admin orders ko status se filter karta hai.',
+          bug: '<code>ready_for_review</code> (godkjenning ka intezar) aur <code>partially_refunded</code> na page ke options mein hain na server ki allowlist mein. Pichla A-10 fix sirf Orders page pe laga tha.',
+          kyun: 'Jin orders pe admin ko nazar rakhni chahiye (approval ka intezar, aadha refund), unhein alag nahi dekh sakta.',
+          where: 'safePayAdminController.js:31-47; SafePayPage.tsx:40-54',
+        },
+        {
+          id: 'A-6',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Direct hire SafePay list aur totals mein gina jata hai',
+          kaam: 'SafePay page aur us ka summary SafePay orders aur Jobblo fee dikhate hain.',
+          bug: 'Query <code>paymentMethod</code> par filter nahi karti. Direct hire (bina SafePay, unpaid) bhi list mein aate hain, fee ke saath, aur totals mein gine jate hain.',
+          kyun: 'Admin ke finance numbers ghalat: woh paisa jo Jobblo ke paas kabhi aaya hi nahi.',
+          where: 'safePayAdminController.js:25-90,174',
+        },
+        {
+          id: 'A-7',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Deleted (anonymised) user ko «Verifiser» kar sakte hain',
+          kaam: 'Admin user ko verify kar sakta hai. Delete hone par account anonymise hota hai (<code>isDeleted</code>, <code>deactivated</code>).',
+          bug: 'Deleted users par bhi button dikhta hai, aur server bina check <code>verified: true</code> likh deta hai.',
+          kyun: 'Deleted account ka data badalna nahi chahiye. Ghalat record ban jata hai.',
+          where: 'UsersPage.tsx:183-190; usersAdminController.js:298',
+        },
+        {
+          id: 'A-8',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Role select ghalat accounts pe',
+          kaam: 'Admin user ka role badal sakta hai.',
+          bug: 'Deleted account par select dikhta hai (server 404), aur inactive account par superAdmin option (server 400).',
+          kyun: 'Admin ko aise options dikhte hain jo hamesha fail hote hain.',
+          where: 'UsersPage.tsx:216-240; usersAdminController.js:196-200',
+        },
+        {
+          id: 'A-9',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Chat report ke faisle ke baad baaqi lists purani',
+          kaam: 'Chat report se admin dispute khol sakta hai, user suspend kar sakta hai, ya chat restrict kar sakta hai.',
+          bug: 'Sirf chat report ki list refresh hoti hai. Disputes, SafePay, Orders, Users aur Chats pages purana status dikhate hain.',
+          kyun: 'Admin dusre page par jaye to woh tabdeeli nazar hi nahi aati jo abhi ki.',
+          where: 'AdminChatReportDetailPage.tsx:209-236',
+        },
+        {
+          id: 'A-10',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Vipps subscribers ka «Betaling feilet» filter kaam nahi karta',
+          kaam: 'Abonnenter page subscribers ko payment method aur status se filter karta hai.',
+          bug: 'Vipps subscription mein <code>past_due</code> hota hi nahi, is liye «Betaling feilet» (payment fail) filter kabhi kuch nahi laata. Jo Vipps rows retry kar rahi hain woh «Betaling feilet» dikhti hain, lekin sirf «Aktiv» filter mein aati hain.',
+          kyun: 'Admin un logon ko nahi dhoondh sakta jin ki payment fail ho rahi hai.',
+          where: 'SubscribersAdminPage.tsx:30,56-57; subscribersAdminController.js:53,70-72',
+        },
+        {
+          id: 'A-11',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Dashboard ka «Aktive abonnementer» ghalat count',
+          kaam: 'Dashboard card active subscriptions ginta hai.',
+          bug: 'Sirf Stripe <code>active</code> ginta hai, test aur live mila kar. <code>canceling</code> (ab bhi paid), <code>past_due</code> aur saare Vipps subscribers bahar reh jate hain. Pichla A-15 fix adhoora tha.',
+          kyun: 'Business ka sabse ahem number ghalat hai, aur Abonnenter page se kabhi match nahi karta.',
+          where: 'dashboardController.js:116',
+        },
+        {
+          id: 'A-12',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Renovation project ka stage direct payment pe atak jata hai',
+          kaam: 'Admin renovation page project ka stage order aur contract se nikalta hai.',
+          bug: 'Direct payment wala order (<code>accepted</code>) gina nahi jata, is liye project poore kaam ke dauran «contract_signed» par atka rehta hai, «in_progress» kabhi nahi hota. Cancelled order bhi ghalat stage deta hai.',
+          kyun: 'Admin ko lagta hai kaam shuru hi nahi hua.',
+          where: 'renovationAdminController.js:43-54',
+        },
+        {
+          id: 'A-13',
+          area: 'admin',
+          sev: 'md',
+          me: 0,
+          title: 'Chargeback buttons waqt se pehle, error be-wazeh',
+          kaam: 'Chargeback ka faisla aane ke baad admin paisa wapas lene ya case band karne ke buttons dabata hai.',
+          bug: 'Buttons <code>disputeStatus</code> dekhe bina dikhte hain, aur status raw English mein (needs_response). Jab server mana kare to sirf code bhejta hai, aur admin ko «Handlingen mislyktes» (action fail hua) dikhta hai, bina wajah.',
+          kyun: 'Admin ko samajh nahi aata ke kyun fail hua aur kab dobara try kare.',
+          where: 'StripeIncidentsPage.tsx:23-31; stripePaymentIncidentController.js:258,363,519',
+        },
+        {
+          id: 'A-14',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Admin edit API listing status bina check badal deti hai',
+          kaam: 'Admin listing edit kar sakta hai. Status badalne ka alag route hai jo live orders check karta hai.',
+          bug: 'Edit route bhi status lena allow karta hai, bina un checks ke. Abhi UI status nahi bhejta, sirf seedhi API call se ho sakta hai.',
+          kyun: 'Paid order wali listing ko <code>open</code> kiya ja sakta hai, aur dobara bik sakti hai. Future mein UI badla to khatra.',
+          where: 'servicesAdminController.js:221',
+        },
+        {
+          id: 'A-15',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Incidents filter mein client ka object seedha Mongo mein',
+          kaam: 'Incidents list status se filter hoti hai.',
+          bug: '<code>req.query.status</code> bina allowlist seedha database filter mein jata hai, to <code>status[$ne]=...</code> jaisa object bhi pass ho jata hai.',
+          kyun: 'Repo ka security rule hai ke client ka object kabhi Mongo filter mein na jaye. Sirf admin route hai, phir bhi theek hona chahiye.',
+          where: 'stripePaymentIncidentController.js:27',
+        },
+        {
+          id: 'A-16',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'User detail page ghalat labels',
+          kaam: 'User ka detail page us ke orders, disputes aur subscription dikhata hai.',
+          bug: 'Yeh developer console ka badge use karta hai: khula dispute «New» dikhta hai, baaqi values raw English, aur deleted user «deleted».',
+          kyun: 'Admin dashboard mein ek hi cheez ke alag naam, confusing.',
+          where: 'UserDetailPage.tsx:127,396',
+        },
+        {
+          id: 'A-17',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Disputes summary cards list se match nahi karte',
+          kaam: 'Disputes page ke upar cards ginti dikhate hain.',
+          bug: '«Ikke tildelt» (assign nahi hua) sirf do status ginta hai, jabke list baaqi statuses pe bhi «Ta sak» (case lo) deti hai. «Høy prioritet» band disputes bhi ginta hai. <code>evidence_submitted</code> ka card nahi.',
+          kyun: 'Numbers kaam ka asli bojh nahi dikhate.',
+          where: 'disputesAdminController.js:165-180',
+        },
+        {
+          id: 'A-18',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Job report reopen karne se faisla mit jata hai',
+          kaam: 'Job reports ka status admin badalta hai.',
+          bug: 'Band report ko dobara under_review karne par resolution note, kisne aur kab, sab mit jata hai, aur timeline mein kuch nahi likha jata.',
+          kyun: 'Purana faisla gum ho jata hai, audit trail nahi bachti.',
+          where: 'jobReportsAdminController.js:145-153',
+        },
+        {
+          id: 'A-19',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Khatam hua coupon «Aktiv» dikhta hai',
+          kaam: 'Voucher page Stripe promotion codes dikhata hai.',
+          bug: 'Jo code apni max redemptions tak pahunch gaya, woh bhi «Aktiv» (active) dikhta hai.',
+          kyun: 'Admin samajhta hai coupon abhi chal raha hai.',
+          where: 'VoucherPage.tsx:130',
+        },
+        {
+          id: 'A-20',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Band chat report se bhi dispute khul sakta hai',
+          kaam: 'Chat report se admin SafePay dispute khol sakta hai.',
+          bug: 'Resolved ya dismissed report par bhi button dikhta hai, aur server bhi mana nahi karta. Linked dispute ka status bhi galat label map se aata hai.',
+          kyun: 'Band case se naya paisa wala dispute khul sakta hai.',
+          where: 'AdminChatReportDetailPage.tsx:641-658; chatReportsAdminController.js:423-440',
+        },
+        {
+          id: 'A-21',
+          area: 'admin',
+          sev: 'lo',
+          me: 0,
+          title: 'Dispute detail mein English text, Order detail ke alag labels',
+          kaam: 'Dispute detail faisla aur wajah dikhata hai.',
+          bug: '«Utfall» (natija) aur «Årsak» (wajah) English enum text mein ("full refund to customer"). Order detail ki apni label map baaqi pages se alag hai.',
+          kyun: 'Dashboard mein ek hi cheez ke alag naam.',
+          where: 'DisputeDetailPage.tsx:327; OrderDetailPage.tsx:40-67',
+        },
 
-  // ───────────────────────── App ─────────────────────────
-  { id: 'P-1', area: 'app', sev: 'hi', me: 1,
-    title: 'App direct hire ko SafePay screen pe bhejti hai aur dispute dikhati hai',
-    kaam: 'App order ke status se decide karti hai ke customer kaunsi screen khole (checkout, approval ya success). Direct hire mein Jobblo paisa hold nahi karta.',
-    bug: 'Routing function <code>paymentMethod</code> nahi dekhta. Completed direct hire SafePay approval screen kholta hai, jahan «Åpne tvist» (dispute kholo) dikhta hai. Provider screen aur dispute form bhi direct hire pe dispute dete hain.',
-    kyun: 'Dispute ka faida hi tab hai jab Jobblo ke paas paisa ho. Server mana karta hai («Tvist kan bare åpnes for oppdrag betalt med SafePay», yani dispute sirf SafePay orders pe), to user ko jhooti umeed aur error.',
-    where: 'src/utils/orderStatus.ts:40; approval/[orderId].tsx:698; safePayStateService.js:61-63' },
-  { id: 'P-2', area: 'app', sev: 'hi', me: 0,
-    title: 'App mein bhi dispute ke baad dobara dispute nahi',
-    kaam: 'Web W-2 jaisa hi: approval screen par «Åpne tvist».',
-    bug: 'Check <code>!hasDispute</code> hai (koi bhi dispute kabhi hua ho). <code>no_action</code> ke baad customer kabhi naya dispute nahi khol sakta.',
-    kyun: 'W-2 jaisa: customer ka paisa bachane ka raasta band.',
-    where: 'approval/[orderId].tsx:698' },
-  { id: 'P-3', area: 'app', sev: 'md', me: 0,
-    title: 'Direct hire complete ya cancel ke baad lists purani',
-    kaam: 'Customer direct hire ko complete ya cancel karta hai. Server listing ko completed ya dobara open karta hai.',
-    bug: 'Sirf applicants ka detail refresh hota hai. My-jobs, overview, Explore aur job detail purane rehte hain. Pichla P-8 fix adhoora tha.',
-    kyun: 'Cancel ke baad listing Explore mein wapas nahi dikhti, aur my-jobs purana status dikhata hai.',
-    where: 'components/domain/DirectOrderActions.tsx:28' },
-  { id: 'P-4', area: 'app', sev: 'md', me: 0,
-    title: 'Provider order: refund bhi «Venter» dikhta hai',
-    kaam: 'Provider order screen payment status aur photos ka lock dikhati hai.',
-    bug: 'Payment status sirf «Betalt» ya «Venter» (intezar) hai. Refunded, partially refunded aur direct (unpaid) sab «Venter» dikhte hain. «Bilder er låst... sendt til gjennomgang» (photos lock, review mein) completed / cancelled / disputed par bhi dikhta hai. Pichla P-11 fix adhoora tha.',
-    kyun: 'Provider ko lagta hai paisa aana baqi hai, jabke woh customer ko wapas ja chuka.',
-    where: 'provider/orders/[orderId].tsx:614-616,826' },
-  { id: 'P-5', area: 'app', sev: 'md', me: 0,
-    title: 'Extra contact: adhoori payment ke baad «Kjøp» pe 409',
-    kaam: 'Settings mein user extra contact khareedta hai (Stripe checkout).',
-    bug: 'Agar checkout confirm na ho ya error aaye, screen refresh nahi hoti. Server ne pending checkout rakha hota hai, screen phir bhi «Kjøp» (khareedo) dikhati hai, aur agla tap 409 deta hai.',
-    kyun: 'User dobara khareed nahi pata, aur «payment jaari rakho» ka option bhi nahi dikhta. iPhone pe zyada hota hai.',
-    where: 'settings/contacts.tsx:160-165; v2ExtraContacts.js:129,177-183' },
-  { id: 'P-6', area: 'app', sev: 'md', me: 0,
-    title: '«Si opp abonnement» jahan server mana karta hai',
-    kaam: 'User subscription cancel kar sakta hai.',
-    bug: 'Button <code>past_due</code> par bhi dikhta hai, aur plan change pending ho tab bhi. Server dono mana karta hai, aur raw English message dikhta hai.',
-    kyun: 'User cancel nahi kar pata aur error English mein samajh nahi aata.',
-    where: 'settings/subscription.tsx:346-360; v2Management.js:628-658' },
-  { id: 'P-7', area: 'app', sev: 'md', me: 0,
-    title: 'Kuch push notifications tap karne pe kuch nahi kholti',
-    kaam: 'Push tap karne par app sahi screen kholti hai (order, chat waghaira).',
-    bug: 'Jin pushes mein <code>event</code> field nahi, unhein router nahi pehchanta. Jaise auto-release warning («Du har N dager på deg til å godkjenne», yani approve karne ke N din bache), renovation signing ki baari, BankID reject, aur chat report ki info request.',
-    kyun: 'Sabse ahem reminder (warna paisa khud release ho jayega) tap karne pe kuch nahi kholta. User deadline miss kar sakta hai.',
-    where: 'app/_layout.tsx:162-196; scheduler/jobs.js:207-212; renovation/contract.js:449-455' },
-  { id: 'P-8', area: 'app', sev: 'lo', me: 0,
-    title: 'Provider dispute khole to us ki apni lists purani',
-    kaam: 'Provider bhi dispute khol sakta hai.',
-    bug: 'Provider ki «Mine søknader», orders aur SafePay history refresh nahi hoti, aur socket event bhi provider ko nahi jata.',
-    kyun: 'Provider ko purana status dikhta hai («Fortsett arbeidet», yani kaam jaari rakho).',
-    where: 'src/hooks/useDisputes.ts:22-26' },
-  { id: 'P-9', area: 'app', sev: 'lo', me: 0,
-    title: 'Dispute load na ho to «tvist mein faisla ho gaya» dikhta hai',
-    kaam: 'Approval screen disputed order par dispute ka haal batati hai.',
-    bug: 'Agar dispute ki query fail ya load ho rahi ho, screen kehti hai «Oppdraget er avgjort i en tvist» (dispute mein faisla ho gaya), jabke dispute abhi chal raha hai.',
-    kyun: 'Pata na ho to "faisla ho gaya" kehna ghalat hai, "load ho raha hai" kehna chahiye.',
-    where: 'approval/[orderId].tsx:668' },
-  { id: 'P-10', area: 'app', sev: 'lo', me: 0,
-    title: 'Provider order history mein raw English',
-    kaam: 'Provider order screen order ki history (timeline) dikhati hai.',
-    bug: 'Label map mein dispute_resolved, admin_cancelled, auto_released, direct_completed jaise actions nahi, to snake_case English dikhta hai.',
-    kyun: 'User ko samajh nahi aata ke order ke saath kya hua.',
-    where: 'provider/orders/[orderId].tsx:878' },
-  { id: 'P-11', area: 'app', sev: 'lo', me: 0,
-    title: 'App mein provider direct hire cancel nahi kar sakta',
-    kaam: 'Server customer aur provider dono ko direct hire khatam karne deta hai.',
-    bug: 'App mein provider ke liye button nahi.',
-    kyun: 'Customer chup ho jaye to provider <code>accepted</code> par atka rehta hai aur listing bhi held rehti hai.',
-    where: 'provider/orders/[orderId].tsx; safepayController.js:378-383' },
-  { id: 'P-12', area: 'app', sev: 'lo', me: 1, mine: 1,
-    title: 'Checkout mein dead code (web se hata, app mein reh gaya)',
-    kaam: '«Forrige betalingsforsøk mislyktes» (pichli payment fail hui) ka message.',
-    bug: 'Yeh <code>paymentStatus === failed</code> pe dikhta hai, aur <code>failed</code> enum mein hai hi nahi, to kabhi nahi chalta. Web copy maine aaj hata di thi, app wali reh gayi.',
-    kyun: 'Dead code jhooti umeed deta hai ke fail payment handle ho rahi hai. Aapka dead code wala rule.',
-    where: 'safepay/checkout/[orderId].tsx:423' },
-  { id: 'P-13', area: 'app', sev: 'lo', me: 0,
-    title: 'Renovation contract se hire ke baad lists purani',
-    kaam: 'Renovation contract screen se SafePay ya direct hire shuru hota hai.',
-    bug: 'Sirf contract refresh hota hai. My-jobs, overview, job detail aur applications purane rehte hain.',
-    kyun: 'User ko listing ka purana status dikhta hai.',
-    where: 'renovation-contract.tsx:174-190' },
-  { id: 'P-14', area: 'app', sev: 'lo', me: 0,
-    title: 'Maintenance overlay 60 second der se aata hai',
-    kaam: 'Maintenance mode mein server 503 deta hai, aur app full-screen overlay dikhati hai.',
-    bug: '503 par app alert dikhati hai, lekin maintenance status refresh nahi karti. Overlay 60 second ke poll tak nahi aata, aur beech mein baar baar alert aate hain.',
-    kyun: 'User ko alerts ki baarish, overlay der se.',
-    where: 'useMaintenanceStatus.ts:13; api/client.ts:226-227' },
-  { id: 'P-15', area: 'app', sev: 'lo', me: 0,
-    title: '(suspect) Extra contact ke baad job page ka count der se',
-    kaam: 'Extra contact khareedne ke baad contacts badhne chahiye.',
-    bug: 'Sirf contacts screen refresh hoti hai, job page wala «Kontakter denne perioden» nahi. Shayad 60 second tak purana rahe. Confirm nahi ke entitlements mein khareeda hua balance shamil hota hai.',
-    kyun: 'Chhota, lekin user ko lag sakta hai khareedari hui hi nahi.',
-    where: 'settings/contacts.tsx:163' },
-];
-const FIXED = new Set(['W-1','W-2','P-2','A-1','A-2','P-1','W-3','W-4','W-5','W-6','W-7','W-8','W-9','W-10','W-11','W-12','W-13','W-14','A-3','A-4','A-5','A-6','A-7','A-8','A-9','A-10','A-11','A-12','A-13','A-14','A-15','A-16','A-17','A-18','A-19','A-20','A-21','P-3','P-4','P-5','P-6','P-7','P-8','P-9','P-10','P-11','P-12','P-13','P-14','P-15']); // A-1, A-2, P-1 fixed 8 Dec; W-3..W-14, A-3..A-21, P-3..P-15 by 9 Dec
-const SEV = { hi: ['hi', 'Zaroori'], md: ['md', 'Darmiyani'], lo: ['lo', 'Chhota'] };
-const AREA = { web: 'Web user', admin: 'Web admin', app: 'App' };
-const list = document.getElementById('list');
-function render(f) {
-  list.innerHTML = '';
-  const rows = D.filter((d) =>
-    f === 'all' || f === d.area || (f === 'hi' && d.sev === 'hi') || (f === 'me' && d.me) ||
-    (f === 'mine' && d.mine) || (f === 'open' && !FIXED.has(d.id)));
-  for (const d of rows) {
-    const el = document.createElement('details');
-    el.className = 'bug';
-    el.innerHTML = `<summary><span class="id">${d.id}</span><span class="t">${d.title}</span>
+        // ───────────────────────── App ─────────────────────────
+        {
+          id: 'P-1',
+          area: 'app',
+          sev: 'hi',
+          me: 1,
+          title: 'App direct hire ko SafePay screen pe bhejti hai aur dispute dikhati hai',
+          kaam: 'App order ke status se decide karti hai ke customer kaunsi screen khole (checkout, approval ya success). Direct hire mein Jobblo paisa hold nahi karta.',
+          bug: 'Routing function <code>paymentMethod</code> nahi dekhta. Completed direct hire SafePay approval screen kholta hai, jahan «Åpne tvist» (dispute kholo) dikhta hai. Provider screen aur dispute form bhi direct hire pe dispute dete hain.',
+          kyun: 'Dispute ka faida hi tab hai jab Jobblo ke paas paisa ho. Server mana karta hai («Tvist kan bare åpnes for oppdrag betalt med SafePay», yani dispute sirf SafePay orders pe), to user ko jhooti umeed aur error.',
+          where:
+            'src/utils/orderStatus.ts:40; approval/[orderId].tsx:698; safePayStateService.js:61-63',
+        },
+        {
+          id: 'P-2',
+          area: 'app',
+          sev: 'hi',
+          me: 0,
+          title: 'App mein bhi dispute ke baad dobara dispute nahi',
+          kaam: 'Web W-2 jaisa hi: approval screen par «Åpne tvist».',
+          bug: 'Check <code>!hasDispute</code> hai (koi bhi dispute kabhi hua ho). <code>no_action</code> ke baad customer kabhi naya dispute nahi khol sakta.',
+          kyun: 'W-2 jaisa: customer ka paisa bachane ka raasta band.',
+          where: 'approval/[orderId].tsx:698',
+        },
+        {
+          id: 'P-3',
+          area: 'app',
+          sev: 'md',
+          me: 0,
+          title: 'Direct hire complete ya cancel ke baad lists purani',
+          kaam: 'Customer direct hire ko complete ya cancel karta hai. Server listing ko completed ya dobara open karta hai.',
+          bug: 'Sirf applicants ka detail refresh hota hai. My-jobs, overview, Explore aur job detail purane rehte hain. Pichla P-8 fix adhoora tha.',
+          kyun: 'Cancel ke baad listing Explore mein wapas nahi dikhti, aur my-jobs purana status dikhata hai.',
+          where: 'components/domain/DirectOrderActions.tsx:28',
+        },
+        {
+          id: 'P-4',
+          area: 'app',
+          sev: 'md',
+          me: 0,
+          title: 'Provider order: refund bhi «Venter» dikhta hai',
+          kaam: 'Provider order screen payment status aur photos ka lock dikhati hai.',
+          bug: 'Payment status sirf «Betalt» ya «Venter» (intezar) hai. Refunded, partially refunded aur direct (unpaid) sab «Venter» dikhte hain. «Bilder er låst... sendt til gjennomgang» (photos lock, review mein) completed / cancelled / disputed par bhi dikhta hai. Pichla P-11 fix adhoora tha.',
+          kyun: 'Provider ko lagta hai paisa aana baqi hai, jabke woh customer ko wapas ja chuka.',
+          where: 'provider/orders/[orderId].tsx:614-616,826',
+        },
+        {
+          id: 'P-5',
+          area: 'app',
+          sev: 'md',
+          me: 0,
+          title: 'Extra contact: adhoori payment ke baad «Kjøp» pe 409',
+          kaam: 'Settings mein user extra contact khareedta hai (Stripe checkout).',
+          bug: 'Agar checkout confirm na ho ya error aaye, screen refresh nahi hoti. Server ne pending checkout rakha hota hai, screen phir bhi «Kjøp» (khareedo) dikhati hai, aur agla tap 409 deta hai.',
+          kyun: 'User dobara khareed nahi pata, aur «payment jaari rakho» ka option bhi nahi dikhta. iPhone pe zyada hota hai.',
+          where: 'settings/contacts.tsx:160-165; v2ExtraContacts.js:129,177-183',
+        },
+        {
+          id: 'P-6',
+          area: 'app',
+          sev: 'md',
+          me: 0,
+          title: '«Si opp abonnement» jahan server mana karta hai',
+          kaam: 'User subscription cancel kar sakta hai.',
+          bug: 'Button <code>past_due</code> par bhi dikhta hai, aur plan change pending ho tab bhi. Server dono mana karta hai, aur raw English message dikhta hai.',
+          kyun: 'User cancel nahi kar pata aur error English mein samajh nahi aata.',
+          where: 'settings/subscription.tsx:346-360; v2Management.js:628-658',
+        },
+        {
+          id: 'P-7',
+          area: 'app',
+          sev: 'md',
+          me: 0,
+          title: 'Kuch push notifications tap karne pe kuch nahi kholti',
+          kaam: 'Push tap karne par app sahi screen kholti hai (order, chat waghaira).',
+          bug: 'Jin pushes mein <code>event</code> field nahi, unhein router nahi pehchanta. Jaise auto-release warning («Du har N dager på deg til å godkjenne», yani approve karne ke N din bache), renovation signing ki baari, BankID reject, aur chat report ki info request.',
+          kyun: 'Sabse ahem reminder (warna paisa khud release ho jayega) tap karne pe kuch nahi kholta. User deadline miss kar sakta hai.',
+          where:
+            'app/_layout.tsx:162-196; scheduler/jobs.js:207-212; renovation/contract.js:449-455',
+        },
+        {
+          id: 'P-8',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: 'Provider dispute khole to us ki apni lists purani',
+          kaam: 'Provider bhi dispute khol sakta hai.',
+          bug: 'Provider ki «Mine søknader», orders aur SafePay history refresh nahi hoti, aur socket event bhi provider ko nahi jata.',
+          kyun: 'Provider ko purana status dikhta hai («Fortsett arbeidet», yani kaam jaari rakho).',
+          where: 'src/hooks/useDisputes.ts:22-26',
+        },
+        {
+          id: 'P-9',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: 'Dispute load na ho to «tvist mein faisla ho gaya» dikhta hai',
+          kaam: 'Approval screen disputed order par dispute ka haal batati hai.',
+          bug: 'Agar dispute ki query fail ya load ho rahi ho, screen kehti hai «Oppdraget er avgjort i en tvist» (dispute mein faisla ho gaya), jabke dispute abhi chal raha hai.',
+          kyun: 'Pata na ho to "faisla ho gaya" kehna ghalat hai, "load ho raha hai" kehna chahiye.',
+          where: 'approval/[orderId].tsx:668',
+        },
+        {
+          id: 'P-10',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: 'Provider order history mein raw English',
+          kaam: 'Provider order screen order ki history (timeline) dikhati hai.',
+          bug: 'Label map mein dispute_resolved, admin_cancelled, auto_released, direct_completed jaise actions nahi, to snake_case English dikhta hai.',
+          kyun: 'User ko samajh nahi aata ke order ke saath kya hua.',
+          where: 'provider/orders/[orderId].tsx:878',
+        },
+        {
+          id: 'P-11',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: 'App mein provider direct hire cancel nahi kar sakta',
+          kaam: 'Server customer aur provider dono ko direct hire khatam karne deta hai.',
+          bug: 'App mein provider ke liye button nahi.',
+          kyun: 'Customer chup ho jaye to provider <code>accepted</code> par atka rehta hai aur listing bhi held rehti hai.',
+          where: 'provider/orders/[orderId].tsx; safepayController.js:378-383',
+        },
+        {
+          id: 'P-12',
+          area: 'app',
+          sev: 'lo',
+          me: 1,
+          mine: 1,
+          title: 'Checkout mein dead code (web se hata, app mein reh gaya)',
+          kaam: '«Forrige betalingsforsøk mislyktes» (pichli payment fail hui) ka message.',
+          bug: 'Yeh <code>paymentStatus === failed</code> pe dikhta hai, aur <code>failed</code> enum mein hai hi nahi, to kabhi nahi chalta. Web copy maine aaj hata di thi, app wali reh gayi.',
+          kyun: 'Dead code jhooti umeed deta hai ke fail payment handle ho rahi hai. Aapka dead code wala rule.',
+          where: 'safepay/checkout/[orderId].tsx:423',
+        },
+        {
+          id: 'P-13',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: 'Renovation contract se hire ke baad lists purani',
+          kaam: 'Renovation contract screen se SafePay ya direct hire shuru hota hai.',
+          bug: 'Sirf contract refresh hota hai. My-jobs, overview, job detail aur applications purane rehte hain.',
+          kyun: 'User ko listing ka purana status dikhta hai.',
+          where: 'renovation-contract.tsx:174-190',
+        },
+        {
+          id: 'P-14',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: 'Maintenance overlay 60 second der se aata hai',
+          kaam: 'Maintenance mode mein server 503 deta hai, aur app full-screen overlay dikhati hai.',
+          bug: '503 par app alert dikhati hai, lekin maintenance status refresh nahi karti. Overlay 60 second ke poll tak nahi aata, aur beech mein baar baar alert aate hain.',
+          kyun: 'User ko alerts ki baarish, overlay der se.',
+          where: 'useMaintenanceStatus.ts:13; api/client.ts:226-227',
+        },
+        {
+          id: 'P-15',
+          area: 'app',
+          sev: 'lo',
+          me: 0,
+          title: '(suspect) Extra contact ke baad job page ka count der se',
+          kaam: 'Extra contact khareedne ke baad contacts badhne chahiye.',
+          bug: 'Sirf contacts screen refresh hoti hai, job page wala «Kontakter denne perioden» nahi. Shayad 60 second tak purana rahe. Confirm nahi ke entitlements mein khareeda hua balance shamil hota hai.',
+          kyun: 'Chhota, lekin user ko lag sakta hai khareedari hui hi nahi.',
+          where: 'settings/contacts.tsx:163',
+        },
+      ];
+      const FIXED = new Set([
+        'W-1',
+        'W-2',
+        'P-2',
+        'A-1',
+        'A-2',
+        'P-1',
+        'W-3',
+        'W-4',
+        'W-5',
+        'W-6',
+        'W-7',
+        'W-8',
+        'W-9',
+        'W-10',
+        'W-11',
+        'W-12',
+        'W-13',
+        'W-14',
+        'A-3',
+        'A-4',
+        'A-5',
+        'A-6',
+        'A-7',
+        'A-8',
+        'A-9',
+        'A-10',
+        'A-11',
+        'A-12',
+        'A-13',
+        'A-14',
+        'A-15',
+        'A-16',
+        'A-17',
+        'A-18',
+        'A-19',
+        'A-20',
+        'A-21',
+        'P-3',
+        'P-4',
+        'P-5',
+        'P-6',
+        'P-7',
+        'P-8',
+        'P-9',
+        'P-10',
+        'P-11',
+        'P-12',
+        'P-13',
+        'P-14',
+        'P-15',
+      ]); // A-1, A-2, P-1 fixed 8 Dec; W-3..W-14, A-3..A-21, P-3..P-15 by 9 Dec
+      const SEV = { hi: ['hi', 'Zaroori'], md: ['md', 'Darmiyani'], lo: ['lo', 'Chhota'] };
+      const AREA = { web: 'Web user', admin: 'Web admin', app: 'App' };
+      const list = document.getElementById('list');
+      function render(f) {
+        list.innerHTML = '';
+        const rows = D.filter(
+          (d) =>
+            f === 'all' ||
+            f === d.area ||
+            (f === 'hi' && d.sev === 'hi') ||
+            (f === 'me' && d.me) ||
+            (f === 'mine' && d.mine) ||
+            (f === 'open' && !FIXED.has(d.id))
+        );
+        for (const d of rows) {
+          const el = document.createElement('details');
+          el.className = 'bug';
+          el.innerHTML = `<summary><span class="id">${d.id}</span><span class="t">${d.title}</span>
       <span class="tags">${FIXED.has(d.id) ? '<span class="pill ok">Fix hua</span>' : ''}<span class="pill ${SEV[d.sev][0]}">${SEV[d.sev][1]}</span><span class="pill lo">${AREA[d.area]}</span>${d.me ? '<span class="pill ok">Maine dekha</span>' : ''}${d.mine ? '<span class="pill mine">Mera fix</span>' : ''}</span></summary>
       <div class="explain">
         <div class="k"><h4>Kya kaam karta hai</h4><p>${d.kaam}</p></div>
@@ -478,28 +1091,37 @@ function render(f) {
         <div class="y"><h4>Fix kyun zaroori</h4><p>${d.kyun}</p></div>
         <div class="w"><code>${d.where}</code></div>
       </div>`;
-    list.appendChild(el);
-  }
-  document.getElementById('list-title').textContent = `Saare masle (${rows.length})`;
-}
-const count = (fn) => String(D.filter(fn).length);
-document.getElementById('c-all').textContent = String(D.length);
-document.getElementById('c-hi').textContent = count((d) => d.sev === 'hi');
-document.getElementById('c-md').textContent = count((d) => d.sev === 'md');
-document.getElementById('c-lo').textContent = count((d) => d.sev === 'lo');
-document.getElementById('c-me').textContent = count((d) => d.me);
-document.getElementById('c-mine').textContent = count((d) => d.mine);
-document.querySelectorAll('.filters button').forEach((b) =>
-  b.addEventListener('click', () => {
-    document.querySelectorAll('.filters button').forEach((x) => x.setAttribute('aria-pressed', 'false'));
-    b.setAttribute('aria-pressed', 'true');
-    render(b.dataset.f);
-  }));
-document.getElementById('expand').addEventListener('click', () =>
-  list.querySelectorAll('details').forEach((x) => (x.open = true)));
-document.getElementById('collapse').addEventListener('click', () =>
-  list.querySelectorAll('details').forEach((x) => (x.open = false)));
-render('all');
-</script>
-</body>
+          list.appendChild(el);
+        }
+        document.getElementById('list-title').textContent = `Saare masle (${rows.length})`;
+      }
+      const count = (fn) => String(D.filter(fn).length);
+      document.getElementById('c-all').textContent = String(D.length);
+      document.getElementById('c-hi').textContent = count((d) => d.sev === 'hi');
+      document.getElementById('c-md').textContent = count((d) => d.sev === 'md');
+      document.getElementById('c-lo').textContent = count((d) => d.sev === 'lo');
+      document.getElementById('c-me').textContent = count((d) => d.me);
+      document.getElementById('c-mine').textContent = count((d) => d.mine);
+      document.querySelectorAll('.filters button').forEach((b) =>
+        b.addEventListener('click', () => {
+          document
+            .querySelectorAll('.filters button')
+            .forEach((x) => x.setAttribute('aria-pressed', 'false'));
+          b.setAttribute('aria-pressed', 'true');
+          render(b.dataset.f);
+        })
+      );
+      document
+        .getElementById('expand')
+        .addEventListener('click', () =>
+          list.querySelectorAll('details').forEach((x) => (x.open = true))
+        );
+      document
+        .getElementById('collapse')
+        .addEventListener('click', () =>
+          list.querySelectorAll('details').forEach((x) => (x.open = false))
+        );
+      render('all');
+    </script>
+  </body>
 </html>

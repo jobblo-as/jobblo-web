@@ -1,192 +1,573 @@
 <!doctype html>
 <html lang="ur">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Test report 2 Dec</title>
-<style>
-  :root {
-    --bg: #f4f5f0; --surface: #ffffff; --ink: #0b0b0b; --muted: #63665f; --line: #e6e7e1;
-    --brand: #2e6641; --done-bg: #e3f4e6; --done: #14532d; --part-bg: #fdf1d6; --part: #7a4b0a;
-    --miss-bg: #fde4df; --miss: #8a1c12; --new-bg: #e4ecf8; --new: #2a4c86;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-      --brand: #7fc79a; --done-bg: #173322; --done: #9be3b1; --part-bg: #3a2d10; --part: #f3cf86;
-      --miss-bg: #3d1a15; --miss: #f4a99c; --new-bg: #172540; --new: #a9c3f2;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-    --brand: #7fc79a; --done-bg: #173322; --done: #9be3b1; --part-bg: #3a2d10; --part: #f3cf86;
-    --miss-bg: #3d1a15; --miss: #f4a99c; --new-bg: #172540; --new: #a9c3f2;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); letter-spacing: -0.03em; margin: 0; }
-  h2 { font-size: 1.2rem; margin: 36px 0 12px; letter-spacing: -0.02em; }
-  h3 { font-size: 1rem; margin: 20px 0 8px; }
-  .sub { color: var(--muted); margin: 6px 0 0; }
-  .note { background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-    padding: 12px 14px; color: var(--muted); margin-top: 16px; font-size: 0.9rem; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
-  .card b { display: block; font-size: 1.6rem; letter-spacing: -0.03em; }
-  .card span { color: var(--muted); font-size: 0.85rem; }
-  .table { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .row { display: grid; grid-template-columns: minmax(0, 1.1fr) 96px minmax(0, 1.7fr); gap: 12px;
-    padding: 12px 16px; border-top: 1px solid var(--line); align-items: start; }
-  .row:first-child { border-top: 0; }
-  .row.head { background: var(--bg); color: var(--muted); font-size: 0.8rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em; }
-  .req { font-weight: 600; }
-  .code { color: var(--muted); font-size: 0.9rem; }
-  .pill { display: inline-block; border-radius: 99px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
-  .done { background: var(--done-bg); color: var(--done); }
-  .part { background: var(--part-bg); color: var(--part); }
-  .miss { background: var(--miss-bg); color: var(--miss); }
-  .new { background: var(--new-bg); color: var(--new); }
-  code { font-size: 0.85em; background: var(--bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
-  ul { padding-left: 20px; } li { margin: 4px 0; }
-  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 4px 18px 10px; }
-  @media (max-width: 680px) {
-    .row { grid-template-columns: 1fr; gap: 6px; }
-    .row.head { display: none; }
-  }
-</style>
-</head>
-<body>
-<main>
-  <h1>Test report: 2 Dec 2026 ka kaam</h1>
-  <p class="sub">Is session mein jo bana aur jo fix hua, sab dobara test kiya (local, test DB, fake Vipps). Saath mein web aur app ki implicit state machines ki updated list.</p>
-  <p class="note">Koi commit ya push nahi hua. Sab tests local chale: Mongo <code>127.0.0.1:27017</code> (test DB), Vipps aur Stripe fake/mock. Asli Vipps, LIVE Stripe aur production ko haath nahi lagaya.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Test report 2 Dec</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --done-bg: #e3f4e6;
+        --done: #14532d;
+        --part-bg: #fdf1d6;
+        --part: #7a4b0a;
+        --miss-bg: #fde4df;
+        --miss: #8a1c12;
+        --new-bg: #e4ecf8;
+        --new: #2a4c86;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #101311;
+          --surface: #181c19;
+          --ink: #eef0ea;
+          --muted: #a3a79e;
+          --line: #2a2f2b;
+          --brand: #7fc79a;
+          --done-bg: #173322;
+          --done: #9be3b1;
+          --part-bg: #3a2d10;
+          --part: #f3cf86;
+          --miss-bg: #3d1a15;
+          --miss: #f4a99c;
+          --new-bg: #172540;
+          --new: #a9c3f2;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #101311;
+        --surface: #181c19;
+        --ink: #eef0ea;
+        --muted: #a3a79e;
+        --line: #2a2f2b;
+        --brand: #7fc79a;
+        --done-bg: #173322;
+        --done: #9be3b1;
+        --part-bg: #3a2d10;
+        --part: #f3cf86;
+        --miss-bg: #3d1a15;
+        --miss: #f4a99c;
+        --new-bg: #172540;
+        --new: #a9c3f2;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 36px 0 12px;
+        letter-spacing: -0.02em;
+      }
+      h3 {
+        font-size: 1rem;
+        margin: 20px 0 8px;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: var(--muted);
+        margin-top: 16px;
+        font-size: 0.9rem;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-top: 24px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px 16px;
+      }
+      .card b {
+        display: block;
+        font-size: 1.6rem;
+        letter-spacing: -0.03em;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      .table {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) 96px minmax(0, 1.7fr);
+        gap: 12px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        align-items: start;
+      }
+      .row:first-child {
+        border-top: 0;
+      }
+      .row.head {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .req {
+        font-weight: 600;
+      }
+      .code {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 99px;
+        padding: 2px 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .done {
+        background: var(--done-bg);
+        color: var(--done);
+      }
+      .part {
+        background: var(--part-bg);
+        color: var(--part);
+      }
+      .miss {
+        background: var(--miss-bg);
+        color: var(--miss);
+      }
+      .new {
+        background: var(--new-bg);
+        color: var(--new);
+      }
+      code {
+        font-size: 0.85em;
+        background: var(--bg);
+        padding: 1px 5px;
+        border-radius: 5px;
+        overflow-wrap: anywhere;
+      }
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 4px 18px 10px;
+      }
+      @media (max-width: 680px) {
+        .row {
+          grid-template-columns: 1fr;
+          gap: 6px;
+        }
+        .row.head {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Test report: 2 Dec 2026 ka kaam</h1>
+      <p class="sub">
+        Is session mein jo bana aur jo fix hua, sab dobara test kiya (local, test DB, fake Vipps).
+        Saath mein web aur app ki implicit state machines ki updated list.
+      </p>
+      <p class="note">
+        Koi commit ya push nahi hua. Sab tests local chale: Mongo <code>127.0.0.1:27017</code> (test
+        DB), Vipps aur Stripe fake/mock. Asli Vipps, LIVE Stripe aur production ko haath nahi
+        lagaya.
+      </p>
 
-  <div class="cards">
-    <div class="card"><b>2554 / 2554</b><span>Backend npm test (217 skipped: real-Mongo suites, alag chalaye)</span></div>
-    <div class="card"><b>19 / 19</b><span>Backend real-Mongo: Vipps subscription, admin Vipps, apply bina payout</span></div>
-    <div class="card"><b>237 / 237</b><span>Backend unit: subscriptionV2, adminSettings, promotion</span></div>
-    <div class="card"><b>44 / 44</b><span>Web e2e (7 specs), 27 screenshots</span></div>
-    <div class="card"><b>0</b><span>Web typecheck errors; app tsc errors</span></div>
-    <div class="card"><b>42 / 42</b><span>App *.check.mjs</span></div>
-  </div>
+      <div class="cards">
+        <div class="card">
+          <b>2554 / 2554</b
+          ><span>Backend npm test (217 skipped: real-Mongo suites, alag chalaye)</span>
+        </div>
+        <div class="card">
+          <b>19 / 19</b
+          ><span>Backend real-Mongo: Vipps subscription, admin Vipps, apply bina payout</span>
+        </div>
+        <div class="card">
+          <b>237 / 237</b><span>Backend unit: subscriptionV2, adminSettings, promotion</span>
+        </div>
+        <div class="card"><b>44 / 44</b><span>Web e2e (7 specs), 27 screenshots</span></div>
+        <div class="card"><b>0</b><span>Web typecheck errors; app tsc errors</span></div>
+        <div class="card"><b>42 / 42</b><span>App *.check.mjs</span></div>
+      </div>
 
-  <h2>1. Kya bana / fix hua, aur kaise test hua</h2>
-  <div class="table" role="table">
-    <div class="row head" role="row"><div>Kaam</div><div>Haal</div><div>Test</div></div>
+      <h2>1. Kya bana / fix hua, aur kaise test hua</h2>
+      <div class="table" role="table">
+        <div class="row head" role="row">
+          <div>Kaam</div>
+          <div>Haal</div>
+          <div>Test</div>
+        </div>
 
-    <div class="row"><div class="req">Direct job par apply bina Stripe payout ke</div><div><span class="pill done">Pass</span></div>
-      <div class="code">Route middleware hataya; payout check ab sirf jab SafePay ho sakta hai. <code>applyWithoutPayout.realmongo</code>: direct job apply hota hai; SafePay job ya "Jeg ønsker SafePay" par 403 <code>STRIPE_CONNECT_REQUIRED</code>.</div></div>
+        <div class="row">
+          <div class="req">Direct job par apply bina Stripe payout ke</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            Route middleware hataya; payout check ab sirf jab SafePay ho sakta hai.
+            <code>applyWithoutPayout.realmongo</code>: direct job apply hota hai; SafePay job ya
+            "Jeg ønsker SafePay" par 403 <code>STRIPE_CONNECT_REQUIRED</code>.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Provider order page par payout box (web + app)</div><div><span class="pill done">Pass</span></div>
-      <div class="code">e2e <code>payout-provider</code>: payout missing par box dikhta hai; ready par ya status read 503 par box nahi (ghalat "ready" nahi maana jata). Settings mein refresh ke baad status khud update. App: tsc + checks.</div></div>
+        <div class="row">
+          <div class="req">Provider order page par payout box (web + app)</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            e2e <code>payout-provider</code>: payout missing par box dikhta hai; ready par ya status
+            read 503 par box nahi (ghalat "ready" nahi maana jata). Settings mein refresh ke baad
+            status khud update. App: tsc + checks.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Subscriptions Vipps se (backend + web + admin)</div><div><span class="pill done">Pass</span></div>
-      <div class="code"><code>vippsSubscription.realmongo</code> (fake Vipps Recurring API): start, approve, activate sirf CHARGED par, ghalat amount par nahi, renewal charge, fail par expire, cancel period end tak, double start (concurrent) par ek hi record, webhook HMAC. <code>adminVippsSubscriptions.realmongo</code>: Abonnenter filter aur Nøkkeltall MRR. e2e <code>membership</code> (Vipps button, pending, active, canceling, return polling), <code>admin-subscribers</code>, <code>admin-finance-kpis</code>.</div></div>
+        <div class="row">
+          <div class="req">Subscriptions Vipps se (backend + web + admin)</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            <code>vippsSubscription.realmongo</code> (fake Vipps Recurring API): start, approve,
+            activate sirf CHARGED par, ghalat amount par nahi, renewal charge, fail par expire,
+            cancel period end tak, double start (concurrent) par ek hi record, webhook HMAC.
+            <code>adminVippsSubscriptions.realmongo</code>: Abonnenter filter aur Nøkkeltall MRR.
+            e2e <code>membership</code> (Vipps button, pending, active, canceling, return polling),
+            <code>admin-subscribers</code>, <code>admin-finance-kpis</code>.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Stripe aur Vipps subscription ek saath nahi</div><div><span class="pill done">Pass</span></div>
-      <div class="code">Unit <code>subscriptionV2Checkout</code>: Vipps record open ho to Stripe checkout 409 <code>active_subscription_exists</code>; Vipps start bhi Stripe subscription par rukta hai.</div></div>
+        <div class="row">
+          <div class="req">Stripe aur Vipps subscription ek saath nahi</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            Unit <code>subscriptionV2Checkout</code>: Vipps record open ho to Stripe checkout 409
+            <code>active_subscription_exists</code>; Vipps start bhi Stripe subscription par rukta
+            hai.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Direct payment: options ki line</div><div><span class="pill done">Pass</span></div>
-      <div class="code">"Dere kan betale med Vipps, bankoverføring eller kontant." (Vipps, bank transfer ya cash se pay karein). e2e <code>direct-hire</code>: note, card aur panel mein.</div></div>
+        <div class="row">
+          <div class="req">Direct payment: options ki line</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            "Dere kan betale med Vipps, bankoverføring eller kontant." (Vipps, bank transfer ya cash
+            se pay karein). e2e <code>direct-hire</code>: note, card aur panel mein.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Direct payment: PDF wali warning (theek ki gayi)</div><div><span class="pill done">Pass</span></div>
-      <div class="code">"Ved direkte betaling har du ikke SafePay-beskyttelse. Avtalen og betalingen er mellom dere, og Jobblo er ikke part i den." (SafePay ki hifazat nahi; deal aur payment aap ke beech, Jobblo party nahi). e2e: card + panel mein poora jumla.</div></div>
+        <div class="row">
+          <div class="req">Direct payment: PDF wali warning (theek ki gayi)</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            "Ved direkte betaling har du ikke SafePay-beskyttelse. Avtalen og betalingen er mellom
+            dere, og Jobblo er ikke part i den." (SafePay ki hifazat nahi; deal aur payment aap ke
+            beech, Jobblo party nahi). e2e: card + panel mein poora jumla.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">"Velg uten SafePay" se pehle confirm</div><div><span class="pill done">Pass</span></div>
-      <div class="code">e2e: dialog mein warning aur options; Avbryt par koi request nahi; OK par <code>direct: true</code>. App: Alert (tsc green, phone par nahi dekha).</div></div>
+        <div class="row">
+          <div class="req">"Velg uten SafePay" se pehle confirm</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            e2e: dialog mein warning aur options; Avbryt par koi request nahi; OK par
+            <code>direct: true</code>. App: Alert (tsc green, phone par nahi dekha).
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Baqi purane flows (regression)</div><div><span class="pill done">Pass</span></div>
-      <div class="code">e2e <code>flows-orders</code> (SafePay checkout, fee upar, cancelled, no-Stripe, Vipps card, admin Hast) aur <code>landing-payout-setup</code> green. Backend poora suite green.</div></div>
-  </div>
+        <div class="row">
+          <div class="req">Baqi purane flows (regression)</div>
+          <div><span class="pill done">Pass</span></div>
+          <div class="code">
+            e2e <code>flows-orders</code> (SafePay checkout, fee upar, cancelled, no-Stripe, Vipps
+            card, admin Hast) aur <code>landing-payout-setup</code> green. Backend poora suite
+            green.
+          </div>
+        </div>
+      </div>
 
-  <h2>2. Break pass (galat input aur race)</h2>
-  <div class="box"><ul>
-    <li>Do Vipps start ek saath: unique index, ek hi record, doosra 409.</li>
-    <li>Vipps ka amount ya currency ghalat: activate nahi hota.</li>
-    <li>Webhook bina signature ya ghalat signature: 401. Event par bharosa nahi, server khud Vipps se padhta hai.</li>
-    <li>Renewal charge FAILED ya grace ke baad bhi unpaid: plan expire, agreement stop.</li>
-    <li>Return par purana <code>/me</code> response naye status ko overwrite na kare (pehle bug tha, <code>cancelQueries</code> se fix, e2e 3 dafa repeat green).</li>
-    <li>Connect status 503 ya loading: "ready" nahi maana jata.</li>
-    <li>Bina login: Vipps start aur <code>/me</code> par 401 (tested). Business account par Vipps start 403 (tested). Admin Vipps data purane admin router ke peeche hai; is ka alag role test nahi likha.</li>
-  </ul></div>
+      <h2>2. Break pass (galat input aur race)</h2>
+      <div class="box">
+        <ul>
+          <li>Do Vipps start ek saath: unique index, ek hi record, doosra 409.</li>
+          <li>Vipps ka amount ya currency ghalat: activate nahi hota.</li>
+          <li>
+            Webhook bina signature ya ghalat signature: 401. Event par bharosa nahi, server khud
+            Vipps se padhta hai.
+          </li>
+          <li>Renewal charge FAILED ya grace ke baad bhi unpaid: plan expire, agreement stop.</li>
+          <li>
+            Return par purana <code>/me</code> response naye status ko overwrite na kare (pehle bug
+            tha, <code>cancelQueries</code> se fix, e2e 3 dafa repeat green).
+          </li>
+          <li>Connect status 503 ya loading: "ready" nahi maana jata.</li>
+          <li>
+            Bina login: Vipps start aur <code>/me</code> par 401 (tested). Business account par
+            Vipps start 403 (tested). Admin Vipps data purane admin router ke peeche hai; is ka alag
+            role test nahi likha.
+          </li>
+        </ul>
+      </div>
 
-  <h2>3. Kya test nahi hua</h2>
-  <div class="box"><ul>
-    <li>Asli Vipps test environment (Recurring aur ePayment): keys aur sales unit par Recurring abhi on nahi.</li>
-    <li>App asli phone par: sirf <code>tsc</code> aur check files.</li>
-    <li>Production ya LIVE Stripe: kabhi nahi (rule).</li>
-    <li>Note: backend full run mein "Cannot log after tests are done" warnings aati hain. Purani hain, koi test fail nahi.</li>
-    <li>Lint: web mein poore project ke 47 errors purane hain. Is session ki files mein 8 errors, sab purane <code>any</code> (HEAD par bhi), naya koi nahi.</li>
-  </ul></div>
+      <h2>3. Kya test nahi hua</h2>
+      <div class="box">
+        <ul>
+          <li>
+            Asli Vipps test environment (Recurring aur ePayment): keys aur sales unit par Recurring
+            abhi on nahi.
+          </li>
+          <li>App asli phone par: sirf <code>tsc</code> aur check files.</li>
+          <li>Production ya LIVE Stripe: kabhi nahi (rule).</li>
+          <li>
+            Note: backend full run mein "Cannot log after tests are done" warnings aati hain. Purani
+            hain, koi test fail nahi.
+          </li>
+          <li>
+            Lint: web mein poore project ke 47 errors purane hain. Is session ki files mein 8
+            errors, sab purane <code>any</code> (HEAD par bhi), naya koi nahi.
+          </li>
+        </ul>
+      </div>
 
-  <h2>4. Implicit state machines: web aur app (updated 2 Dec)</h2>
-  <p class="sub">Implicit state machine = jahan status ek string ya kai booleans se chalta hai, lekin "kaun se status se kaun se par ja sakte hain" kahin ek jagah likha nahi. Har screen apni list rakhti hai. Pehle wali scan (plan file) ko aaj code se dobara check kiya.</p>
+      <h2>4. Implicit state machines: web aur app (updated 2 Dec)</h2>
+      <p class="sub">
+        Implicit state machine = jahan status ek string ya kai booleans se chalta hai, lekin "kaun
+        se status se kaun se par ja sakte hain" kahin ek jagah likha nahi. Har screen apni list
+        rakhti hai. Pehle wali scan (plan file) ko aaj code se dobara check kiya.
+      </p>
 
-  <div class="table" role="table" style="margin-top:12px">
-    <div class="row head" role="row"><div>Machine</div><div>Haal</div><div>Kya hai</div></div>
+      <div class="table" role="table" style="margin-top: 12px">
+        <div class="row head" role="row">
+          <div>Machine</div>
+          <div>Haal</div>
+          <div>Kya hai</div>
+        </div>
 
-    <div class="row"><div class="req">Order status (web)</div><div><span class="pill miss">Khula</span></div>
-      <div class="code">"Paid" ki 4 alag lists; <code>api/orderAPI.ts</code> type mein <code>ready_for_review</code>/<code>disputed</code> nahi; admin "Avbryt" declined par dikhta, paid par chhupa; chat ka "Start fiks ferdig-betaling" refunded/cancelled order par bhi.</div></div>
+        <div class="row">
+          <div class="req">Order status (web)</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            "Paid" ki 4 alag lists; <code>api/orderAPI.ts</code> type mein
+            <code>ready_for_review</code>/<code>disputed</code> nahi; admin "Avbryt" declined par
+            dikhta, paid par chhupa; chat ka "Start fiks ferdig-betaling" refunded/cancelled order
+            par bhi.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Order status (app)</div><div><span class="pill miss">Khula</span></div>
-      <div class="code"><code>src/utils/orderRoute.ts</code>: <code>disputed</code> kisi list mein nahi, is liye checkout par jata hai. <code>my-jobs.tsx</code> label "Betal med SafePay" cancelled order par bhi. <code>ApplicationFlowSteps</code> steps ghalat ginta hai.</div></div>
+        <div class="row">
+          <div class="req">Order status (app)</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            <code>src/utils/orderRoute.ts</code>: <code>disputed</code> kisi list mein nahi, is liye
+            checkout par jata hai. <code>my-jobs.tsx</code> label "Betal med SafePay" cancelled
+            order par bhi. <code>ApplicationFlowSteps</code> steps ghalat ginta hai.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Direct order ka label (app my-jobs)</div><div><span class="pill new">Naya mila</span></div>
-      <div class="code"><code>customerOrderRoute</code> <code>paymentMethod</code> nahi dekhta: direct order (accepted) par button "Betal med SafePay" (SafePay se pay karein) likhta hai, halanke screen direct text dikhati hai.</div></div>
+        <div class="row">
+          <div class="req">Direct order ka label (app my-jobs)</div>
+          <div><span class="pill new">Naya mila</span></div>
+          <div class="code">
+            <code>customerOrderRoute</code> <code>paymentMethod</code> nahi dekhta: direct order
+            (accepted) par button "Betal med SafePay" (SafePay se pay karein) likhta hai, halanke
+            screen direct text dikhati hai.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">refunded / waiting_for_approval as order status</div><div><span class="pill miss">Khula</span></div>
-      <div class="code">Dono clients inhein order status maante hain; asal mein ye paymentStatus aur Service ke hain.</div></div>
+        <div class="row">
+          <div class="req">refunded / waiting_for_approval as order status</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            Dono clients inhein order status maante hain; asal mein ye paymentStatus aur Service ke
+            hain.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Live refresh (web socket)</div><div><span class="pill miss">Khula</span></div>
-      <div class="code"><code>features/notifications/hooks.ts</code> <code>['myApplicants']</code>, <code>['services']</code>, <code>['orders']</code> invalidate karta hai, lekin pages <code>['applicants', …]</code>, <code>['applicants-overview']</code>, <code>['my-orders']</code> use karte hain. Mine søkere aur Mine annonser live refresh nahi hote. App mein order socket hai hi nahi.</div></div>
+        <div class="row">
+          <div class="req">Live refresh (web socket)</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            <code>features/notifications/hooks.ts</code> <code>['myApplicants']</code>,
+            <code>['services']</code>, <code>['orders']</code> invalidate karta hai, lekin pages
+            <code>['applicants', …]</code>, <code>['applicants-overview']</code>,
+            <code>['my-orders']</code> use karte hain. Mine søkere aur Mine annonser live refresh
+            nahi hote. App mein order socket hai hi nahi.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">SafePay history "stage" (web + app)</div><div><span class="pill miss">Khula</span></div>
-      <div class="code">12 branch ternary, 6+ fields se stage banta hai (web SafePayHistoryView, app settings/safepay).</div></div>
+        <div class="row">
+          <div class="req">SafePay history "stage" (web + app)</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            12 branch ternary, 6+ fields se stage banta hai (web SafePayHistoryView, app
+            settings/safepay).
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Subscription status labels (web + app)</div><div><span class="pill miss">Khula</span></div>
-      <div class="code"><code>canceled</code> vs <code>cancelled</code>; anjaana status "Aktivt" dikhta hai.</div></div>
+        <div class="row">
+          <div class="req">Subscription status labels (web + app)</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            <code>canceled</code> vs <code>cancelled</code>; anjaana status "Aktivt" dikhta hai.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Vipps subscription (web Membership)</div><div><span class="pill new">Naya, theek</span></div>
-      <div class="code">Statuses pending → active → canceling → canceled / expired / failed. Backend par CAS ke saath, web <code>VIPPS_OPEN_STATUSES</code> ek jagah. Return par <code>?vipps=return</code> + polling flag (10×3 s) chhoti implicit machine hai, tested.</div></div>
+        <div class="row">
+          <div class="req">Vipps subscription (web Membership)</div>
+          <div><span class="pill new">Naya, theek</span></div>
+          <div class="code">
+            Statuses pending → active → canceling → canceled / expired / failed. Backend par CAS ke
+            saath, web <code>VIPPS_OPEN_STATUSES</code> ek jagah. Return par
+            <code>?vipps=return</code> + polling flag (10×3 s) chhoti implicit machine hai, tested.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Connect / payout readiness</div><div><span class="pill part">Aadha</span></div>
-      <div class="code">Theek: app <code>ApplyModal</code> ab default "ready" nahi; web <code>OrderRequestModal</code> asli status leta hai; provider order page loading/503 par ready nahi maanta. Khula: 3 alag vocabularies (web, app, backend) aur backend par <code>account.updated</code> webhook nahi.</div></div>
+        <div class="row">
+          <div class="req">Connect / payout readiness</div>
+          <div><span class="pill part">Aadha</span></div>
+          <div class="code">
+            Theek: app <code>ApplyModal</code> ab default "ready" nahi; web
+            <code>OrderRequestModal</code> asli status leta hai; provider order page loading/503 par
+            ready nahi maanta. Khula: 3 alag vocabularies (web, app, backend) aur backend par
+            <code>account.updated</code> webhook nahi.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Service (listing) status</div><div><span class="pill miss">Khula</span></div>
-      <div class="code">"Closed" set 4+ jagah, label maps 6+ jagah; admin "Åpne" paid order wali listing ko bhi open kar deta hai; refund/cancel ke baad listing <code>paid</code>/<code>in_progress</code> par atki rehti hai.</div></div>
+        <div class="row">
+          <div class="req">Service (listing) status</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            "Closed" set 4+ jagah, label maps 6+ jagah; admin "Åpne" paid order wali listing ko bhi
+            open kar deta hai; refund/cancel ke baad listing <code>paid</code>/<code
+              >in_progress</code
+            >
+            par atki rehti hai.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Disputes</div><div><span class="pill part">Aadha</span></div>
-      <div class="code">Clients shared constants use karte hain; web mein <code>rejected</code> extra hai jo backend mein nahi.</div></div>
+        <div class="row">
+          <div class="req">Disputes</div>
+          <div><span class="pill part">Aadha</span></div>
+          <div class="code">
+            Clients shared constants use karte hain; web mein <code>rejected</code> extra hai jo
+            backend mein nahi.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Auth flows (web + app)</div><div><span class="pill miss">Khula</span></div>
-      <div class="code">Forgot password, MFA, email verify: booleans aur step numbers. OAuth return ke 5 result types; web OAuthSuccess hamesha <code>/home</code> jata hai aur error login par gira deta hai.</div></div>
+        <div class="row">
+          <div class="req">Auth flows (web + app)</div>
+          <div><span class="pill miss">Khula</span></div>
+          <div class="code">
+            Forgot password, MFA, email verify: booleans aur step numbers. OAuth return ke 5 result
+            types; web OAuthSuccess hamesha <code>/home</code> jata hai aur error login par gira
+            deta hai.
+          </div>
+        </div>
 
-    <div class="row"><div class="req">Chhote flows</div><div><span class="pill part">Theek chal rahe</span></div>
-      <div class="code">Push permission, cookie consent, maintenance, post-job wizard modes, direct-payment confirm. Abhi koi bug nahi mila.</div></div>
-  </div>
+        <div class="row">
+          <div class="req">Chhote flows</div>
+          <div><span class="pill part">Theek chal rahe</span></div>
+          <div class="code">
+            Push permission, cookie consent, maintenance, post-job wizard modes, direct-payment
+            confirm. Abhi koi bug nahi mila.
+          </div>
+        </div>
+      </div>
 
-  <h3>Backend (jo client ko asar karte hain)</h3>
-  <div class="box"><ul>
-    <li><b>Theek hua:</b> <code>transitionOrder</code> ab direct order complete/cancel mein use hota hai (pehle sirf tests mein).</li>
-    <li><b>Khula:</b> baqi ~18 jagah <code>Order.status</code> seedha likhte hain; approve par order <code>completed</code> payout se pehle; dispute resolve bina CAS.</li>
-    <li><b>Khula:</b> <code>accountStatus: 'deactivated'</code> likha jata hai (<code>controllers/users/profileController.js:465</code>), lekin User enum mein nahi (<code>models/User.js:187</code>).</li>
-    <li><b>Khula:</b> SubscriptionV2 status 3 writers, koi current status check nahi (late webhook canceled ko zinda kar sakta).</li>
-  </ul></div>
+      <h3>Backend (jo client ko asar karte hain)</h3>
+      <div class="box">
+        <ul>
+          <li>
+            <b>Theek hua:</b> <code>transitionOrder</code> ab direct order complete/cancel mein use
+            hota hai (pehle sirf tests mein).
+          </li>
+          <li>
+            <b>Khula:</b> baqi ~18 jagah <code>Order.status</code> seedha likhte hain; approve par
+            order <code>completed</code> payout se pehle; dispute resolve bina CAS.
+          </li>
+          <li>
+            <b>Khula:</b> <code>accountStatus: 'deactivated'</code> likha jata hai
+            (<code>controllers/users/profileController.js:465</code>), lekin User enum mein nahi
+            (<code>models/User.js:187</code>).
+          </li>
+          <li>
+            <b>Khula:</b> SubscriptionV2 status 3 writers, koi current status check nahi (late
+            webhook canceled ko zinda kar sakta).
+          </li>
+        </ul>
+      </div>
 
-  <h3>Fix order (mashwara, sirf aap ke kehne par)</h3>
-  <div class="box"><ul>
-    <li>1. Chhote live bugs: web socket keys, app <code>disputed</code> route, my-jobs label (cancelled + direct), <code>deactivated</code> enum.</li>
-    <li>2. Har client mein ek order-status constants file (paid, money-held, approvable, terminal, labels), backend ke mutabiq.</li>
-    <li>3. Backend order writes ek ek karke <code>transitionOrder</code> se; approve ordering; CAS.</li>
-    <li>4. Service status refund/cancel ke baad; subscription CAS.</li>
-  </ul></div>
+      <h3>Fix order (mashwara, sirf aap ke kehne par)</h3>
+      <div class="box">
+        <ul>
+          <li>
+            1. Chhote live bugs: web socket keys, app <code>disputed</code> route, my-jobs label
+            (cancelled + direct), <code>deactivated</code> enum.
+          </li>
+          <li>
+            2. Har client mein ek order-status constants file (paid, money-held, approvable,
+            terminal, labels), backend ke mutabiq.
+          </li>
+          <li>
+            3. Backend order writes ek ek karke <code>transitionOrder</code> se; approve ordering;
+            CAS.
+          </li>
+          <li>4. Service status refund/cancel ke baad; subscription CAS.</li>
+        </ul>
+      </div>
 
-  <h2>5. Screenshots</h2>
-  <p class="note">Folder (temporary, reboot par mit sakta hai):<br><code>C:\Users\GLB\AppData\Local\Temp\claude\0c770cd962562c64\6e6e950d-da35-47c8-86b9-c39388969707\scratchpad\report-run\shots\</code><br>
-  27 files, jaise <code>membership-vipps-active.png</code>, <code>admin-subscribers-vipps.png</code>, <code>admin-finance-kpis.png</code>, <code>direct-hire-panel.png</code>, <code>provider-order-payout-missing.png</code>, <code>safepay-checkout-no-stripe.png</code>.</p>
-</main>
-</body>
+      <h2>5. Screenshots</h2>
+      <p class="note">
+        Folder (temporary, reboot par mit sakta hai):<br /><code
+          >C:\Users\GLB\AppData\Local\Temp\claude\0c770cd962562c64\6e6e950d-da35-47c8-86b9-c39388969707\scratchpad\report-run\shots\</code
+        ><br />
+        27 files, jaise <code>membership-vipps-active.png</code>,
+        <code>admin-subscribers-vipps.png</code>, <code>admin-finance-kpis.png</code>,
+        <code>direct-hire-panel.png</code>, <code>provider-order-payout-missing.png</code>,
+        <code>safepay-checkout-no-stripe.png</code>.
+      </p>
+    </main>
+  </body>
 </html>

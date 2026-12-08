@@ -1,144 +1,664 @@
 <!doctype html>
 <html lang="ur">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>State machine bugs</title>
-<style>
-  :root {
-    --bg: #f4f5f0; --surface: #ffffff; --ink: #0b0b0b; --muted: #63665f; --line: #e6e7e1;
-    --brand: #2e6641; --done-bg: #e3f4e6; --done: #14532d; --scan-bg: #fdf1d6; --scan: #7a4b0a;
-    --conf-bg: #fde4df; --conf: #8a1c12; --new-bg: #e4ecf8; --new: #2a4c86;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-      --brand: #7fc79a; --done-bg: #173322; --done: #9be3b1; --scan-bg: #3a2d10; --scan: #f3cf86;
-      --conf-bg: #3d1a15; --conf: #f4a99c; --new-bg: #172540; --new: #a9c3f2;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-    --brand: #7fc79a; --done-bg: #173322; --done: #9be3b1; --scan-bg: #3a2d10; --scan: #f3cf86;
-    --conf-bg: #3d1a15; --conf: #f4a99c; --new-bg: #172540; --new: #a9c3f2;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); letter-spacing: -0.03em; margin: 0; }
-  h2 { font-size: 1.2rem; margin: 36px 0 12px; letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin: 6px 0 0; }
-  .note { background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-    padding: 12px 14px; color: var(--muted); margin-top: 16px; font-size: 0.9rem; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
-  .card b { display: block; font-size: 1.8rem; letter-spacing: -0.03em; }
-  .card span { color: var(--muted); font-size: 0.85rem; }
-  .table { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .row { display: grid; grid-template-columns: 36px minmax(0, 2fr) minmax(0, 1.1fr) 110px; gap: 12px;
-    padding: 12px 16px; border-top: 1px solid var(--line); align-items: start; }
-  .row:first-child { border-top: 0; }
-  .row.head { background: var(--bg); color: var(--muted); font-size: 0.8rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em; }
-  .num { font-weight: 700; color: var(--brand); }
-  .where { color: var(--muted); font-size: 0.88rem; }
-  .pill { display: inline-block; border-radius: 99px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
-  .conf { background: var(--conf-bg); color: var(--conf); }
-  .scan { background: var(--scan-bg); color: var(--scan); }
-  .new { background: var(--new-bg); color: var(--new); }
-  .done { background: var(--done-bg); color: var(--done); }
-  code { font-size: 0.85em; background: var(--bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
-  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 4px 18px 10px; }
-  ol, ul { padding-left: 20px; } li { margin: 4px 0; }
-  @media (max-width: 680px) {
-    .row { grid-template-columns: 28px minmax(0, 1fr); gap: 4px 10px; }
-    .row > .where, .row > div:last-child { grid-column: 2; }
-    .row.head { display: none; }
-  }
-</style>
-</head>
-<body>
-<main>
-  <h1>Implicit state machines: bugs aur issues</h1>
-  <p class="sub">Web, app aur backend ka scan. 2 Dec 2026. Saare 27 bugs fix ho gaye (2-3 Dec 2026).</p>
-  <p class="note">Implicit state machine = status ek string ya kai booleans se chalta hai, lekin "kis status se kis par ja sakte hain" ek jagah likha nahi; har screen apni list rakhti hai.<br>
-  <b>Aaj confirm</b> = 2 Dec ko code mein khud dekha. <b>Scan</b> = pehle wale scan se, aaj dobara check nahi kiya. Test report: <code>docs/test-report-2026-12-02.html</code>.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>State machine bugs</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --done-bg: #e3f4e6;
+        --done: #14532d;
+        --scan-bg: #fdf1d6;
+        --scan: #7a4b0a;
+        --conf-bg: #fde4df;
+        --conf: #8a1c12;
+        --new-bg: #e4ecf8;
+        --new: #2a4c86;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #101311;
+          --surface: #181c19;
+          --ink: #eef0ea;
+          --muted: #a3a79e;
+          --line: #2a2f2b;
+          --brand: #7fc79a;
+          --done-bg: #173322;
+          --done: #9be3b1;
+          --scan-bg: #3a2d10;
+          --scan: #f3cf86;
+          --conf-bg: #3d1a15;
+          --conf: #f4a99c;
+          --new-bg: #172540;
+          --new: #a9c3f2;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #101311;
+        --surface: #181c19;
+        --ink: #eef0ea;
+        --muted: #a3a79e;
+        --line: #2a2f2b;
+        --brand: #7fc79a;
+        --done-bg: #173322;
+        --done: #9be3b1;
+        --scan-bg: #3a2d10;
+        --scan: #f3cf86;
+        --conf-bg: #3d1a15;
+        --conf: #f4a99c;
+        --new-bg: #172540;
+        --new: #a9c3f2;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 36px 0 12px;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: var(--muted);
+        margin-top: 16px;
+        font-size: 0.9rem;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-top: 24px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px 16px;
+      }
+      .card b {
+        display: block;
+        font-size: 1.8rem;
+        letter-spacing: -0.03em;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      .table {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 36px minmax(0, 2fr) minmax(0, 1.1fr) 110px;
+        gap: 12px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        align-items: start;
+      }
+      .row:first-child {
+        border-top: 0;
+      }
+      .row.head {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .num {
+        font-weight: 700;
+        color: var(--brand);
+      }
+      .where {
+        color: var(--muted);
+        font-size: 0.88rem;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 99px;
+        padding: 2px 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .conf {
+        background: var(--conf-bg);
+        color: var(--conf);
+      }
+      .scan {
+        background: var(--scan-bg);
+        color: var(--scan);
+      }
+      .new {
+        background: var(--new-bg);
+        color: var(--new);
+      }
+      .done {
+        background: var(--done-bg);
+        color: var(--done);
+      }
+      code {
+        font-size: 0.85em;
+        background: var(--bg);
+        padding: 1px 5px;
+        border-radius: 5px;
+        overflow-wrap: anywhere;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 4px 18px 10px;
+      }
+      ol,
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      @media (max-width: 680px) {
+        .row {
+          grid-template-columns: 28px minmax(0, 1fr);
+          gap: 4px 10px;
+        }
+        .row > .where,
+        .row > div:last-child {
+          grid-column: 2;
+        }
+        .row.head {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Implicit state machines: bugs aur issues</h1>
+      <p class="sub">
+        Web, app aur backend ka scan. 2 Dec 2026. Saare 27 bugs fix ho gaye (2-3 Dec 2026).
+      </p>
+      <p class="note">
+        Implicit state machine = status ek string ya kai booleans se chalta hai, lekin "kis status
+        se kis par ja sakte hain" ek jagah likha nahi; har screen apni list rakhti hai.<br />
+        <b>Aaj confirm</b> = 2 Dec ko code mein khud dekha. <b>Scan</b> = pehle wale scan se, aaj
+        dobara check nahi kiya. Test report: <code>docs/test-report-2026-12-02.html</code>.
+      </p>
 
-  <div class="cards">
-    <div class="card"><b>27</b><span>Bugs / issues</span></div>
-    <div class="card"><b>7</b><span>Aaj code mein confirm (1 naya)</span></div>
-    <div class="card"><b>6 / 6</b><span>Paise wale (backend) fix hue</span></div>
-    <div class="card"><b>3</b><span>Pehle mile, ab theek</span></div>
-  </div>
+      <div class="cards">
+        <div class="card"><b>27</b><span>Bugs / issues</span></div>
+        <div class="card"><b>7</b><span>Aaj code mein confirm (1 naya)</span></div>
+        <div class="card"><b>6 / 6</b><span>Paise wale (backend) fix hue</span></div>
+        <div class="card"><b>3</b><span>Pehle mile, ab theek</span></div>
+      </div>
 
-  <h2>Paisa aur order (backend, sab se khatarnak)</h2>
-  <div class="table" role="table">
-    <div class="row head"><div>#</div><div>Bug</div><div>Kahan</div><div>Haal</div></div>
-    <div class="row"><div class="num">1</div><div>Approve par order <code>completed</code> payout se pehle. Payout fail ho to order "completed" dikhta hai jabke paisa ruka hai (har 2 ghante retry).<br><span class="where"><b>Fix (2 Dec):</b> Naya scheduler sweep <code>payApprovedOrdersWithoutPayout</code> (har 2 ghante): completed + paid order jis ka Payout row nahi, us ka payout chalata hai.</span></div><div class="where"><code>SafePayCheckoutController.js</code> (approve), <code>scheduler/jobs.js</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">2</div><div><code>Order.status</code> ~18 jagah seedha likha jata hai; mana moves bhi ho jate hain (disputed → paid, completed → cancelled). <code>transitionOrder</code> sirf direct orders par.<br><span class="where"><b>Fix (2 Dec):</b> Table mein <code>disputed → paid</code>; dispute resolve ab <code>transitionOrder</code> se; unrouted <code>safepayController.startJob</code> hataya.</span></div><div class="where"><code>services/order/orderState.js</code>, controllers</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">3</div><div>Connect timeout par order cancel, lekin refund <code>failed</code> ho to dobara koshish nahi; refund atak jata hai.<br><span class="where"><b>Fix (2 Dec):</b> Admin SafePay detail par «Prøv refusjon igjen»: CAS se failed → pending, nayi Stripe key (<code>:retryN</code>), refund foran chalta hai.</span></div><div class="where">Timeout / scheduler</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">4</div><div>Stripe chargeback aur Jobblo dispute ek hi <code>disputed</code> status; chargeback jeetne par order khul jata hai jabke admin dispute chal raha ho.<br><span class="where"><b>Fix (2 Dec):</b> Chargeback jeetne par order sirf tab khulta hai jab Jobblo dispute khula na ho; khule chargeback mein dispute resolve 409.</span></div><div class="where">Stripe webhook, disputes</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">5</div><div>Admin dispute resolve aur Payment <code>released</code> bina CAS (pehle check nahi ke status badla); <code>refunded</code> overwrite ho sakta hai.<br><span class="where"><b>Fix (2 Dec):</b> Resolve: Payment <code>updateOne</code> CAS (refunded kabhi overwrite nahi), order sirf <code>disputed</code> se; conflict log hota hai. Payment <code>released</code> har jagah sirf completed/disputed/released se.</span></div><div class="where"><code>disputesAdminController.js</code>, payout</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">6</div><div><code>transfer.*</code> webhook payout <code>transferred</code> karta hai, lekin Payment, earnings aur lock poore update nahi karta.<br><span class="where"><b>Fix (2 Dec):</b> Webhook <code>transferred</code> karte hi <code>settleTransferredPayout</code>: Payment released, lock khulta, earnings ek dafa.</span></div><div class="where">Stripe webhook</div><div><span class="pill done">Fix hua</span></div></div>
-  </div>
+      <h2>Paisa aur order (backend, sab se khatarnak)</h2>
+      <div class="table" role="table">
+        <div class="row head">
+          <div>#</div>
+          <div>Bug</div>
+          <div>Kahan</div>
+          <div>Haal</div>
+        </div>
+        <div class="row">
+          <div class="num">1</div>
+          <div>
+            Approve par order <code>completed</code> payout se pehle. Payout fail ho to order
+            "completed" dikhta hai jabke paisa ruka hai (har 2 ghante retry).<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> Naya scheduler sweep
+              <code>payApprovedOrdersWithoutPayout</code> (har 2 ghante): completed + paid order jis
+              ka Payout row nahi, us ka payout chalata hai.</span
+            >
+          </div>
+          <div class="where">
+            <code>SafePayCheckoutController.js</code> (approve), <code>scheduler/jobs.js</code>
+          </div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">2</div>
+          <div>
+            <code>Order.status</code> ~18 jagah seedha likha jata hai; mana moves bhi ho jate hain
+            (disputed → paid, completed → cancelled). <code>transitionOrder</code> sirf direct
+            orders par.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Table mein <code>disputed → paid</code>; dispute resolve ab
+              <code>transitionOrder</code> se; unrouted
+              <code>safepayController.startJob</code> hataya.</span
+            >
+          </div>
+          <div class="where"><code>services/order/orderState.js</code>, controllers</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">3</div>
+          <div>
+            Connect timeout par order cancel, lekin refund <code>failed</code> ho to dobara koshish
+            nahi; refund atak jata hai.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Admin SafePay detail par «Prøv refusjon igjen»: CAS se failed →
+              pending, nayi Stripe key (<code>:retryN</code>), refund foran chalta hai.</span
+            >
+          </div>
+          <div class="where">Timeout / scheduler</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">4</div>
+          <div>
+            Stripe chargeback aur Jobblo dispute ek hi <code>disputed</code> status; chargeback
+            jeetne par order khul jata hai jabke admin dispute chal raha ho.<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> Chargeback jeetne par order sirf tab khulta hai jab Jobblo
+              dispute khula na ho; khule chargeback mein dispute resolve 409.</span
+            >
+          </div>
+          <div class="where">Stripe webhook, disputes</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">5</div>
+          <div>
+            Admin dispute resolve aur Payment <code>released</code> bina CAS (pehle check nahi ke
+            status badla); <code>refunded</code> overwrite ho sakta hai.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Resolve: Payment <code>updateOne</code> CAS (refunded kabhi
+              overwrite nahi), order sirf <code>disputed</code> se; conflict log hota hai. Payment
+              <code>released</code> har jagah sirf completed/disputed/released se.</span
+            >
+          </div>
+          <div class="where"><code>disputesAdminController.js</code>, payout</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">6</div>
+          <div>
+            <code>transfer.*</code> webhook payout <code>transferred</code> karta hai, lekin
+            Payment, earnings aur lock poore update nahi karta.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Webhook <code>transferred</code> karte hi
+              <code>settleTransferredPayout</code>: Payment released, lock khulta, earnings ek
+              dafa.</span
+            >
+          </div>
+          <div class="where">Stripe webhook</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+      </div>
 
-  <h2>Web</h2>
-  <div class="table" role="table">
-    <div class="row head"><div>#</div><div>Bug</div><div>Kahan</div><div>Haal</div></div>
-    <div class="row"><div class="num">7</div><div>Socket <code>['myApplicants']</code>, <code>['services']</code>, <code>['orders']</code> refresh karta hai, lekin pages <code>['applicants', …]</code>, <code>['applicants-overview']</code>, <code>['my-orders']</code> use karte hain. Mine søkere aur Mine annonser live update nahi hote.<br><span class="where"><b>Fix (2 Dec):</b> Socket ab asli keys refresh karta hai (<code>ORDER_LIST_QUERY_KEYS</code>, <code>ORDER_SCREEN_QUERY_PREFIXES</code>); contract mutation bhi. Check <code>orderQueryKeys.check.mjs</code>.</span></div><div class="where"><code>frontend/src/features/notifications/hooks.ts</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">8</div><div>"Paid" ki 4 alag lists; <code>orderAPI.ts</code> type mein <code>ready_for_review</code> aur <code>disputed</code> nahi.<br><span class="where"><b>Fix (2 Dec):</b> Ek paid list <code>constants/statuses.ts</code> (ab <code>disputed</code> ke saath), Checkout/Success/ApplicantsPage isi ko use karte hain; <code>orderAPI.ts</code> type mein <code>ready_for_review</code>, <code>disputed</code>.</span></div><div class="where"><code>frontend/src/api/orderAPI.ts</code> + pages</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">9</div><div>Admin "Avbryt" (cancel) declined order par dikhta, paid par chhupa.<br><span class="where"><b>Fix (2 Dec):</b> «Avbryt» sirf jahan server cancel kar sakta hai: pending/accepted/awaiting_payment, ya paisa refunded ho.</span></div><div class="where">Admin orders</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">10</div><div>Chat ka "Start fiks ferdig-betaling" (fixed-price payment shuru karein) refunded/cancelled order par bhi dikhta hai.<br><span class="where"><b>Fix (2 Dec):</b> Button sirf <code>awaiting_payment</code>, SafePay order, paisa na liya/wapas na kiya ho.</span></div><div class="where">Chat</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">11</div><div>Admin "Åpne" (kholo) paid order wali listing ko bhi open kar deta hai.<br><span class="where"><b>Fix (2 Dec):</b> Backend: live order ho to admin status nahi badal sakta (409), completed job dobara open nahi, CAS. Web: button sirf open/closed jaisi statuses par.</span></div><div class="where">Admin ServicesPage</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">12</div><div>OAuthSuccess hamesha <code>/home</code> jata hai; error login par gir jati hai.<br><span class="where"><b>Fix (2 Dec):</b> Login se pehle ka page (<code>from</code>) sessionStorage mein; OAuthSuccess wahin bhejta hai (safe path), error code <code>/login?error=…</code> tak jata hai aur message dikhta hai.</span></div><div class="where">OAuthSuccess</div><div><span class="pill done">Fix hua</span></div></div>
-  </div>
+      <h2>Web</h2>
+      <div class="table" role="table">
+        <div class="row head">
+          <div>#</div>
+          <div>Bug</div>
+          <div>Kahan</div>
+          <div>Haal</div>
+        </div>
+        <div class="row">
+          <div class="num">7</div>
+          <div>
+            Socket <code>['myApplicants']</code>, <code>['services']</code>,
+            <code>['orders']</code> refresh karta hai, lekin pages <code>['applicants', …]</code>,
+            <code>['applicants-overview']</code>, <code>['my-orders']</code> use karte hain. Mine
+            søkere aur Mine annonser live update nahi hote.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Socket ab asli keys refresh karta hai
+              (<code>ORDER_LIST_QUERY_KEYS</code>, <code>ORDER_SCREEN_QUERY_PREFIXES</code>);
+              contract mutation bhi. Check <code>orderQueryKeys.check.mjs</code>.</span
+            >
+          </div>
+          <div class="where"><code>frontend/src/features/notifications/hooks.ts</code></div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">8</div>
+          <div>
+            "Paid" ki 4 alag lists; <code>orderAPI.ts</code> type mein
+            <code>ready_for_review</code> aur <code>disputed</code> nahi.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Ek paid list <code>constants/statuses.ts</code> (ab
+              <code>disputed</code> ke saath), Checkout/Success/ApplicantsPage isi ko use karte
+              hain; <code>orderAPI.ts</code> type mein <code>ready_for_review</code>,
+              <code>disputed</code>.</span
+            >
+          </div>
+          <div class="where"><code>frontend/src/api/orderAPI.ts</code> + pages</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">9</div>
+          <div>
+            Admin "Avbryt" (cancel) declined order par dikhta, paid par chhupa.<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> «Avbryt» sirf jahan server cancel kar sakta hai:
+              pending/accepted/awaiting_payment, ya paisa refunded ho.</span
+            >
+          </div>
+          <div class="where">Admin orders</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">10</div>
+          <div>
+            Chat ka "Start fiks ferdig-betaling" (fixed-price payment shuru karein)
+            refunded/cancelled order par bhi dikhta hai.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Button sirf <code>awaiting_payment</code>, SafePay order, paisa
+              na liya/wapas na kiya ho.</span
+            >
+          </div>
+          <div class="where">Chat</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">11</div>
+          <div>
+            Admin "Åpne" (kholo) paid order wali listing ko bhi open kar deta hai.<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> Backend: live order ho to admin status nahi badal sakta (409),
+              completed job dobara open nahi, CAS. Web: button sirf open/closed jaisi statuses
+              par.</span
+            >
+          </div>
+          <div class="where">Admin ServicesPage</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">12</div>
+          <div>
+            OAuthSuccess hamesha <code>/home</code> jata hai; error login par gir jati hai.<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> Login se pehle ka page (<code>from</code>) sessionStorage mein;
+              OAuthSuccess wahin bhejta hai (safe path), error code <code>/login?error=…</code> tak
+              jata hai aur message dikhta hai.</span
+            >
+          </div>
+          <div class="where">OAuthSuccess</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+      </div>
 
-  <h2>App</h2>
-  <div class="table" role="table">
-    <div class="row head"><div>#</div><div>Bug</div><div>Kahan</div><div>Haal</div></div>
-    <div class="row"><div class="num">13</div><div><code>disputed</code> order checkout screen par chala jata hai.<br><span class="where"><b>Fix (2 Dec):</b> <code>src/utils/orderStatus.ts</code>: <code>disputed</code> paid hai → status screen.</span></div><div class="where"><code>jobblo-app/src/utils/orderRoute.ts</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">14</div><div>Cancelled order par label "Betal med SafePay" (SafePay se pay karein).<br><span class="where"><b>Fix (2 Dec):</b> <code>customerOrderActionLabel</code>: cancelled/declined par «Se ordren».</span></div><div class="where"><code>jobblo-app/app/(app)/my-jobs.tsx</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">15</div><div>Direct order par bhi "Betal med SafePay"; route <code>paymentMethod</code> nahi dekhta.<br><span class="where"><b>Fix (2 Dec):</b> Direct order par «Se avtalen».</span></div><div class="where"><code>my-jobs.tsx</code>, <code>orderRoute.ts</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">16</div><div>"Paid" ki 7 alag lists; <code>ApplicationFlowSteps</code> steps ghalat ginta hai.<br><span class="where"><b>Fix (2 Dec):</b> Ek paid list (orderRoute, useSafePayCheckout, success, checkout); <code>ApplicationFlowSteps</code> shuru se ginta hai.</span></div><div class="where">App screens</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">17</div><div>Order ke liye socket nahi; screen sirf refetch ya foreground par update.<br><span class="where"><b>Fix (2 Dec):</b> <code>OrderRealtime</code> (chat socket par) order events sun kar screens refresh karta hai; events backend se check mein milaye.</span></div><div class="where">App</div><div><span class="pill done">Fix hua</span></div></div>
-  </div>
+      <h2>App</h2>
+      <div class="table" role="table">
+        <div class="row head">
+          <div>#</div>
+          <div>Bug</div>
+          <div>Kahan</div>
+          <div>Haal</div>
+        </div>
+        <div class="row">
+          <div class="num">13</div>
+          <div>
+            <code>disputed</code> order checkout screen par chala jata hai.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> <code>src/utils/orderStatus.ts</code>: <code>disputed</code> paid
+              hai → status screen.</span
+            >
+          </div>
+          <div class="where"><code>jobblo-app/src/utils/orderRoute.ts</code></div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">14</div>
+          <div>
+            Cancelled order par label "Betal med SafePay" (SafePay se pay karein).<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> <code>customerOrderActionLabel</code>: cancelled/declined par «Se
+              ordren».</span
+            >
+          </div>
+          <div class="where"><code>jobblo-app/app/(app)/my-jobs.tsx</code></div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">15</div>
+          <div>
+            Direct order par bhi "Betal med SafePay"; route <code>paymentMethod</code> nahi
+            dekhta.<br /><span class="where"
+              ><b>Fix (2 Dec):</b> Direct order par «Se avtalen».</span
+            >
+          </div>
+          <div class="where"><code>my-jobs.tsx</code>, <code>orderRoute.ts</code></div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">16</div>
+          <div>
+            "Paid" ki 7 alag lists; <code>ApplicationFlowSteps</code> steps ghalat ginta hai.<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> Ek paid list (orderRoute, useSafePayCheckout, success, checkout);
+              <code>ApplicationFlowSteps</code> shuru se ginta hai.</span
+            >
+          </div>
+          <div class="where">App screens</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">17</div>
+          <div>
+            Order ke liye socket nahi; screen sirf refetch ya foreground par update.<br /><span
+              class="where"
+              ><b>Fix (2 Dec):</b> <code>OrderRealtime</code> (chat socket par) order events sun kar
+              screens refresh karta hai; events backend se check mein milaye.</span
+            >
+          </div>
+          <div class="where">App</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+      </div>
 
-  <h2>Web + app dono</h2>
-  <div class="table" role="table">
-    <div class="row head"><div>#</div><div>Bug</div><div>Kahan</div><div>Haal</div></div>
-    <div class="row"><div class="num">18</div><div><code>refunded</code> aur <code>waiting_for_approval</code> ko order status maana jata hai (asal mein payment aur listing ke).<br><span class="where"><b>Fix (3 Dec):</b> Order maps se <code>refunded</code> aur <code>waiting_for_approval</code> hataye (web + app); paid lists se bhi; <code>accepted</code> (direct) ka label joda.</span></div><div class="where">Order screens</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">19</div><div>Subscription mein <code>canceled</code> aur <code>cancelled</code> dono; anjaana status "Aktivt" (active) dikhta hai.<br><span class="where"><b>Fix (3 Dec):</b> Web + app: <code>canceled</code> aur <code>cancelled</code> dono «Avsluttet», <code>canceling</code>, <code>pending</code> ke label; anjaana status «Ukjent status».</span></div><div class="where">Membership screens</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">20</div><div>Connect status ke 3 alag vocabularies; backend par <code>account.updated</code> webhook nahi.<br><span class="where"><b>Fix (3 Dec):</b> Cache ek formula se (<code>connectCacheFields</code> = payout gate); naya <code>account.updated</code> webhook account Stripe se padh kar owner ka cache update karta hai.</span></div><div class="where">Web, app, backend</div><div><span class="pill done">Fix hua</span></div></div>
-  </div>
+      <h2>Web + app dono</h2>
+      <div class="table" role="table">
+        <div class="row head">
+          <div>#</div>
+          <div>Bug</div>
+          <div>Kahan</div>
+          <div>Haal</div>
+        </div>
+        <div class="row">
+          <div class="num">18</div>
+          <div>
+            <code>refunded</code> aur <code>waiting_for_approval</code> ko order status maana jata
+            hai (asal mein payment aur listing ke).<br /><span class="where"
+              ><b>Fix (3 Dec):</b> Order maps se <code>refunded</code> aur
+              <code>waiting_for_approval</code> hataye (web + app); paid lists se bhi;
+              <code>accepted</code> (direct) ka label joda.</span
+            >
+          </div>
+          <div class="where">Order screens</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">19</div>
+          <div>
+            Subscription mein <code>canceled</code> aur <code>cancelled</code> dono; anjaana status
+            "Aktivt" (active) dikhta hai.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> Web + app: <code>canceled</code> aur <code>cancelled</code> dono
+              «Avsluttet», <code>canceling</code>, <code>pending</code> ke label; anjaana status
+              «Ukjent status».</span
+            >
+          </div>
+          <div class="where">Membership screens</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">20</div>
+          <div>
+            Connect status ke 3 alag vocabularies; backend par <code>account.updated</code> webhook
+            nahi.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> Cache ek formula se (<code>connectCacheFields</code> = payout
+              gate); naya <code>account.updated</code> webhook account Stripe se padh kar owner ka
+              cache update karta hai.</span
+            >
+          </div>
+          <div class="where">Web, app, backend</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+      </div>
 
-  <h2>Listing, account, subscription (backend)</h2>
-  <div class="table" role="table">
-    <div class="row head"><div>#</div><div>Bug</div><div>Kahan</div><div>Haal</div></div>
-    <div class="row"><div class="num">21</div><div>Refund/cancel ke baad listing <code>paid</code> ya <code>in_progress</code> par atki rehti hai.<br><span class="where"><b>Fix (3 Dec):</b> <code>releaseListingAfterCancel</code> ab paid/in_progress/waiting_for_approval se bhi kholta hai; dispute refund aur chargeback lost ke baad bulaya jata hai.</span></div><div class="where">Service status</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">22</div><div><code>active</code> public list mein, lekin Service enum mein nahi.<br><span class="where"><b>Fix (3 Dec):</b> <code>active</code> hataya (kabhi model mein nahi tha); explore aur search health bhi shared list use karte hain.</span></div><div class="where"><code>models/Service.js</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">23</div><div><code>deactivated</code> likha jata hai, lekin User enum mein nahi.<br><span class="where"><b>Fix (3 Dec):</b> User enum mein <code>deactivated</code>.</span></div><div class="where"><code>controllers/users/profileController.js:465</code>, <code>models/User.js:187</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">24</div><div><code>verifyUser</code> inactive account ko active kar deta; <code>restoreUser</code> anonymised account wapas la sakta.<br><span class="where"><b>Fix (3 Dec):</b> Verify sirf <code>active</code> → <code>verified</code>; restore anonymised (deactivated) account par 409.</span></div><div class="where">Admin users</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">25</div><div>SubscriptionV2 status likhte waqt purana status check nahi; late webhook canceled subscription ko zinda kar sakta.<br><span class="where"><b>Fix (3 Dec):</b> State sync <code>canceled</code>/<code>expired</code> record ko kabhi nahi badalta (CAS).</span></div><div class="where"><code>services/subscriptions/*</code></div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">26</div><div>Dispute resolve ke baad dobara khul sakta; admin ke banaye dispute customer ke khilaf record.<br><span class="where"><b>Fix (3 Dec):</b> Chat report se dispute reporter ki taraf se, saamne wali party ke khilaf; admin activity log mein. (Reopen jaan boojh kar hai, paise wale guard ke saath; nahi badla.)</span></div><div class="where">Disputes</div><div><span class="pill done">Fix hua</span></div></div>
-    <div class="row"><div class="num">27</div><div>Declined job request dobara pending ho sakti hai.<br><span class="where"><b>Fix (3 Dec):</b> Award request ko lock ke andar order se pehle claim karta hai (withdrawn par 409); withdraw CAS sirf pending se. Auto-declined wapas pending jaan boojh kar hai.</span></div><div class="where">JobRequest</div><div><span class="pill done">Fix hua</span></div></div>
-  </div>
+      <h2>Listing, account, subscription (backend)</h2>
+      <div class="table" role="table">
+        <div class="row head">
+          <div>#</div>
+          <div>Bug</div>
+          <div>Kahan</div>
+          <div>Haal</div>
+        </div>
+        <div class="row">
+          <div class="num">21</div>
+          <div>
+            Refund/cancel ke baad listing <code>paid</code> ya <code>in_progress</code> par atki
+            rehti hai.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> <code>releaseListingAfterCancel</code> ab
+              paid/in_progress/waiting_for_approval se bhi kholta hai; dispute refund aur chargeback
+              lost ke baad bulaya jata hai.</span
+            >
+          </div>
+          <div class="where">Service status</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">22</div>
+          <div>
+            <code>active</code> public list mein, lekin Service enum mein nahi.<br /><span
+              class="where"
+              ><b>Fix (3 Dec):</b> <code>active</code> hataya (kabhi model mein nahi tha); explore
+              aur search health bhi shared list use karte hain.</span
+            >
+          </div>
+          <div class="where"><code>models/Service.js</code></div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">23</div>
+          <div>
+            <code>deactivated</code> likha jata hai, lekin User enum mein nahi.<br /><span
+              class="where"
+              ><b>Fix (3 Dec):</b> User enum mein <code>deactivated</code>.</span
+            >
+          </div>
+          <div class="where">
+            <code>controllers/users/profileController.js:465</code>, <code>models/User.js:187</code>
+          </div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">24</div>
+          <div>
+            <code>verifyUser</code> inactive account ko active kar deta;
+            <code>restoreUser</code> anonymised account wapas la sakta.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> Verify sirf <code>active</code> → <code>verified</code>; restore
+              anonymised (deactivated) account par 409.</span
+            >
+          </div>
+          <div class="where">Admin users</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">25</div>
+          <div>
+            SubscriptionV2 status likhte waqt purana status check nahi; late webhook canceled
+            subscription ko zinda kar sakta.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> State sync <code>canceled</code>/<code>expired</code> record ko
+              kabhi nahi badalta (CAS).</span
+            >
+          </div>
+          <div class="where"><code>services/subscriptions/*</code></div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">26</div>
+          <div>
+            Dispute resolve ke baad dobara khul sakta; admin ke banaye dispute customer ke khilaf
+            record.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> Chat report se dispute reporter ki taraf se, saamne wali party ke
+              khilaf; admin activity log mein. (Reopen jaan boojh kar hai, paise wale guard ke
+              saath; nahi badla.)</span
+            >
+          </div>
+          <div class="where">Disputes</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+        <div class="row">
+          <div class="num">27</div>
+          <div>
+            Declined job request dobara pending ho sakti hai.<br /><span class="where"
+              ><b>Fix (3 Dec):</b> Award request ko lock ke andar order se pehle claim karta hai
+              (withdrawn par 409); withdraw CAS sirf pending se. Auto-declined wapas pending jaan
+              boojh kar hai.</span
+            >
+          </div>
+          <div class="where">JobRequest</div>
+          <div><span class="pill done">Fix hua</span></div>
+        </div>
+      </div>
 
-  <h2>Pehle mile the, ab theek</h2>
-  <div class="box"><ul>
-    <li><span class="pill done">Theek</span> App <code>ApplyModal</code> ab bina status ke "ready" nahi maanta.</li>
-    <li><span class="pill done">Theek</span> Web <code>OrderRequestModal</code> ab asli Connect status leta hai.</li>
-    <li><span class="pill done">Theek</span> Direct order ab <code>transitionOrder</code> se complete ya cancel hota hai.</li>
-  </ul></div>
+      <h2>Pehle mile the, ab theek</h2>
+      <div class="box">
+        <ul>
+          <li>
+            <span class="pill done">Theek</span> App <code>ApplyModal</code> ab bina status ke
+            "ready" nahi maanta.
+          </li>
+          <li>
+            <span class="pill done">Theek</span> Web <code>OrderRequestModal</code> ab asli Connect
+            status leta hai.
+          </li>
+          <li>
+            <span class="pill done">Theek</span> Direct order ab <code>transitionOrder</code> se
+            complete ya cancel hota hai.
+          </li>
+        </ul>
+      </div>
 
-  <h2>Fix order (mashwara, sirf owner ke kehne par)</h2>
-  <div class="box"><ol>
-    <li><s>Chhote live bugs 7, 13, 14, 15</s> (fix 2 Dec); 23 abhi khula.</li>
-    <li>Har client mein ek order-status constants file (paid, money-held, approvable, terminal, labels), backend ke mutabiq: 8, 16, 18, 19.</li>
-    <li><s>Paise wale bugs 1 se 6</s> (fix 2 Dec; tests: <code>orderStateMoneyFixes.realmongo</code> 13, <code>paymentLifecycle</code>, e2e <code>admin-safepay-timeout-refund</code>).</li>
-    <li>Listing, subscription aur account: 21, 22, 24, 25, 26, 27.</li>
-  </ol>
-  <p class="where">Har fix ke saath ek test jo pehle fail ho aur fix ke baad pass.</p></div>
-</main>
-</body>
+      <h2>Fix order (mashwara, sirf owner ke kehne par)</h2>
+      <div class="box">
+        <ol>
+          <li><s>Chhote live bugs 7, 13, 14, 15</s> (fix 2 Dec); 23 abhi khula.</li>
+          <li>
+            Har client mein ek order-status constants file (paid, money-held, approvable, terminal,
+            labels), backend ke mutabiq: 8, 16, 18, 19.
+          </li>
+          <li>
+            <s>Paise wale bugs 1 se 6</s> (fix 2 Dec; tests:
+            <code>orderStateMoneyFixes.realmongo</code> 13, <code>paymentLifecycle</code>, e2e
+            <code>admin-safepay-timeout-refund</code>).
+          </li>
+          <li>Listing, subscription aur account: 21, 22, 24, 25, 26, 27.</li>
+        </ol>
+        <p class="where">Har fix ke saath ek test jo pehle fail ho aur fix ke baad pass.</p>
+      </div>
+    </main>
+  </body>
 </html>

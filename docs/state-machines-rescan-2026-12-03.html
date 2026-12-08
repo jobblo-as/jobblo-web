@@ -1,246 +1,1085 @@
 <!doctype html>
 <html lang="ur">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>State machines rescan</title>
-<style>
-  :root {
-    --bg: #f4f5f0; --surface: #ffffff; --ink: #0b0b0b; --muted: #63665f; --line: #e6e7e1;
-    --brand: #2e6641; --hi-bg: #fde4df; --hi: #8a1c12; --md-bg: #fdf1d6; --md: #7a4b0a;
-    --lo-bg: #e4ecf8; --lo: #2a4c86; --ok-bg: #e3f4e6; --ok: #14532d;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-      --brand: #7fc79a; --hi-bg: #3d1a15; --hi: #f4a99c; --md-bg: #3a2d10; --md: #f3cf86;
-      --lo-bg: #172540; --lo: #a9c3f2; --ok-bg: #173322; --ok: #9be3b1;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #101311; --surface: #181c19; --ink: #eef0ea; --muted: #a3a79e; --line: #2a2f2b;
-    --brand: #7fc79a; --hi-bg: #3d1a15; --hi: #f4a99c; --md-bg: #3a2d10; --md: #f3cf86;
-    --lo-bg: #172540; --lo: #a9c3f2; --ok-bg: #173322; --ok: #9be3b1;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); letter-spacing: -0.03em; margin: 0; }
-  h2 { font-size: 1.2rem; margin: 32px 0 10px; letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin: 6px 0 0; }
-  .note { background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-    padding: 12px 14px; color: var(--muted); margin-top: 16px; font-size: 0.9rem; }
-  .warn { border-color: var(--hi); color: var(--ink); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 20px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
-  .card b { display: block; font-size: 1.7rem; letter-spacing: -0.03em; }
-  .card span { color: var(--muted); font-size: 0.85rem; }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
-  .filters button { border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-    border-radius: 99px; padding: 6px 14px; font: inherit; font-size: 0.85rem; cursor: pointer; }
-  .filters button[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); font-weight: 600; }
-  .table { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .row { display: grid; grid-template-columns: 34px minmax(0, 2.2fr) minmax(0, 1.2fr) 120px; gap: 12px;
-    padding: 11px 16px; border-top: 1px solid var(--line); align-items: start; }
-  .row:first-child { border-top: 0; }
-  .row.head { background: var(--bg); color: var(--muted); font-size: 0.78rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em; }
-  .num { font-weight: 700; color: var(--brand); }
-  .where { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
-  .pill { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; margin: 0 4px 4px 0; }
-  .hi { background: var(--hi-bg); color: var(--hi); }
-  .md { background: var(--md-bg); color: var(--md); }
-  .lo { background: var(--lo-bg); color: var(--lo); }
-  .ok { background: var(--ok-bg); color: var(--ok); }
-  code { font-size: 0.84em; background: var(--bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
-  ol, ul { padding-left: 20px; } li { margin: 5px 0; }
-  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 6px 18px 10px; }
-  @media (max-width: 720px) {
-    .row { grid-template-columns: 28px minmax(0, 1fr); gap: 4px 10px; }
-    .row > .where, .row > .tags { grid-column: 2; }
-    .row.head { display: none; }
-  }
-</style>
-</head>
-<body>
-<main>
-  <h1>Implicit state machines: dobara scan</h1>
-  <p class="sub">Web (user pages + admin) aur app, 3 Dec 2026. Kal ke 27 fixes ke baad naya, alag scan. Chaar batch (1-10, 11-20, 21-30, 31-40) fix ho gaye; «Abhi khule» filter baqi dikhata hai.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>State machines rescan</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --hi-bg: #fde4df;
+        --hi: #8a1c12;
+        --md-bg: #fdf1d6;
+        --md: #7a4b0a;
+        --lo-bg: #e4ecf8;
+        --lo: #2a4c86;
+        --ok-bg: #e3f4e6;
+        --ok: #14532d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #101311;
+          --surface: #181c19;
+          --ink: #eef0ea;
+          --muted: #a3a79e;
+          --line: #2a2f2b;
+          --brand: #7fc79a;
+          --hi-bg: #3d1a15;
+          --hi: #f4a99c;
+          --md-bg: #3a2d10;
+          --md: #f3cf86;
+          --lo-bg: #172540;
+          --lo: #a9c3f2;
+          --ok-bg: #173322;
+          --ok: #9be3b1;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #101311;
+        --surface: #181c19;
+        --ink: #eef0ea;
+        --muted: #a3a79e;
+        --line: #2a2f2b;
+        --brand: #7fc79a;
+        --hi-bg: #3d1a15;
+        --hi: #f4a99c;
+        --md-bg: #3a2d10;
+        --md: #f3cf86;
+        --lo-bg: #172540;
+        --lo: #a9c3f2;
+        --ok-bg: #173322;
+        --ok: #9be3b1;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 32px 0 10px;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: var(--muted);
+        margin-top: 16px;
+        font-size: 0.9rem;
+      }
+      .warn {
+        border-color: var(--hi);
+        color: var(--ink);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 12px;
+        margin-top: 20px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px 16px;
+      }
+      .card b {
+        display: block;
+        font-size: 1.7rem;
+        letter-spacing: -0.03em;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      .filters button {
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        border-radius: 99px;
+        padding: 6px 14px;
+        font: inherit;
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+      .filters button[aria-pressed='true'] {
+        border-color: var(--brand);
+        color: var(--brand);
+        font-weight: 600;
+      }
+      .table {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 34px minmax(0, 2.2fr) minmax(0, 1.2fr) 120px;
+        gap: 12px;
+        padding: 11px 16px;
+        border-top: 1px solid var(--line);
+        align-items: start;
+      }
+      .row:first-child {
+        border-top: 0;
+      }
+      .row.head {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.78rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .num {
+        font-weight: 700;
+        color: var(--brand);
+      }
+      .where {
+        color: var(--muted);
+        font-size: 0.85rem;
+        overflow-wrap: anywhere;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 99px;
+        padding: 2px 9px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        white-space: nowrap;
+        margin: 0 4px 4px 0;
+      }
+      .hi {
+        background: var(--hi-bg);
+        color: var(--hi);
+      }
+      .md {
+        background: var(--md-bg);
+        color: var(--md);
+      }
+      .lo {
+        background: var(--lo-bg);
+        color: var(--lo);
+      }
+      .ok {
+        background: var(--ok-bg);
+        color: var(--ok);
+      }
+      code {
+        font-size: 0.84em;
+        background: var(--bg);
+        padding: 1px 5px;
+        border-radius: 5px;
+        overflow-wrap: anywhere;
+      }
+      ol,
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin: 5px 0;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 6px 18px 10px;
+      }
+      @media (max-width: 720px) {
+        .row {
+          grid-template-columns: 28px minmax(0, 1fr);
+          gap: 4px 10px;
+        }
+        .row > .where,
+        .row > .tags {
+          grid-column: 2;
+        }
+        .row.head {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Implicit state machines: dobara scan</h1>
+      <p class="sub">
+        Web (user pages + admin) aur app, 3 Dec 2026. Kal ke 27 fixes ke baad naya, alag scan. Chaar
+        batch (1-10, 11-20, 21-30, 31-40) fix ho gaye; «Abhi khule» filter baqi dikhata hai.
+      </p>
 
-  <p class="note">Teen alag scan (web user, web admin, app) ne har state machine ko backend ke asli enums aur guards se milaya. <b>Confirmed</b> = scan ne dono taraf ki lines padhi. <b>Maine dekha</b> = maine khud dobara code mein check kiya. <b>Suspect</b> = raasta asli hai, trigger saabit nahi.</p>
+      <p class="note">
+        Teen alag scan (web user, web admin, app) ne har state machine ko backend ke asli enums aur
+        guards se milaya. <b>Confirmed</b> = scan ne dono taraf ki lines padhi. <b>Maine dekha</b> =
+        maine khud dobara code mein check kiya. <b>Suspect</b> = raasta asli hai, trigger saabit
+        nahi.
+      </p>
 
-  <p class="note warn"><b>Meri pichhli report ki ghalti:</b> kal ka bug 26 fix <code>createDisputeFromReport</code> (chat report se dispute) mein tha. Woh function kisi route par laga hi nahi (<code>backend/routes/admin/index.js</code> mein nahi). Fix sahi hai lekin abhi kisi chalte raaste par nahi; admin chat report se dispute khol hi nahi sakta (neeche A-2).</p>
+      <p class="note warn">
+        <b>Meri pichhli report ki ghalti:</b> kal ka bug 26 fix
+        <code>createDisputeFromReport</code> (chat report se dispute) mein tha. Woh function kisi
+        route par laga hi nahi (<code>backend/routes/admin/index.js</code> mein nahi). Fix sahi hai
+        lekin abhi kisi chalte raaste par nahi; admin chat report se dispute khol hi nahi sakta
+        (neeche A-2).
+      </p>
 
-  <div class="cards">
-    <div class="card"><b id="c-all">0</b><span>Masle mile</span></div>
-    <div class="card"><b id="c-hi">0</b><span>Zaroori (paisa / ghalat button)</span></div>
-    <div class="card"><b id="c-md">0</b><span>Darmiyani</span></div>
-    <div class="card"><b id="c-lo">0</b><span>Chhote</span></div>
-    <div class="card"><b id="c-me">0</b><span>Maine khud dekha</span></div>
-    <div class="card"><b id="c-fixed">0</b><span>Fix ho gaye (3 Dec)</span></div>
-  </div>
+      <div class="cards">
+        <div class="card"><b id="c-all">0</b><span>Masle mile</span></div>
+        <div class="card"><b id="c-hi">0</b><span>Zaroori (paisa / ghalat button)</span></div>
+        <div class="card"><b id="c-md">0</b><span>Darmiyani</span></div>
+        <div class="card"><b id="c-lo">0</b><span>Chhote</span></div>
+        <div class="card"><b id="c-me">0</b><span>Maine khud dekha</span></div>
+        <div class="card"><b id="c-fixed">0</b><span>Fix ho gaye (3 Dec)</span></div>
+      </div>
 
-  <h2>Sab se pehle theek karne wale (mashwara)</h2>
-  <div class="box"><ol>
-    <li><b>App cache keys:</b> <code>applications.all</code> aur <code>jobs.list()</code> kisi query se match nahi karte, is liye start/ready/approve/pay/delete ke baad app ki lists purani rehti hain (P-1, P-2).</li>
-    <li><b>Admin dispute resolve 202:</b> Stripe refund pending ho to bhi «Tvist løst.» dikhta hai (A-1).</li>
-    <li><b>Chargeback ka koi admin UI nahi:</b> resolve chargeback par 409 deta hai aur settle karne ka button kahin nahi, dispute phans jata hai (A-2).</li>
-    <li><b>Notification routing:</b> applicant ki «valgt / ikke valgt» notification owner wale page par le jati hai (web W-28, app P-37); app ki order push kabhi order nahi kholti (P-36).</li>
-    <li><b>Approve button dispute ke baad:</b> web approval page dispute kholne ke baad bhi «Godkjenn og utbetal» live rakhta hai (W-3).</li>
-    <li><b>Cancelled order «betalt» dikhna:</b> web + app success screen refund chalte hue order ko paid dikhati hai (W-2, P-6).</li>
-    <li><b>Declined order par «Bekreft og betal»:</b> web + app checkout (W-1, P-5).</li>
-    <li><b>Admin buttons jo server hamesha rokta hai:</b> renovation «Kanseller avtale», users «Aktiver» (verified ko downgrade), services «Slett» bina guard (A-3, A-4, A-5).</li>
-  </ol></div>
+      <h2>Sab se pehle theek karne wale (mashwara)</h2>
+      <div class="box">
+        <ol>
+          <li>
+            <b>App cache keys:</b> <code>applications.all</code> aur <code>jobs.list()</code> kisi
+            query se match nahi karte, is liye start/ready/approve/pay/delete ke baad app ki lists
+            purani rehti hain (P-1, P-2).
+          </li>
+          <li>
+            <b>Admin dispute resolve 202:</b> Stripe refund pending ho to bhi «Tvist løst.» dikhta
+            hai (A-1).
+          </li>
+          <li>
+            <b>Chargeback ka koi admin UI nahi:</b> resolve chargeback par 409 deta hai aur settle
+            karne ka button kahin nahi, dispute phans jata hai (A-2).
+          </li>
+          <li>
+            <b>Notification routing:</b> applicant ki «valgt / ikke valgt» notification owner wale
+            page par le jati hai (web W-28, app P-37); app ki order push kabhi order nahi kholti
+            (P-36).
+          </li>
+          <li>
+            <b>Approve button dispute ke baad:</b> web approval page dispute kholne ke baad bhi
+            «Godkjenn og utbetal» live rakhta hai (W-3).
+          </li>
+          <li>
+            <b>Cancelled order «betalt» dikhna:</b> web + app success screen refund chalte hue order
+            ko paid dikhati hai (W-2, P-6).
+          </li>
+          <li><b>Declined order par «Bekreft og betal»:</b> web + app checkout (W-1, P-5).</li>
+          <li>
+            <b>Admin buttons jo server hamesha rokta hai:</b> renovation «Kanseller avtale», users
+            «Aktiver» (verified ko downgrade), services «Slett» bina guard (A-3, A-4, A-5).
+          </li>
+        </ol>
+      </div>
 
-  <div class="filters" role="group" aria-label="Filter">
-    <button data-f="all" aria-pressed="true">Sab</button>
-    <button data-f="web">Web user</button>
-    <button data-f="admin">Web admin</button>
-    <button data-f="app">App</button>
-    <button data-f="hi">Sirf zaroori</button>
-    <button data-f="me">Maine dekha</button>
-    <button data-f="open">Abhi khule</button>
-  </div>
+      <div class="filters" role="group" aria-label="Filter">
+        <button data-f="all" aria-pressed="true">Sab</button>
+        <button data-f="web">Web user</button>
+        <button data-f="admin">Web admin</button>
+        <button data-f="app">App</button>
+        <button data-f="hi">Sirf zaroori</button>
+        <button data-f="me">Maine dekha</button>
+        <button data-f="open">Abhi khule</button>
+      </div>
 
-  <h2 id="list-title">Saare masle</h2>
-  <div class="table" role="table" id="list">
-    <div class="row head" role="row"><div>#</div><div>Masla</div><div>Kahan</div><div>Haal</div></div>
-  </div>
+      <h2 id="list-title">Saare masle</h2>
+      <div class="table" role="table" id="list">
+        <div class="row head" role="row">
+          <div>#</div>
+          <div>Masla</div>
+          <div>Kahan</div>
+          <div>Haal</div>
+        </div>
+      </div>
 
-  <h2>Jo theek nikla (kal ke fixes)</h2>
-  <div class="box"><ul>
-    <li>Web socket <code>ORDER_LIST_QUERY_KEYS</code> asli queries se match karte hain; <code>customerOrderPath</code> sahi; logout cache saaf karta hai; MfaGate theek.</li>
-    <li>Admin: OrdersPage «Avbryt» ka gate, ServicesPage open/close, SafePay retry refund, dispute resolve CAS sahi chal rahe; developer console ke action gates enums se milte hain.</li>
-    <li>App: <code>orderStatus.ts</code>, <code>orderRoute.ts</code>, ApplyModal, subscription labels sahi; NotificationRealtime theek.</li>
-  </ul></div>
+      <h2>Jo theek nikla (kal ke fixes)</h2>
+      <div class="box">
+        <ul>
+          <li>
+            Web socket <code>ORDER_LIST_QUERY_KEYS</code> asli queries se match karte hain;
+            <code>customerOrderPath</code> sahi; logout cache saaf karta hai; MfaGate theek.
+          </li>
+          <li>
+            Admin: OrdersPage «Avbryt» ka gate, ServicesPage open/close, SafePay retry refund,
+            dispute resolve CAS sahi chal rahe; developer console ke action gates enums se milte
+            hain.
+          </li>
+          <li>
+            App: <code>orderStatus.ts</code>, <code>orderRoute.ts</code>, ApplyModal, subscription
+            labels sahi; NotificationRealtime theek.
+          </li>
+        </ul>
+      </div>
 
-  <h2>Jad (root causes)</h2>
-  <div class="box"><ul>
-    <li>Order status ki lists abhi bhi ~10 jagah copy (app: SafePayProgressSteps, ApplicantCard, chat chip, approval, provider order, renovation; web: ContractViewModal, ProviderOrderDetail, CompletedJob, admin 4 label maps). Ek shared map har client mein chahiye.</li>
-    <li>Admin <code>AdminStatusBadge</code> asal global map hai lekin dispute (<code>waiting_for_*</code>, <code>evidence_submitted</code>), user <code>deactivated</code>, service <code>expired/draft</code>, SafePayHistory, chat aur payout ki values missing: sab raw grey dikhte hain.</li>
-    <li>Withdrawal = <code>declined</code> + <code>withdrawnAt</code>, lekin koi client <code>withdrawnAt</code> nahi padhta: apni withdraw «Avslått» dikhti hai.</li>
-    <li>App: foreground par refetch nahi (<code>focusManager</code> wired nahi), OrderRealtime reconnect par catch-up nahi.</li>
-    <li>Kai backend routes ka UI nahi (chat report → dispute, Stripe incidents, dispute status/request-info): un ke states pahunch se bahar.</li>
-  </ul></div>
-</main>
-<script>
-// [id, area, sev, me, text, where]
-const D = [
-  // ── Web user ──
-  ['W-1','web','hi',0,'Checkout: <code>declined</code> order na paid na cancelled, is liye «Bekreft og betal» dikhta hai; server 409.','SafePayCheckout.tsx:255-272'],
-  ['W-2','web','hi',0,'Success: cancelled order jis ka <code>paymentStatus</code> abhi <code>paid</code> (refund chal raha) «Betalingen er bekreftet» dikhata hai; disputed par «Neste steg er utførerens…».','SafePaySuccess.tsx:68-80,199-204'],
-  ['W-3','web','hi',1,'Approval: dispute kholne ke baad sirf dispute refetch hota hai, order nahi; <code>canApproveNow</code> dispute nahi dekhta, «Godkjenn jobb og utbetal» live rehta hai, server refuse karta hai.','SafePayApproval.tsx:348-368,608'],
-  ['W-4','web','md',0,'«Opprett en tvist» har status par (awaiting_payment, cancelled bhi); dispute eligibility ki 3 alag lists (backend, yeh page, ProviderOrderDetail jahan <code>completed</code> missing).','SafePayApproval.tsx:1380; ProviderOrderDetailPage.tsx:486'],
-  ['W-5','web','lo',0,'Checkout ka «Forrige betalingsforsøk mislyktes» kabhi nahi dikhta (<code>paymentStatus === \'failed\'</code> exist nahi karta).','SafePayCheckout.tsx:531'],
-  ['W-6','web','md',0,'Dispute label <code>waiting_for_customer</code> = «Venter på deg som oppdragsgiver» provider ko bhi; resolution note na ho to raw enum (<code>full_refund_to_customer</code>).','constants/disputes.ts; DisputePanel.tsx:78'],
-  ['W-7','web','md',0,'Provider order: pending/accepted/declined raw snake_case; refunded payment par «Venter»; <code>canUpload</code> dispute mein bhi khula.','ProviderOrderDetailPage.tsx:474,482,619'],
-  ['W-8','web','md',0,'CompletedJobPage hamesha «Fullført…»; raw <code>payment.status</code>; MineAnnonser pehla order chunta hai (cancelled bhi ho sakta).','CompletedJobPage.tsx:131,431; MineAnnonser.tsx:128'],
-  ['W-9','web','lo',0,'ContractViewModal: <code>accepted</code> raw; <code>provider_no_start_deadline</code> raw; unpaid cancelled par bhi «refusjonen behandles».','ContractViewModal.tsx:25-36,62-65,156'],
-  ['W-10','web','md',0,'ApplicantsPage steps bar: <code>disputed</code> order par wapas step 1 «Velg søker».','ApplicantsPage.tsx:147-154'],
-  ['W-11','web','md',0,'Decline «X» contracted applicant par bhi; server 409 <code>applicant_has_active_order</code>.','ApplicantsPage.tsx:588-596'],
-  ['W-12','web','lo',0,'Direct panel ka «Avtalen er avlyst» kabhi render nahi hota (backend activeOrder cancelled nahi bhejta); contract mutation <code>my-services</code>/<code>jobDetail</code> refresh nahi karta.','ApplicantsPage.tsx:270; features/applicants/hooks.ts:46'],
-  ['W-13','web','md',0,'MyApplicantsOverview: service map mein paid/pending/expired/draft nahi (raw); FlowRail <code>disputed</code> par peeche.','MyApplicantsOverview.tsx:65-73,152,464'],
-  ['W-14','web','md',0,'Withdrawal <code>declined</code> + <code>withdrawnAt</code>, lekin web <code>withdrawnAt</code> kahin nahi padhta: apni withdraw «Avslått», JobButton «ikke valgt», owner ko «avslått».','MyApplicantsOverview, JobButton, ApplicantsPage, renovation offers'],
-  ['W-15','web','md',0,'Job page: «Betalingen sikres med SafePay…» direct job par bhi; PromoteJobCard draft par (backend sirf open/pending promote karta).','JobListingDetailPage.tsx:1044,1086'],
-  ['W-16','web','lo',0,'Haster return poll: cancel check nahi; consumed/refunding/refunded nahi pehchanta.','JobListingDetailPage.tsx:296-332'],
-  ['W-17','web','md',0,'OrderRequestModal: Ctrl/Cmd+Enter <code>isLoading</code> nahi dekhta, double apply.','OrderRequestModal.tsx:55-59'],
-  ['W-18','web','md',0,'Chat: payment session <code>url</code> ke bina aaye to button hamesha disabled, koi toast nahi; «Opprett kontrakt» cancelled/restricted chat ya doosre ke order par bhi.','ChatWindow.tsx:84-88,183'],
-  ['W-19','web','hi',1,'Vipps return poll: aakhri koshish throw kare to <code>latest = null</code> → cache null → doosra checkout offer (server 409).','MembershipPage.tsx:187-219'],
-  ['W-20','web','md',0,'Membership Stripe card label raw status (cancelled/expired/pending); ended subscription par bhi «fornyes automatisk» + «Si opp».','MembershipPage.tsx:759-885'],
-  ['W-21','web','lo',0,'SubscriptionView: cancelled par «Neste betaling»; Vipps subscription ka koi handling nahi.','SubscriptionView.tsx:253-258'],
-  ['W-22','web','md',0,'Naye job ki promotion return: <code>capturing</code>/<code>paid</code> ko «avbrutt» samjhta hai; Hast return consumed/refunded par «Fant ingen».','CreateJobForm.tsx:271-279,397-459'],
-  ['W-23','web','lo',0,'PromoteJobCard: redirectUrl na ho to kuch nahi; job band ho gayi ho to Vipps return confirm nahi hota.','PromoteJobCard.tsx'],
-  ['W-24','web','md',0,'Renovation contract: BankID refresh error chup; <code>closed</code> par dobara «Signer med BankID»; har refetch par form edits mit jate.','RenovationContractPage.tsx:137-150'],
-  ['W-25','web','lo',0,'Renovation planner: purana <code>calculate()</code> result naye plan par lag sakta (race).','RenovationPlannerPage.tsx:110-113,221-230'],
-  ['W-26','web','md',0,'SafePayHistoryView: in_progress/cancelled/disputed raw, khaali status «Fullført»; provider ko cancelled/disputed par «Venter på godkjenning» + payout amount.','SafePayHistoryView.tsx:213-258,339-419'],
-  ['W-27','web','lo',0,'PayoutStatusBanner store ka purana <code>payoutEnabled</code> padhta; PayoutSettings ka refresh error safal status ke upar reh jata.','SafePayHistoryView.tsx:66-149; PayoutSettingsView.tsx'],
-  ['W-28','web','hi',1,'Har <code>requestId</code> notification <code>/job-applicants/:serviceId</code> (owner-only) kholti hai; applicant ki «godkjent / ikke valgt» notification error page par.','features/notifications/presentation.tsx:85-92'],
-  ['W-29','web','md',0,'Maintenance: <code>/oauth-success</code> exempt nahi, staff Google/Vipps login maintenance mein phans jata; <code>isAuthPage</code> check dead.','App.tsx:36-42'],
-  ['W-30','web','lo',0,'Forgot password: OTP step par resend error nazar nahi aata; Cookie consent wapas badalne ka raasta nahi; EmailVerificationCard undefined ko «bekreftet»; IdentityVerificationCard bfcache par atka.','ForgotPasswordForm, cookieConsent.ts, EmailVerificationCard.tsx:43'],
-  // ── Web admin ──
-  ['A-1','admin','hi',1,'Dispute resolve 202 <code>refund_pending</code> par bhi «Tvist løst.»; dispute khula, order disputed, payout frozen.','hooks/admin/safepay.ts:122-126; disputesAdminController.js:840'],
-  ['A-2','admin','hi',1,'Chargeback (Stripe incident) settle karne ka koi UI nahi (refund-duplicate, reverse, close-lost sirf API); resolve 409 deta hai, dispute phans jata. <code>createDisputeFromReport</code> ka route hi nahi.','routes/admin/index.js:41-53,191-208'],
-  ['A-3','admin','hi',0,'Renovation «Kanseller avtale» draft/signed par, lekin server har holding order ya BankID closing par 409.','RenovationAdminDetailPage.tsx:204; renovation/contract.js:28-36,549'],
-  ['A-4','admin','hi',0,'Users: <code>verified</code> user par «Aktiver» → <code>active</code> (downgrade), list se deactivate ka raasta nahi.','UsersPage.tsx:194-202'],
-  ['A-5','admin','hi',0,'Services «Slett» har listing par, server live order / paisa check nahi karta.','ServicesPage.tsx:172-179; servicesAdminController.js:153-178'],
-  ['A-6','admin','hi',0,'Chat report outcomes (user suspended, chat restricted, dispute opened) sirf report likhte hain, asal mein kuch nahi hota.','AdminChatReportDetailPage.tsx:707; chatReportsAdminController.js:312-362'],
-  ['A-7','admin','md',0,'Finance KPIs: dispute refunds refund total mein nahi; Haster revenue/refund mode filter ignore (test «Live» mein).','financeKpisController.js:78-92'],
-  ['A-8','admin','md',0,'Orders: «Avbryt» open checkout par (server 409); status filter mein ready_for_review/disputed/declined nahi; payment filter mein partially_refunded nahi; OrderDetail labels raw.','OrdersPage.tsx; ordersAdminController.js:31-44; OrderDetailPage.tsx:40-68'],
-  ['A-9','admin','md',0,'Services filters model se alag (awaiting_payment, paid, waiting_for_approval nahi); expired/draft raw.','ServicesPage.tsx:20-29; servicesAdminController.js:13-23'],
-  ['A-10','admin','md',0,'SafePay detail: payment refund rows kabhi render nahi (server woh fields nahi bhejta); fee 3% hard-coded; kai statuses raw; filter mein ready_for_review/partially_refunded nahi.','SafePayDetailPage.tsx:463,552-624; safePayAdminController.js:307-325'],
-  ['A-11','admin','md',0,'Disputes: list aur detail ki reopen lists alag (cancelled); reopen server 409 ka message chhupata; failed money resolution «Løsning» resolved jaisa; waiting_for_*/evidence_submitted pahunch se bahar; reopen orders/safepay refresh nahi karta.','DisputesPage.tsx:231; DisputeDetailPage.tsx:96,308'],
-  ['A-12','admin','md',0,'Chat reports: <code>closed</code> aur 3 tabs (action_required, waiting_for_*) kabhi bharte nahi; <code>updateStatus</code> resolve bypass karta (bina UI).','ChatReportsPage.tsx:32-45'],
-  ['A-13','admin','md',0,'Job report account badges ghalat set (suspended/banned); verified laal raw.','JobReportDetailPage.tsx:36-49'],
-  ['A-14','admin','md',0,'Users: <code>deactivated</code> filter/badge mein nahi; <code>updateUserStatus</code>/<code>reactivateUser</code> anonymised account zinda kar sakte (API); restore/reactivate ka UI nahi; detail par open = «New».','usersAdminController.js:256-262,369-373; kit.tsx:221'],
-  ['A-15','admin','md',0,'Subscribers: Vipps charge fail (retrying) par bhi «Aktiv · Neste betaling»; subscriber count 3 tareeqon se.','SubscribersAdminPage.tsx:52-61,129-146'],
-  ['A-16','admin','lo',0,'Vipps promotion <code>authorized</code> = «Reservert (ikke publisert)» published par bhi.','VippsPromotions.tsx:24'],
-  ['A-17','admin','md',0,'Stripe-historikk: <code>reconciliation_required</code> payouts nazar se bahar; filter ka naam ulta.','safepayFinanceController.js:180-188,320-336'],
-  ['A-18','admin','lo',0,'AdminStatusBadge mein kai values missing (dispute, user, service, SafePayHistory, chat, payout): raw grey. Coupons, Shop toggle, Chats filter, Overview label map chhote masle.','components/admin/AdminStatusBadge.tsx:30-109'],
-  // ── App ──
-  ['P-1','app','hi',1,'<code>applications.all</code> kisi query mein nahi; start/ready/approve/pay ke baad «Mine søknader» aur apply-block purane.','useApplicants.ts:68; useApproval.ts:17; useProviderOrder.ts:32; useSafePayCheckout.ts:23,61'],
-  ['P-2','app','hi',0,'<code>jobs.list()</code>/<code>infinite()</code> undefined param ke saath kuch match nahi karte; delete/edit/naya job Explore/Home mein purana; filter ke kai params key mein nahi.','useCreateJob.ts:27-59; useMyJobs.ts:27; useJobs.ts:48-55'],
-  ['P-3','app','md',0,'Foreground par refetch nahi (<code>focusManager</code> nahi, <code>refetchOnWindowFocus:false</code>).','providers/queryClient.ts:19'],
-  ['P-4','app','hi',0,'OrderRealtime reconnect par catch-up nahi; background mein aaye events kho jate (approval screen purani).','components/OrderRealtime.tsx'],
-  ['P-5','app','hi',0,'Checkout: declined/pending order par «Bekreft og betal»; payment ke baad <code>jobs.mine</code>/history refresh nahi.','safepay/checkout/[orderId].tsx:274,338'],
-  ['P-6','app','hi',0,'Success: refund chalte cancelled order ko paid (haptic + «Betalt»); refunded ko «Venter på bekreftelse»; disputed step 2.','safepay/success.tsx:334,501'],
-  ['P-7','app','md',0,'Approval: ended/cancelled order par ghalat copy; approve <code>jobs.mine</code>/history refresh nahi; pick kiye unuploaded photos gir jate (suspect).','safepay/approval/[orderId].tsx:665; useApproval.ts'],
-  ['P-8','app','md',0,'Job applicants: disputed par step 1; «Avslå» contracted applicant par (server 409, ghalat message); direct order actions sirf ek key refresh.','SafePayProgressSteps.tsx:115-120; ApplicantCard.tsx:230; DirectOrderActions.tsx:28'],
-  ['P-9','app','lo',0,'my-jobs banner «SafePay-ordre er opprettet» direct/cancelled par bhi.','my-jobs.tsx:214'],
-  ['P-10','app','md',0,'Chat order chip: 4th status copy, paid/disputed nahi, chat statuses ka zyada hissa «Forespørsel»; «Opprett kontrakt» cancelled order ke baad hamesha chhupa (suspect).','messages/[chatId].tsx:68-77,290,535'],
-  ['P-11','app','hi',0,'Provider order: <code>canStart</code> Connect/refund state ignore (server 409/403); refunded payment «Venter»; «Bilder er låst» completed/cancelled par bhi.','provider/orders/[orderId].tsx:433-438,601,811'],
-  ['P-12','app','md',0,'ApplicationCard: anjaana status «Avslått»; disputed par koi action nahi.','ApplicationCard.tsx:92-93,216-246'],
-  ['P-13','app','md',0,'applyBlock <code>TAKEN</code> sirf service status; open service par live order ho to apply khula (server 400). Web mein bhi yahi.','utils/applyBlock.ts:18; backend orderController.js:103-112'],
-  ['P-14','app','lo',0,'Contact entitlements key <code>queryKeys</code> se bahar, purchase par refresh nahi; ContactLimitSheet <code>consumed</code> ko paid nahi maanta.','jobs/[id].tsx:244; ContactLimitSheet.tsx:47'],
-  ['P-15','app','md',0,'SafePay history: anjaana raw; provider ko cancelled/disputed par «Venter på godkjenning».','profile/settings/safepay.tsx:44-185'],
-  ['P-16','app','md',0,'Membership: subscription load error par purchase offer; purchase ke baad profile/store/entitlements refresh nahi.','profile/membership.tsx:155,180-191,312'],
-  ['P-17','app','md',0,'Subscription settings: canceled/expired + cancelAtPeriodEnd par «Fortsett abonnement»; canceling bina flag koi button nahi.','profile/settings/subscription.tsx:61-70,333'],
-  ['P-18','app','md',0,'Renovation: offer accept ke baad projects/contract/job/applicants purane; status map 5/11; contract form refetch par reset; cancelled SafePay order ke baad dobara pay ka raasta nahi (suspect).','renovation-offers.tsx:76-81; renovation-projects.tsx:35; contractRules.ts:52-64'],
-  ['P-19','app','md',0,'Auth store: corrupt user JSON → <code>user:null</code> + authenticated → terms → user bina <code>_id</code> → sockets band, «Ikke tilgang».','store/authStore.ts; terms-acceptance.tsx:22'],
-  ['P-20','app','lo',0,'OAuth races (Android dismiss, retry verifier), logout ke dauraan refetch, MFA status Infinity, forgot password purane digits (sab suspect).','oauthAuthSession.ts; authStore.ts; MfaGate.tsx; forgot-password.tsx'],
-  ['P-36','app','hi',1,'Order push notifications <code>application_status</code> → «Mine søknader», <code>orderId</code> ignore; ready/paid/dispute/payout push kabhi order nahi kholti.','app/_layout.tsx:149-185'],
-  ['P-37','app','hi',0,'In-app notification <code>requestId</code> → job-applicants (owner-only); applicant error screen par.','alerts.tsx:351-357'],
-  ['P-21','app','lo',0,'Notification settings aur addresses: permission sirf mount par padhi; SearchFilterSheet explainer bypass.','settings/notifications.tsx:116; addresses.tsx:145; SearchFilterSheet.tsx:89'],
-  ['P-22','app','md',0,'Post-job drafts race: <code>openDraft</code> session nahi badhata, purana save naye draft ka id overwrite karta.','features/post-job/store.ts; draftSync.ts:44-46'],
-  ['P-23','app','md',1,'Promotion config URL <code>/api/api/promotions/config</code> (404): app mein Vipps logo kabhi nahi.','services/promotion.service.ts:7; api/client.ts:52'],
-];
-// Fixed on 3 Dec (batches 1-10, 11-20, 21-30, 31-40).
-const FIXED = new Set(['P-1','P-2','A-1','A-2','W-28','P-36','P-37','W-3','W-1','W-2','P-5','P-6',
-  'A-3','A-4','A-5','W-19','P-11','P-23','A-6','P-4','P-3','W-14','W-11','P-8','W-17','A-7','W-26','P-15','P-22','A-15',
-  'W-4','W-7','W-10','W-13','W-18','W-20','W-21','A-8','A-11','P-17','W-22',
-  'W-6','W-8','W-15','W-29','A-9','A-10','A-13','A-14','P-12','P-16',
-  'W-24','A-12','A-17','P-7','P-10','P-13','P-18','P-19','W-5','W-9','W-12','W-16','W-23',
-  'W-25','W-27','W-30','A-16','A-18','P-9','P-14','P-20','P-21']);
-const list = document.getElementById('list');
-const SEV = { hi: ['hi', 'Zaroori'], md: ['md', 'Darmiyani'], lo: ['lo', 'Chhota'] };
-const AREA = { web: 'Web user', admin: 'Web admin', app: 'App' };
-function render(f) {
-  list.querySelectorAll('.row:not(.head)').forEach((r) => r.remove());
-  const rows = D.filter(([id, area, sev, me]) =>
-    f === 'all' || f === area || (f === 'hi' && sev === 'hi') || (f === 'me' && me) ||
-    (f === 'open' && !FIXED.has(id)));
-  for (const [id, area, sev, me, text, where] of rows) {
-    const r = document.createElement('div');
-    r.className = 'row';
-    r.innerHTML = `<div class="num">${id}</div><div>${text}</div><div class="where"><code>${where}</code></div>
+      <h2>Jad (root causes)</h2>
+      <div class="box">
+        <ul>
+          <li>
+            Order status ki lists abhi bhi ~10 jagah copy (app: SafePayProgressSteps, ApplicantCard,
+            chat chip, approval, provider order, renovation; web: ContractViewModal,
+            ProviderOrderDetail, CompletedJob, admin 4 label maps). Ek shared map har client mein
+            chahiye.
+          </li>
+          <li>
+            Admin <code>AdminStatusBadge</code> asal global map hai lekin dispute
+            (<code>waiting_for_*</code>, <code>evidence_submitted</code>), user
+            <code>deactivated</code>, service <code>expired/draft</code>, SafePayHistory, chat aur
+            payout ki values missing: sab raw grey dikhte hain.
+          </li>
+          <li>
+            Withdrawal = <code>declined</code> + <code>withdrawnAt</code>, lekin koi client
+            <code>withdrawnAt</code> nahi padhta: apni withdraw «Avslått» dikhti hai.
+          </li>
+          <li>
+            App: foreground par refetch nahi (<code>focusManager</code> wired nahi), OrderRealtime
+            reconnect par catch-up nahi.
+          </li>
+          <li>
+            Kai backend routes ka UI nahi (chat report → dispute, Stripe incidents, dispute
+            status/request-info): un ke states pahunch se bahar.
+          </li>
+        </ul>
+      </div>
+    </main>
+    <script>
+      // [id, area, sev, me, text, where]
+      const D = [
+        // ── Web user ──
+        [
+          'W-1',
+          'web',
+          'hi',
+          0,
+          'Checkout: <code>declined</code> order na paid na cancelled, is liye «Bekreft og betal» dikhta hai; server 409.',
+          'SafePayCheckout.tsx:255-272',
+        ],
+        [
+          'W-2',
+          'web',
+          'hi',
+          0,
+          'Success: cancelled order jis ka <code>paymentStatus</code> abhi <code>paid</code> (refund chal raha) «Betalingen er bekreftet» dikhata hai; disputed par «Neste steg er utførerens…».',
+          'SafePaySuccess.tsx:68-80,199-204',
+        ],
+        [
+          'W-3',
+          'web',
+          'hi',
+          1,
+          'Approval: dispute kholne ke baad sirf dispute refetch hota hai, order nahi; <code>canApproveNow</code> dispute nahi dekhta, «Godkjenn jobb og utbetal» live rehta hai, server refuse karta hai.',
+          'SafePayApproval.tsx:348-368,608',
+        ],
+        [
+          'W-4',
+          'web',
+          'md',
+          0,
+          '«Opprett en tvist» har status par (awaiting_payment, cancelled bhi); dispute eligibility ki 3 alag lists (backend, yeh page, ProviderOrderDetail jahan <code>completed</code> missing).',
+          'SafePayApproval.tsx:1380; ProviderOrderDetailPage.tsx:486',
+        ],
+        [
+          'W-5',
+          'web',
+          'lo',
+          0,
+          "Checkout ka «Forrige betalingsforsøk mislyktes» kabhi nahi dikhta (<code>paymentStatus === 'failed'</code> exist nahi karta).",
+          'SafePayCheckout.tsx:531',
+        ],
+        [
+          'W-6',
+          'web',
+          'md',
+          0,
+          'Dispute label <code>waiting_for_customer</code> = «Venter på deg som oppdragsgiver» provider ko bhi; resolution note na ho to raw enum (<code>full_refund_to_customer</code>).',
+          'constants/disputes.ts; DisputePanel.tsx:78',
+        ],
+        [
+          'W-7',
+          'web',
+          'md',
+          0,
+          'Provider order: pending/accepted/declined raw snake_case; refunded payment par «Venter»; <code>canUpload</code> dispute mein bhi khula.',
+          'ProviderOrderDetailPage.tsx:474,482,619',
+        ],
+        [
+          'W-8',
+          'web',
+          'md',
+          0,
+          'CompletedJobPage hamesha «Fullført…»; raw <code>payment.status</code>; MineAnnonser pehla order chunta hai (cancelled bhi ho sakta).',
+          'CompletedJobPage.tsx:131,431; MineAnnonser.tsx:128',
+        ],
+        [
+          'W-9',
+          'web',
+          'lo',
+          0,
+          'ContractViewModal: <code>accepted</code> raw; <code>provider_no_start_deadline</code> raw; unpaid cancelled par bhi «refusjonen behandles».',
+          'ContractViewModal.tsx:25-36,62-65,156',
+        ],
+        [
+          'W-10',
+          'web',
+          'md',
+          0,
+          'ApplicantsPage steps bar: <code>disputed</code> order par wapas step 1 «Velg søker».',
+          'ApplicantsPage.tsx:147-154',
+        ],
+        [
+          'W-11',
+          'web',
+          'md',
+          0,
+          'Decline «X» contracted applicant par bhi; server 409 <code>applicant_has_active_order</code>.',
+          'ApplicantsPage.tsx:588-596',
+        ],
+        [
+          'W-12',
+          'web',
+          'lo',
+          0,
+          'Direct panel ka «Avtalen er avlyst» kabhi render nahi hota (backend activeOrder cancelled nahi bhejta); contract mutation <code>my-services</code>/<code>jobDetail</code> refresh nahi karta.',
+          'ApplicantsPage.tsx:270; features/applicants/hooks.ts:46',
+        ],
+        [
+          'W-13',
+          'web',
+          'md',
+          0,
+          'MyApplicantsOverview: service map mein paid/pending/expired/draft nahi (raw); FlowRail <code>disputed</code> par peeche.',
+          'MyApplicantsOverview.tsx:65-73,152,464',
+        ],
+        [
+          'W-14',
+          'web',
+          'md',
+          0,
+          'Withdrawal <code>declined</code> + <code>withdrawnAt</code>, lekin web <code>withdrawnAt</code> kahin nahi padhta: apni withdraw «Avslått», JobButton «ikke valgt», owner ko «avslått».',
+          'MyApplicantsOverview, JobButton, ApplicantsPage, renovation offers',
+        ],
+        [
+          'W-15',
+          'web',
+          'md',
+          0,
+          'Job page: «Betalingen sikres med SafePay…» direct job par bhi; PromoteJobCard draft par (backend sirf open/pending promote karta).',
+          'JobListingDetailPage.tsx:1044,1086',
+        ],
+        [
+          'W-16',
+          'web',
+          'lo',
+          0,
+          'Haster return poll: cancel check nahi; consumed/refunding/refunded nahi pehchanta.',
+          'JobListingDetailPage.tsx:296-332',
+        ],
+        [
+          'W-17',
+          'web',
+          'md',
+          0,
+          'OrderRequestModal: Ctrl/Cmd+Enter <code>isLoading</code> nahi dekhta, double apply.',
+          'OrderRequestModal.tsx:55-59',
+        ],
+        [
+          'W-18',
+          'web',
+          'md',
+          0,
+          'Chat: payment session <code>url</code> ke bina aaye to button hamesha disabled, koi toast nahi; «Opprett kontrakt» cancelled/restricted chat ya doosre ke order par bhi.',
+          'ChatWindow.tsx:84-88,183',
+        ],
+        [
+          'W-19',
+          'web',
+          'hi',
+          1,
+          'Vipps return poll: aakhri koshish throw kare to <code>latest = null</code> → cache null → doosra checkout offer (server 409).',
+          'MembershipPage.tsx:187-219',
+        ],
+        [
+          'W-20',
+          'web',
+          'md',
+          0,
+          'Membership Stripe card label raw status (cancelled/expired/pending); ended subscription par bhi «fornyes automatisk» + «Si opp».',
+          'MembershipPage.tsx:759-885',
+        ],
+        [
+          'W-21',
+          'web',
+          'lo',
+          0,
+          'SubscriptionView: cancelled par «Neste betaling»; Vipps subscription ka koi handling nahi.',
+          'SubscriptionView.tsx:253-258',
+        ],
+        [
+          'W-22',
+          'web',
+          'md',
+          0,
+          'Naye job ki promotion return: <code>capturing</code>/<code>paid</code> ko «avbrutt» samjhta hai; Hast return consumed/refunded par «Fant ingen».',
+          'CreateJobForm.tsx:271-279,397-459',
+        ],
+        [
+          'W-23',
+          'web',
+          'lo',
+          0,
+          'PromoteJobCard: redirectUrl na ho to kuch nahi; job band ho gayi ho to Vipps return confirm nahi hota.',
+          'PromoteJobCard.tsx',
+        ],
+        [
+          'W-24',
+          'web',
+          'md',
+          0,
+          'Renovation contract: BankID refresh error chup; <code>closed</code> par dobara «Signer med BankID»; har refetch par form edits mit jate.',
+          'RenovationContractPage.tsx:137-150',
+        ],
+        [
+          'W-25',
+          'web',
+          'lo',
+          0,
+          'Renovation planner: purana <code>calculate()</code> result naye plan par lag sakta (race).',
+          'RenovationPlannerPage.tsx:110-113,221-230',
+        ],
+        [
+          'W-26',
+          'web',
+          'md',
+          0,
+          'SafePayHistoryView: in_progress/cancelled/disputed raw, khaali status «Fullført»; provider ko cancelled/disputed par «Venter på godkjenning» + payout amount.',
+          'SafePayHistoryView.tsx:213-258,339-419',
+        ],
+        [
+          'W-27',
+          'web',
+          'lo',
+          0,
+          'PayoutStatusBanner store ka purana <code>payoutEnabled</code> padhta; PayoutSettings ka refresh error safal status ke upar reh jata.',
+          'SafePayHistoryView.tsx:66-149; PayoutSettingsView.tsx',
+        ],
+        [
+          'W-28',
+          'web',
+          'hi',
+          1,
+          'Har <code>requestId</code> notification <code>/job-applicants/:serviceId</code> (owner-only) kholti hai; applicant ki «godkjent / ikke valgt» notification error page par.',
+          'features/notifications/presentation.tsx:85-92',
+        ],
+        [
+          'W-29',
+          'web',
+          'md',
+          0,
+          'Maintenance: <code>/oauth-success</code> exempt nahi, staff Google/Vipps login maintenance mein phans jata; <code>isAuthPage</code> check dead.',
+          'App.tsx:36-42',
+        ],
+        [
+          'W-30',
+          'web',
+          'lo',
+          0,
+          'Forgot password: OTP step par resend error nazar nahi aata; Cookie consent wapas badalne ka raasta nahi; EmailVerificationCard undefined ko «bekreftet»; IdentityVerificationCard bfcache par atka.',
+          'ForgotPasswordForm, cookieConsent.ts, EmailVerificationCard.tsx:43',
+        ],
+        // ── Web admin ──
+        [
+          'A-1',
+          'admin',
+          'hi',
+          1,
+          'Dispute resolve 202 <code>refund_pending</code> par bhi «Tvist løst.»; dispute khula, order disputed, payout frozen.',
+          'hooks/admin/safepay.ts:122-126; disputesAdminController.js:840',
+        ],
+        [
+          'A-2',
+          'admin',
+          'hi',
+          1,
+          'Chargeback (Stripe incident) settle karne ka koi UI nahi (refund-duplicate, reverse, close-lost sirf API); resolve 409 deta hai, dispute phans jata. <code>createDisputeFromReport</code> ka route hi nahi.',
+          'routes/admin/index.js:41-53,191-208',
+        ],
+        [
+          'A-3',
+          'admin',
+          'hi',
+          0,
+          'Renovation «Kanseller avtale» draft/signed par, lekin server har holding order ya BankID closing par 409.',
+          'RenovationAdminDetailPage.tsx:204; renovation/contract.js:28-36,549',
+        ],
+        [
+          'A-4',
+          'admin',
+          'hi',
+          0,
+          'Users: <code>verified</code> user par «Aktiver» → <code>active</code> (downgrade), list se deactivate ka raasta nahi.',
+          'UsersPage.tsx:194-202',
+        ],
+        [
+          'A-5',
+          'admin',
+          'hi',
+          0,
+          'Services «Slett» har listing par, server live order / paisa check nahi karta.',
+          'ServicesPage.tsx:172-179; servicesAdminController.js:153-178',
+        ],
+        [
+          'A-6',
+          'admin',
+          'hi',
+          0,
+          'Chat report outcomes (user suspended, chat restricted, dispute opened) sirf report likhte hain, asal mein kuch nahi hota.',
+          'AdminChatReportDetailPage.tsx:707; chatReportsAdminController.js:312-362',
+        ],
+        [
+          'A-7',
+          'admin',
+          'md',
+          0,
+          'Finance KPIs: dispute refunds refund total mein nahi; Haster revenue/refund mode filter ignore (test «Live» mein).',
+          'financeKpisController.js:78-92',
+        ],
+        [
+          'A-8',
+          'admin',
+          'md',
+          0,
+          'Orders: «Avbryt» open checkout par (server 409); status filter mein ready_for_review/disputed/declined nahi; payment filter mein partially_refunded nahi; OrderDetail labels raw.',
+          'OrdersPage.tsx; ordersAdminController.js:31-44; OrderDetailPage.tsx:40-68',
+        ],
+        [
+          'A-9',
+          'admin',
+          'md',
+          0,
+          'Services filters model se alag (awaiting_payment, paid, waiting_for_approval nahi); expired/draft raw.',
+          'ServicesPage.tsx:20-29; servicesAdminController.js:13-23',
+        ],
+        [
+          'A-10',
+          'admin',
+          'md',
+          0,
+          'SafePay detail: payment refund rows kabhi render nahi (server woh fields nahi bhejta); fee 3% hard-coded; kai statuses raw; filter mein ready_for_review/partially_refunded nahi.',
+          'SafePayDetailPage.tsx:463,552-624; safePayAdminController.js:307-325',
+        ],
+        [
+          'A-11',
+          'admin',
+          'md',
+          0,
+          'Disputes: list aur detail ki reopen lists alag (cancelled); reopen server 409 ka message chhupata; failed money resolution «Løsning» resolved jaisa; waiting_for_*/evidence_submitted pahunch se bahar; reopen orders/safepay refresh nahi karta.',
+          'DisputesPage.tsx:231; DisputeDetailPage.tsx:96,308',
+        ],
+        [
+          'A-12',
+          'admin',
+          'md',
+          0,
+          'Chat reports: <code>closed</code> aur 3 tabs (action_required, waiting_for_*) kabhi bharte nahi; <code>updateStatus</code> resolve bypass karta (bina UI).',
+          'ChatReportsPage.tsx:32-45',
+        ],
+        [
+          'A-13',
+          'admin',
+          'md',
+          0,
+          'Job report account badges ghalat set (suspended/banned); verified laal raw.',
+          'JobReportDetailPage.tsx:36-49',
+        ],
+        [
+          'A-14',
+          'admin',
+          'md',
+          0,
+          'Users: <code>deactivated</code> filter/badge mein nahi; <code>updateUserStatus</code>/<code>reactivateUser</code> anonymised account zinda kar sakte (API); restore/reactivate ka UI nahi; detail par open = «New».',
+          'usersAdminController.js:256-262,369-373; kit.tsx:221',
+        ],
+        [
+          'A-15',
+          'admin',
+          'md',
+          0,
+          'Subscribers: Vipps charge fail (retrying) par bhi «Aktiv · Neste betaling»; subscriber count 3 tareeqon se.',
+          'SubscribersAdminPage.tsx:52-61,129-146',
+        ],
+        [
+          'A-16',
+          'admin',
+          'lo',
+          0,
+          'Vipps promotion <code>authorized</code> = «Reservert (ikke publisert)» published par bhi.',
+          'VippsPromotions.tsx:24',
+        ],
+        [
+          'A-17',
+          'admin',
+          'md',
+          0,
+          'Stripe-historikk: <code>reconciliation_required</code> payouts nazar se bahar; filter ka naam ulta.',
+          'safepayFinanceController.js:180-188,320-336',
+        ],
+        [
+          'A-18',
+          'admin',
+          'lo',
+          0,
+          'AdminStatusBadge mein kai values missing (dispute, user, service, SafePayHistory, chat, payout): raw grey. Coupons, Shop toggle, Chats filter, Overview label map chhote masle.',
+          'components/admin/AdminStatusBadge.tsx:30-109',
+        ],
+        // ── App ──
+        [
+          'P-1',
+          'app',
+          'hi',
+          1,
+          '<code>applications.all</code> kisi query mein nahi; start/ready/approve/pay ke baad «Mine søknader» aur apply-block purane.',
+          'useApplicants.ts:68; useApproval.ts:17; useProviderOrder.ts:32; useSafePayCheckout.ts:23,61',
+        ],
+        [
+          'P-2',
+          'app',
+          'hi',
+          0,
+          '<code>jobs.list()</code>/<code>infinite()</code> undefined param ke saath kuch match nahi karte; delete/edit/naya job Explore/Home mein purana; filter ke kai params key mein nahi.',
+          'useCreateJob.ts:27-59; useMyJobs.ts:27; useJobs.ts:48-55',
+        ],
+        [
+          'P-3',
+          'app',
+          'md',
+          0,
+          'Foreground par refetch nahi (<code>focusManager</code> nahi, <code>refetchOnWindowFocus:false</code>).',
+          'providers/queryClient.ts:19',
+        ],
+        [
+          'P-4',
+          'app',
+          'hi',
+          0,
+          'OrderRealtime reconnect par catch-up nahi; background mein aaye events kho jate (approval screen purani).',
+          'components/OrderRealtime.tsx',
+        ],
+        [
+          'P-5',
+          'app',
+          'hi',
+          0,
+          'Checkout: declined/pending order par «Bekreft og betal»; payment ke baad <code>jobs.mine</code>/history refresh nahi.',
+          'safepay/checkout/[orderId].tsx:274,338',
+        ],
+        [
+          'P-6',
+          'app',
+          'hi',
+          0,
+          'Success: refund chalte cancelled order ko paid (haptic + «Betalt»); refunded ko «Venter på bekreftelse»; disputed step 2.',
+          'safepay/success.tsx:334,501',
+        ],
+        [
+          'P-7',
+          'app',
+          'md',
+          0,
+          'Approval: ended/cancelled order par ghalat copy; approve <code>jobs.mine</code>/history refresh nahi; pick kiye unuploaded photos gir jate (suspect).',
+          'safepay/approval/[orderId].tsx:665; useApproval.ts',
+        ],
+        [
+          'P-8',
+          'app',
+          'md',
+          0,
+          'Job applicants: disputed par step 1; «Avslå» contracted applicant par (server 409, ghalat message); direct order actions sirf ek key refresh.',
+          'SafePayProgressSteps.tsx:115-120; ApplicantCard.tsx:230; DirectOrderActions.tsx:28',
+        ],
+        [
+          'P-9',
+          'app',
+          'lo',
+          0,
+          'my-jobs banner «SafePay-ordre er opprettet» direct/cancelled par bhi.',
+          'my-jobs.tsx:214',
+        ],
+        [
+          'P-10',
+          'app',
+          'md',
+          0,
+          'Chat order chip: 4th status copy, paid/disputed nahi, chat statuses ka zyada hissa «Forespørsel»; «Opprett kontrakt» cancelled order ke baad hamesha chhupa (suspect).',
+          'messages/[chatId].tsx:68-77,290,535',
+        ],
+        [
+          'P-11',
+          'app',
+          'hi',
+          0,
+          'Provider order: <code>canStart</code> Connect/refund state ignore (server 409/403); refunded payment «Venter»; «Bilder er låst» completed/cancelled par bhi.',
+          'provider/orders/[orderId].tsx:433-438,601,811',
+        ],
+        [
+          'P-12',
+          'app',
+          'md',
+          0,
+          'ApplicationCard: anjaana status «Avslått»; disputed par koi action nahi.',
+          'ApplicationCard.tsx:92-93,216-246',
+        ],
+        [
+          'P-13',
+          'app',
+          'md',
+          0,
+          'applyBlock <code>TAKEN</code> sirf service status; open service par live order ho to apply khula (server 400). Web mein bhi yahi.',
+          'utils/applyBlock.ts:18; backend orderController.js:103-112',
+        ],
+        [
+          'P-14',
+          'app',
+          'lo',
+          0,
+          'Contact entitlements key <code>queryKeys</code> se bahar, purchase par refresh nahi; ContactLimitSheet <code>consumed</code> ko paid nahi maanta.',
+          'jobs/[id].tsx:244; ContactLimitSheet.tsx:47',
+        ],
+        [
+          'P-15',
+          'app',
+          'md',
+          0,
+          'SafePay history: anjaana raw; provider ko cancelled/disputed par «Venter på godkjenning».',
+          'profile/settings/safepay.tsx:44-185',
+        ],
+        [
+          'P-16',
+          'app',
+          'md',
+          0,
+          'Membership: subscription load error par purchase offer; purchase ke baad profile/store/entitlements refresh nahi.',
+          'profile/membership.tsx:155,180-191,312',
+        ],
+        [
+          'P-17',
+          'app',
+          'md',
+          0,
+          'Subscription settings: canceled/expired + cancelAtPeriodEnd par «Fortsett abonnement»; canceling bina flag koi button nahi.',
+          'profile/settings/subscription.tsx:61-70,333',
+        ],
+        [
+          'P-18',
+          'app',
+          'md',
+          0,
+          'Renovation: offer accept ke baad projects/contract/job/applicants purane; status map 5/11; contract form refetch par reset; cancelled SafePay order ke baad dobara pay ka raasta nahi (suspect).',
+          'renovation-offers.tsx:76-81; renovation-projects.tsx:35; contractRules.ts:52-64',
+        ],
+        [
+          'P-19',
+          'app',
+          'md',
+          0,
+          'Auth store: corrupt user JSON → <code>user:null</code> + authenticated → terms → user bina <code>_id</code> → sockets band, «Ikke tilgang».',
+          'store/authStore.ts; terms-acceptance.tsx:22',
+        ],
+        [
+          'P-20',
+          'app',
+          'lo',
+          0,
+          'OAuth races (Android dismiss, retry verifier), logout ke dauraan refetch, MFA status Infinity, forgot password purane digits (sab suspect).',
+          'oauthAuthSession.ts; authStore.ts; MfaGate.tsx; forgot-password.tsx',
+        ],
+        [
+          'P-36',
+          'app',
+          'hi',
+          1,
+          'Order push notifications <code>application_status</code> → «Mine søknader», <code>orderId</code> ignore; ready/paid/dispute/payout push kabhi order nahi kholti.',
+          'app/_layout.tsx:149-185',
+        ],
+        [
+          'P-37',
+          'app',
+          'hi',
+          0,
+          'In-app notification <code>requestId</code> → job-applicants (owner-only); applicant error screen par.',
+          'alerts.tsx:351-357',
+        ],
+        [
+          'P-21',
+          'app',
+          'lo',
+          0,
+          'Notification settings aur addresses: permission sirf mount par padhi; SearchFilterSheet explainer bypass.',
+          'settings/notifications.tsx:116; addresses.tsx:145; SearchFilterSheet.tsx:89',
+        ],
+        [
+          'P-22',
+          'app',
+          'md',
+          0,
+          'Post-job drafts race: <code>openDraft</code> session nahi badhata, purana save naye draft ka id overwrite karta.',
+          'features/post-job/store.ts; draftSync.ts:44-46',
+        ],
+        [
+          'P-23',
+          'app',
+          'md',
+          1,
+          'Promotion config URL <code>/api/api/promotions/config</code> (404): app mein Vipps logo kabhi nahi.',
+          'services/promotion.service.ts:7; api/client.ts:52',
+        ],
+      ];
+      // Fixed on 3 Dec (batches 1-10, 11-20, 21-30, 31-40).
+      const FIXED = new Set([
+        'P-1',
+        'P-2',
+        'A-1',
+        'A-2',
+        'W-28',
+        'P-36',
+        'P-37',
+        'W-3',
+        'W-1',
+        'W-2',
+        'P-5',
+        'P-6',
+        'A-3',
+        'A-4',
+        'A-5',
+        'W-19',
+        'P-11',
+        'P-23',
+        'A-6',
+        'P-4',
+        'P-3',
+        'W-14',
+        'W-11',
+        'P-8',
+        'W-17',
+        'A-7',
+        'W-26',
+        'P-15',
+        'P-22',
+        'A-15',
+        'W-4',
+        'W-7',
+        'W-10',
+        'W-13',
+        'W-18',
+        'W-20',
+        'W-21',
+        'A-8',
+        'A-11',
+        'P-17',
+        'W-22',
+        'W-6',
+        'W-8',
+        'W-15',
+        'W-29',
+        'A-9',
+        'A-10',
+        'A-13',
+        'A-14',
+        'P-12',
+        'P-16',
+        'W-24',
+        'A-12',
+        'A-17',
+        'P-7',
+        'P-10',
+        'P-13',
+        'P-18',
+        'P-19',
+        'W-5',
+        'W-9',
+        'W-12',
+        'W-16',
+        'W-23',
+        'W-25',
+        'W-27',
+        'W-30',
+        'A-16',
+        'A-18',
+        'P-9',
+        'P-14',
+        'P-20',
+        'P-21',
+      ]);
+      const list = document.getElementById('list');
+      const SEV = { hi: ['hi', 'Zaroori'], md: ['md', 'Darmiyani'], lo: ['lo', 'Chhota'] };
+      const AREA = { web: 'Web user', admin: 'Web admin', app: 'App' };
+      function render(f) {
+        list.querySelectorAll('.row:not(.head)').forEach((r) => r.remove());
+        const rows = D.filter(
+          ([id, area, sev, me]) =>
+            f === 'all' ||
+            f === area ||
+            (f === 'hi' && sev === 'hi') ||
+            (f === 'me' && me) ||
+            (f === 'open' && !FIXED.has(id))
+        );
+        for (const [id, area, sev, me, text, where] of rows) {
+          const r = document.createElement('div');
+          r.className = 'row';
+          r.innerHTML = `<div class="num">${id}</div><div>${text}</div><div class="where"><code>${where}</code></div>
       <div class="tags">${FIXED.has(id) ? '<span class="pill ok">Fix hua</span>' : ''}<span class="pill ${SEV[sev][0]}">${SEV[sev][1]}</span><span class="pill lo">${AREA[area]}</span>${me ? '<span class="pill ok">Maine dekha</span>' : ''}</div>`;
-    list.appendChild(r);
-  }
-  document.getElementById('list-title').textContent = `Saare masle (${rows.length})`;
-}
-document.getElementById('c-all').textContent = D.length;
-document.getElementById('c-hi').textContent = D.filter((d) => d[2] === 'hi').length;
-document.getElementById('c-md').textContent = D.filter((d) => d[2] === 'md').length;
-document.getElementById('c-lo').textContent = D.filter((d) => d[2] === 'lo').length;
-document.getElementById('c-me').textContent = D.filter((d) => d[3]).length;
-document.getElementById('c-fixed').textContent = D.filter((d) => FIXED.has(d[0])).length;
-document.querySelectorAll('.filters button').forEach((b) =>
-  b.addEventListener('click', () => {
-    document.querySelectorAll('.filters button').forEach((x) => x.setAttribute('aria-pressed', 'false'));
-    b.setAttribute('aria-pressed', 'true');
-    render(b.dataset.f);
-  }));
-render('all');
-</script>
-</body>
+          list.appendChild(r);
+        }
+        document.getElementById('list-title').textContent = `Saare masle (${rows.length})`;
+      }
+      document.getElementById('c-all').textContent = D.length;
+      document.getElementById('c-hi').textContent = D.filter((d) => d[2] === 'hi').length;
+      document.getElementById('c-md').textContent = D.filter((d) => d[2] === 'md').length;
+      document.getElementById('c-lo').textContent = D.filter((d) => d[2] === 'lo').length;
+      document.getElementById('c-me').textContent = D.filter((d) => d[3]).length;
+      document.getElementById('c-fixed').textContent = D.filter((d) => FIXED.has(d[0])).length;
+      document.querySelectorAll('.filters button').forEach((b) =>
+        b.addEventListener('click', () => {
+          document
+            .querySelectorAll('.filters button')
+            .forEach((x) => x.setAttribute('aria-pressed', 'false'));
+          b.setAttribute('aria-pressed', 'true');
+          render(b.dataset.f);
+        })
+      );
+      render('all');
+    </script>
+  </body>
 </html>
