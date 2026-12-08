@@ -315,7 +315,12 @@ const getStripeState = asyncHandler(async (req, res) => {
   let pi;
   try {
     const stripe = live === null ? await getStripe() : await getStripeForMode(!live);
-    pi = await stripe.paymentIntents.retrieve(piId, { expand: ['latest_charge'] });
+    // A direct-charge order's intent is on the provider's account (point 2).
+    const { onAccountArgs } = require('../../services/safepay/directCharges');
+    pi = await stripe.paymentIntents.retrieve(
+      piId,
+      ...onAccountArgs(b.order, { expand: ['latest_charge'] })
+    );
   } catch (err) {
     return sendSuccess(res, {
       available: false,

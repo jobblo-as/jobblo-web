@@ -11,9 +11,14 @@ const {
 const { inputOrServerError } = require('../../utils/serverError');
 const { isOurPublicBlobUrl } = require('../../utils/azureUpload');
 const { knownJobType } = require('../../utils/aiSmartFill');
+const { parseProject } = require('../../services/renovation/project');
 // Body image URLs (no files uploaded in this request) must be our own public uploads, never a
 // private-container (evidence) URL, which responses sign; at most MAX_IMAGES per listing.
 // `kept` are URLs already on the listing (may predate this rule).
+/** true / false from JSON or a multipart form ('true' / 'false'); undefined for anything else. */
+const parseFlag = (v) =>
+  v === true || v === 'true' ? true : v === false || v === 'false' ? false : undefined;
+
 const MAX_IMAGES = 6;
 const bodyImageError = (images, kept = []) => {
   const list = [].concat(images || []);
@@ -101,6 +106,16 @@ async function draftImagesFor(userId, draftId, body) {
   return (draft?.images || []).filter((image) => order.includes(image.url));
 }
 exports.draftImagesFor = draftImagesFor;
+
+/** The renovation plan on the poster's own draft (from the planner), re-checked; else undefined. */
+async function draftRenovationFor(userId, draftId) {
+  if (!mongoose.Types.ObjectId.isValid(String(draftId || ''))) return undefined;
+  const draft = await require('../../models/JobDraft')
+    .findOne({ _id: draftId, user: userId })
+    .select('renovation')
+    .lean();
+  return draft?.renovation ? parseProject(draft.renovation).project : undefined;
+}
 
 // ------------------- Create Service -------------------
 
@@ -258,14 +273,20 @@ exports.createService = async (req, res) => {
       'jobType',
     ];
     const safeServiceData = {};
+    // "Betal trygt med SafePay": a multipart form sends it as the string 'true' / 'false'.
+    const safePayPreferred = parseFlag(serviceData.safePayPreferred);
+    if (safePayPreferred !== undefined) safeServiceData.safePayPreferred = safePayPreferred;
     for (const field of SERVICE_CREATABLE_FIELDS) {
       if (serviceData[field] !== undefined) safeServiceData[field] = serviceData[field];
     }
     if (safeServiceData.jobType !== undefined)
       safeServiceData.jobType = knownJobType(safeServiceData.jobType);
 
+    const renovation = await draftRenovationFor(userId, req.body.draftId);
+
     const service = await Service.create({
       ...safeServiceData,
+      renovation,
       ...pickContactUpdates(req.body),
       contactPhone: phone,
       userId,
@@ -291,6 +312,18 @@ exports.createService = async (req, res) => {
     ) {
       Object.assign(service, require('../../services/urgentPurchase').urgentMark());
       await service.save();
+    }
+
+    // Promotion reserved with Vipps on "Nesten ferdig": taken now and the job promoted, only if
+    // that reservation is this user's and unused (services/promotion). Never blocks publishing.
+    if (typeof req.body.promotionReference === 'string' && req.body.promotionReference) {
+      const promotion = await require('../../services/promotion/promotion').consumePromotion({
+        userId,
+        reference: req.body.promotionReference,
+        serviceId: service._id,
+      });
+      if (promotion.status === 'paid')
+        Object.assign(service, { promoted: true, promotedUntil: promotion.promotedUntil });
     }
 
     res.status(201).json(service);
@@ -457,6 +490,8 @@ exports.updateService = async (req, res) => {
       if (req.body[field] !== undefined) service[field] = req.body[field];
     }
     if (req.body.jobType !== undefined) service.jobType = knownJobType(req.body.jobType);
+    const safePayPreferred = parseFlag(req.body.safePayPreferred);
+    if (safePayPreferred !== undefined) service.safePayPreferred = safePayPreferred;
     Object.assign(service, pickContactUpdates(req.body));
 
     // `urgent` is bought ("Hast", services/urgentPurchase.js), never set by an edit: the

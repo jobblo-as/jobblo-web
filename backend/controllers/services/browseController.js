@@ -442,6 +442,19 @@ exports.getServiceById = async (req, res) => {
       service.isLimitReached = applicantCount >= service.maxApplicants;
     }
 
+    // createJobRequest refuses while an order holds the job, whatever the listing status says;
+    // the apply buttons only knew the listing status. Only an open listing needs the lookup.
+    if (service.status === 'open') {
+      service.hasActiveOrder = Boolean(
+        await Order.exists({
+          serviceId: service._id,
+          status: {
+            $in: ['awaiting_payment', 'paid', 'in_progress', 'ready_for_review', 'disputed'],
+          },
+        })
+      );
+    }
+
     const serviceData = service;
     if (PUBLIC_SERVICE_STATUSES.includes(service.status))
       void cache.set(detailKey(id), serviceData, 30);

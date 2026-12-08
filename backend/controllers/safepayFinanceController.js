@@ -12,6 +12,7 @@ const {
   modeField,
 } = require('../services/stripe/financialHistory');
 const { logActivity } = require('../services/admin/activityService');
+const { minorOf } = require('../utils/minorUnits');
 
 const MAX_LIMIT = 100;
 const MAX_PAGE = 1000;
@@ -133,12 +134,8 @@ function mapTransferRecord(record, admin) {
     payoutId: record.payoutId ? String(record.payoutId._id || record.payoutId) : null,
     orderTitle: localPayout?.serviceId?.title || null,
     agreedPrice: Number.isFinite(localPayout?.grossAmount) ? localPayout.grossAmount : null,
-    netProviderAmount: Number.isFinite(localPayout?.netProviderAmount)
-      ? Math.round(localPayout.netProviderAmount * 100)
-      : null,
-    jobbloFee: Number.isFinite(localPayout?.platformFee)
-      ? Math.round(localPayout.platformFee * 100)
-      : null,
+    netProviderAmount: minorOf(localPayout, 'netProviderAmount'),
+    jobbloFee: minorOf(localPayout, 'platformFee'),
     provider: record.providerId
       ? {
           id: String(record.providerId._id || record.providerId),
@@ -184,6 +181,9 @@ function mapLocalTransferAttempt(payout, admin) {
       processing: 'transfer_processing',
       failed: 'transfer_failed',
       transferred: 'reconciliation_required',
+      // A transfer whose outcome is unknown: the case that most needs a human. It was
+      // filtered out below and mapped to 'unknown'.
+      reconciliation_required: 'reconciliation_required',
       cancelled: 'reconciliation_required',
     }[payout.status] || 'unknown';
   return {
@@ -194,9 +194,7 @@ function mapLocalTransferAttempt(payout, admin) {
     payoutId: String(payout._id),
     orderTitle: payout.serviceId?.title || null,
     agreedPrice: Number.isFinite(payout.grossAmount) ? payout.grossAmount : null,
-    netProviderAmount: Number.isFinite(payout.netProviderAmount)
-      ? Math.round(payout.netProviderAmount * 100)
-      : null,
+    netProviderAmount: minorOf(payout, 'netProviderAmount'),
     provider: payout.providerId
       ? {
           id: String(payout.providerId._id || payout.providerId),
@@ -211,7 +209,7 @@ function mapLocalTransferAttempt(payout, admin) {
           }
         : undefined,
     stripeAccountId: payout.stripeConnectAccountId || null,
-    amount: Math.round(Number(payout.netProviderAmount) * 100),
+    amount: minorOf(payout, 'netProviderAmount'),
     amountReversed: null,
     currency: payout.currency || null,
     status,
@@ -316,7 +314,7 @@ async function paginated(req, res, { admin, kind }) {
       release_scheduled: 'released_internal',
       transfer_processing: 'processing',
       transfer_failed: 'failed',
-      reconciliation_required: 'transferred',
+      reconciliation_required: { $in: ['transferred', 'reconciliation_required'] },
     };
     let localStatus;
     if (req.query.status) localStatus = statuses[req.query.status];
@@ -331,7 +329,14 @@ async function paginated(req, res, { admin, kind }) {
         ? { status: localStatus }
         : {
             status: {
-              $in: ['pending', 'released_internal', 'processing', 'failed', 'transferred'],
+              $in: [
+                'pending',
+                'released_internal',
+                'processing',
+                'failed',
+                'transferred',
+                'reconciliation_required',
+              ],
             },
           }),
       ...chronologyFilter(

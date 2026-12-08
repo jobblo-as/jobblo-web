@@ -421,7 +421,13 @@ exports.markReadyForReview = async (req, res) => {
       { _id: orderId, status: 'in_progress' },
       {
         // Re-entering review (after changes were requested) restarts the window and its warning.
-        $set: { status: 'ready_for_review', readyForReviewAt: now, autoReleaseWarnedAt: null },
+        $set: {
+          status: 'ready_for_review',
+          readyForReviewAt: now,
+          autoReleaseWarnedAt: null,
+          // The client's 48 hours (admin setting), fixed now for this order.
+          autoReleaseAt: require('../services/safepay/autoRelease').autoReleaseAtFrom(now),
+        },
         $push: {
           history: {
             action: 'ready_for_review',
@@ -504,7 +510,11 @@ exports.reconcilePayment = async (req, res) => {
 
     let session;
     try {
-      session = await stripe.checkout.sessions.retrieve(order.checkoutSessionId);
+      const { onAccountArgs } = require('../services/safepay/directCharges');
+      session = await stripe.checkout.sessions.retrieve(
+        order.checkoutSessionId,
+        ...onAccountArgs(order)
+      );
     } catch (e) {
       return res
         .status(503)

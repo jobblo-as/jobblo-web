@@ -221,6 +221,8 @@ const emailUnproven = (user) => {
     $unset: {
       stripeConnectAccountId: 1,
       stripeConnectAccountIdTest: 1,
+      stripeDirectAccountId: 1,
+      stripeDirectAccountIdTest: 1,
       connectAccountCreatedAt: 1,
       bankAccountNumber: 1,
       iban: 1,

@@ -3,6 +3,7 @@ const { ensureProviderConnectReady } = require('../middleware/requireProviderCon
 const { acquireServiceContractLock } = require('../services/order/contractLock');
 const { liveContractOrderId } = require('../services/order/releaseListing');
 const Chat = require('../models/ChatMessage');
+const { isChatRestricted } = require('../utils/chatRestriction');
 const Order = require('../models/Order');
 const Service = require('../models/Service');
 const JobRequest = require('../models/JobRequest');
@@ -314,6 +315,12 @@ const BLOCKED_DEAL = {
   code: 'user_blocked',
 };
 exports.BLOCKED_DEAL = BLOCKED_DEAL;
+/** 403 for a message or a deal step in a chat an admin restricted. */
+const CHAT_RESTRICTED = {
+  status: 403,
+  error: 'Chatten er begrenset av Jobblo.',
+  code: 'CHAT_RESTRICTED',
+};
 
 /**
  * The one way a user message enters a chat, for the HTTP route and the socket alike (the
@@ -329,12 +336,16 @@ async function postChatMessage({ chatId, userId, text }) {
     return { status: 400, error: `Meldingen er for lang (maks ${MAX_MESSAGE_LENGTH} tegn).` };
   }
 
-  const chat = await Chat.findById(chatId).select('clientId providerId serviceId');
+  const chat = await Chat.findById(chatId).select(
+    'clientId providerId serviceId status restrictedAt'
+  );
   if (!chat) return { status: 404, error: 'Chat not found' };
   const uid = String(userId);
   if (String(chat.clientId) !== uid && String(chat.providerId) !== uid) {
     return { status: 403, error: 'Unauthorized: You are not part of this chat.' };
   }
+  // An admin restricted it ("Chat begrenset" on a chat report): nobody writes in it any more.
+  if (isChatRestricted(chat)) return CHAT_RESTRICTED;
   const otherId = String(chat.clientId) === uid ? chat.providerId : chat.clientId;
   if (await isBlockedBetween(uid, otherId)) return BLOCKED;
   if (await overSendLimit(chatId, uid)) {
@@ -521,6 +532,7 @@ exports.createContract = async (req, res) => {
     }
     if (await isBlockedBetween(chat.clientId, chat.providerId))
       return res.status(403).json(BLOCKED_DEAL);
+    if (isChatRestricted(chat)) return res.status(403).json(CHAT_RESTRICTED);
 
     // Check if a live contract already exists (a cancelled one frees the chat)
     if (await liveContractOrderId(chat)) {
@@ -585,6 +597,21 @@ exports.createContract = async (req, res) => {
       if (!workerId) {
         return res.status(400).json({ error: 'Fant ikke motparten i denne samtalen.' });
       }
+
+      // A renovation project is awarded only through its signed contract, at the signed price.
+      const renovation = await require('../services/renovation/awardGuard').renovationAward({
+        service: chat.serviceId,
+        workerId,
+      });
+      if (renovation.block) return res.status(409).json(renovation.block);
+      if (renovation.price !== undefined) price = renovation.price;
+
+      // Above the SafePay limit (20 000 kr for launch): no SafePay contract from the chat either.
+      const overLimit = await require('../services/safepay/directCharges').safePayLimitFor(
+        workerId,
+        price
+      );
+      if (overLimit) return res.status(400).json(overLimit);
 
       if (!(await ensureProviderConnectReady(req, res, workerId))) return;
 
@@ -682,6 +709,7 @@ exports.updateAgreedPrice = async (req, res) => {
     }
     if (await isBlockedBetween(chat.clientId, chat.providerId))
       return res.status(403).json(BLOCKED_DEAL);
+    if (isChatRestricted(chat)) return res.status(403).json(CHAT_RESTRICTED);
     // Each change posts a system message, so it shares the chat send limit: repeated price
     // changes could otherwise grow the document toward MongoDB's 16 MB ceiling.
     if (await overSendLimit(chatId, id)) {

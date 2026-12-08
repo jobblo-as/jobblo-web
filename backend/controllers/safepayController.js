@@ -1,3 +1,4 @@
+const { renovationAward } = require('../services/renovation/awardGuard');
 const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const Dispute = require('../models/Dispute');
@@ -13,8 +14,20 @@ const Review = require('../models/Review');
 const { notify } = require('../services/notifications');
 const { ensureProviderConnectReady } = require('../middleware/requireProviderConnect');
 const { acquireServiceContractLock } = require('../services/order/contractLock');
-const { liveContractOrderId } = require('../services/order/releaseListing');
-const { safePayCalculation, safePayFee, customerTotal } = require('../utils/safePayAmounts');
+const {
+  liveContractOrderId,
+  releaseListingAfterCancel,
+} = require('../services/order/releaseListing');
+const { transitionOrder, OrderTransitionError } = require('../services/order/orderState');
+const {
+  safePayCalculation,
+  safePayFee,
+  feeRuleOf,
+  feeSplit,
+  customerTotal,
+  LEGACY_FEE_PERCENT,
+} = require('../utils/safePayAmounts');
+const { minorOf } = require('../utils/minorUnits');
 
 /**
  * POST /api/safepay/create-contract
@@ -23,6 +36,8 @@ const { safePayCalculation, safePayFee, customerTotal } = require('../utils/safe
 exports.createContract = async (req, res) => {
   try {
     const { serviceId, applicantId, requestId } = req.body;
+    // "Velg uten SafePay": hire without SafePay; the parties pay each other directly.
+    const direct = req.body.direct === true;
     const userId = req.userId;
 
     // Validate input IDs (Bug 9)
@@ -85,7 +100,18 @@ exports.createContract = async (req, res) => {
     const { isBlockedBetween, BLOCKED_DEAL } = require('./chatController');
     if (await isBlockedBetween(userId, applicantId)) return res.status(403).json(BLOCKED_DEAL);
 
-    if (!(await ensureProviderConnectReady(req, res, applicantId))) return;
+    // A renovation project is awarded only through its signed contract, at the signed price,
+    // and paid the way the contract says (SafePay, or a direct hire for direct payment).
+    const renovation = await renovationAward({
+      service,
+      workerId: applicantId,
+      requestId,
+      direct,
+    });
+    if (renovation.block) return res.status(409).json(renovation.block);
+
+    // Payout set-up is only needed when the money goes through SafePay.
+    if (!direct && !(await ensureProviderConnectReady(req, res, applicantId))) return;
 
     // Prevent duplicate contract.
     //
@@ -97,6 +123,7 @@ exports.createContract = async (req, res) => {
     //
     // Only an order that actually holds the service should block a new one.
     const BLOCKING_ORDER_STATUSES = [
+      'accepted', // a direct hire
       'awaiting_payment',
       'paid',
       'in_progress',
@@ -129,13 +156,47 @@ exports.createContract = async (req, res) => {
       if (existingOrder) {
         return res.status(400).json({ error: 'Kontrakt finnes allerede' });
       }
+      // Again under the lock: the contract may have been cancelled since the check above
+      // (cancelContract takes the same lock).
+      const lockedRenovation = await renovationAward({
+        service,
+        workerId: applicantId,
+        requestId,
+        direct,
+      });
+      if (lockedRenovation.block) return res.status(409).json(lockedRenovation.block);
 
       // The price both parties agreed in the conversation, as the chat contract path
       // already uses. This path ignored it, created the order at the listing price and
       // then overwrote the chat's agreed price with the listing price.
       const pairChat = await Chat.findOne(pairChatFilter).select('agreedPrice orderId').lean();
       // A cancelled earlier contract does not lock the negotiated price.
-      price = (!(await liveContractOrderId(pairChat)) && pairChat?.agreedPrice) || service.price;
+      price =
+        renovation.price ??
+        ((!(await liveContractOrderId(pairChat)) && pairChat?.agreedPrice) || service.price);
+
+      // Above the SafePay limit (20 000 kr for launch): refused before anything is claimed.
+      if (!direct) {
+        const overLimit = await require('../services/safepay/directCharges').safePayLimitFor(
+          applicantId,
+          price
+        );
+        if (overLimit) return res.status(400).json(overLimit);
+      }
+
+      // Claim the application first, under the lock. It was read before the lock and set
+      // to `accepted` only after the order existed, with no status filter: an applicant
+      // who withdrew in between was hired anyway.
+      const claimedRequest = await JobRequest.findOneAndUpdate(
+        { _id: jobRequest._id, status: { $in: AWARDABLE_STATUSES }, withdrawnAt: null },
+        { $set: { status: 'accepted' } }
+      );
+      if (!claimedRequest) {
+        return res.status(409).json({
+          error: 'Søknaden er trukket eller avvist i mellomtiden.',
+          code: 'application_not_awardable',
+        });
+      }
 
       // 2. Create the Order (Contract) with checklist initialized from service
       const checklist = (service.checklist || []).map((item) => ({
@@ -148,7 +209,8 @@ exports.createContract = async (req, res) => {
         serviceId,
         customerId: userId, // Service owner is the customer (person who pays)
         providerId: applicantId, // Applicant is the provider (person who does the work)
-        status: 'awaiting_payment',
+        status: direct ? 'accepted' : 'awaiting_payment',
+        paymentMethod: direct ? 'direct' : 'safepay',
         initialPrice: service.price,
         agreedPrice: price,
         checklist,
@@ -157,12 +219,21 @@ exports.createContract = async (req, res) => {
             action: 'contract_created',
             userId: userId,
             timestamp: new Date(),
-            data: { message: 'SafePay kontrakt opprettet' },
+            data: { message: direct ? 'Avtale uten SafePay' : 'SafePay kontrakt opprettet' },
           },
         ],
       });
 
-      await order.save();
+      try {
+        await order.save();
+      } catch (saveErr) {
+        // No contract after all: the application goes back to where it was.
+        await JobRequest.updateOne(
+          { _id: jobRequest._id, status: 'accepted' },
+          { $set: { status: claimedRequest.status } }
+        );
+        throw saveErr;
+      }
     } finally {
       await lock.release();
     }
@@ -195,30 +266,20 @@ exports.createContract = async (req, res) => {
       await chat.save();
     }
 
-    // Update service status to awaiting_payment (contract created, waiting for payment)
-    await Service.findByIdAndUpdate(serviceId, { status: 'awaiting_payment' });
+    // SafePay: the listing waits for the payment. Direct: the work can start now.
+    await Service.findByIdAndUpdate(serviceId, {
+      status: direct ? 'in_progress' : 'awaiting_payment',
+    });
 
     // 3. Update JobRequest status if provided (Bug 4)
+    // The chosen application was accepted under the lock above.
     if (requestId) {
-      await JobRequest.findOneAndUpdate(
-        {
-          _id: requestId,
-          serviceId,
-          customerId: applicantId,
-          providerId: userId,
-        },
-        { status: 'accepted' }
-      );
       // Mark other requests as declined
       await JobRequest.updateMany(
         { serviceId, _id: { $ne: requestId }, status: 'pending' },
         { status: 'declined', autoDeclinedByOrderId: order._id }
       );
     } else {
-      await JobRequest.findOneAndUpdate(
-        { serviceId, customerId: applicantId, providerId: userId },
-        { status: 'accepted' }
-      );
       // Mark other requests as declined
       await JobRequest.updateMany(
         { serviceId, customerId: { $ne: applicantId }, status: 'pending' },
@@ -230,7 +291,9 @@ exports.createContract = async (req, res) => {
     await notify({
       userId: applicantId,
       type: 'order',
-      content: `Du er valgt til oppdraget "${service.title}" — venter på betaling.`,
+      content: direct
+        ? `Du er valgt til oppdraget "${service.title}". Dere avtaler betalingen direkte.`
+        : `Du er valgt til oppdraget "${service.title}" — venter på betaling.`,
       orderId: order._id,
       senderId: userId,
       event: 'worker_selected',
@@ -240,10 +303,130 @@ exports.createContract = async (req, res) => {
     res.status(201).json({
       message: 'Kontrakt opprettet',
       orderId: order._id,
+      paymentMethod: order.paymentMethod,
     });
   } catch (err) {
     console.error('Error creating contract:', err);
     res.status(500).json({ error: 'Serverfeil ved opprettelse av kontrakt' });
+  }
+};
+
+/**
+ * A direct hire ("Velg uten SafePay") for this user, or an error response already sent.
+ * Customer-only actions pass customerOnly.
+ */
+async function loadDirectOrder(req, res, { customerOnly = false } = {}) {
+  const { orderId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    res.status(400).json({ error: 'Ugyldig ordre-ID' });
+    return null;
+  }
+  const order = await Order.findById(orderId);
+  if (!order) {
+    res.status(404).json({ error: 'Ordren ble ikke funnet' });
+    return null;
+  }
+  const isCustomer = String(order.customerId) === String(req.userId);
+  const isProvider = String(order.providerId) === String(req.userId);
+  if (!(isCustomer || (!customerOnly && isProvider))) {
+    res.status(403).json({ error: 'Ikke tilgang til denne ordren' });
+    return null;
+  }
+  if (order.paymentMethod !== 'direct') {
+    res.status(409).json({ error: 'Dette oppdraget betales med SafePay.', code: 'order_safepay' });
+    return null;
+  }
+  return order;
+}
+
+/**
+ * POST /api/safepay/orders/:orderId/complete-direct — the customer marks a direct hire paid and
+ * done («Marker som betalt og ferdig»). No money moves through Jobblo; `directPaidAt` records
+ * the customer's word. The job and the chat end, and both can leave a review.
+ */
+exports.completeDirectOrder = async (req, res) => {
+  try {
+    const order = await loadDirectOrder(req, res, { customerOnly: true });
+    if (!order) return;
+    const now = new Date();
+    const result = await transitionOrder({
+      orderId: order._id,
+      to: 'completed',
+      allowedFrom: ['accepted'],
+      actorId: req.userId,
+      action: 'direct_completed',
+      set: { completedAt: now, directPaidAt: now },
+    });
+    if (result.changed) {
+      await Service.updateOne(
+        { _id: order.serviceId, status: 'in_progress' },
+        { $set: { status: 'completed' } }
+      );
+      if (order.chatId) {
+        const Chat = require('../models/ChatMessage');
+        await Chat.updateOne({ _id: order.chatId }, { $set: { status: 'completed' } });
+      }
+      await notify({
+        userId: order.providerId,
+        type: 'order',
+        content: 'Oppdragsgiveren har markert oppdraget som betalt og ferdig.',
+        orderId: order._id,
+        senderId: req.userId,
+        event: 'order_completed',
+        payload: { orderId: String(order._id) },
+      });
+    }
+    return res.json({
+      orderId: order._id,
+      status: 'completed',
+      directPaidAt: (result.order || order).directPaidAt || null,
+    });
+  } catch (err) {
+    if (err instanceof OrderTransitionError) {
+      return res.status(409).json({ error: err.message, code: err.code });
+    }
+    console.error('Error completing direct order:', err);
+    return res.status(500).json({ error: 'Kunne ikke markere oppdraget som ferdig' });
+  }
+};
+
+/**
+ * POST /api/safepay/orders/:orderId/cancel-direct — either party calls off a direct hire.
+ * The listing opens again and the applicants it declined get their applications back.
+ */
+exports.cancelDirectOrder = async (req, res) => {
+  try {
+    const order = await loadDirectOrder(req, res);
+    if (!order) return;
+    const result = await transitionOrder({
+      orderId: order._id,
+      to: 'cancelled',
+      allowedFrom: ['accepted'],
+      actorId: req.userId,
+      action: 'direct_cancelled',
+    });
+    if (result.changed) {
+      await releaseListingAfterCancel(result.order || order);
+      const otherId =
+        String(order.customerId) === String(req.userId) ? order.providerId : order.customerId;
+      await notify({
+        userId: otherId,
+        type: 'order',
+        content: 'Avtalen om oppdraget er avlyst.',
+        orderId: order._id,
+        senderId: req.userId,
+        // The generic lifecycle event (constants/orderEvents.js); the status says what moved.
+        event: 'order_status_changed',
+        payload: { orderId: String(order._id), status: 'cancelled' },
+      });
+    }
+    return res.json({ orderId: order._id, status: 'cancelled' });
+  } catch (err) {
+    if (err instanceof OrderTransitionError) {
+      return res.status(409).json({ error: err.message, code: err.code });
+    }
+    console.error('Error cancelling direct order:', err);
+    return res.status(500).json({ error: 'Kunne ikke avlyse avtalen' });
   }
 };
 
@@ -281,92 +464,6 @@ exports.getContract = async (req, res) => {
   } catch (err) {
     console.error('Error fetching contract:', err);
     res.status(500).json({ error: 'Serverfeil ved henting av kontrakt' });
-  }
-};
-
-/**
- * POST /api/safepay/contract/:orderId/start
- * Mark job as in_progress
- */
-exports.startJob = async (req, res) => {
-  try {
-    const { orderId } = req.params;
-    const userId = req.userId;
-
-    // Validate input ID (Bug 9)
-    if (!mongoose.Types.ObjectId.isValid(orderId)) {
-      return res.status(400).json({ error: 'Ugyldig orderId' });
-    }
-
-    const order = await Order.findById(orderId);
-    if (!order) {
-      return res.status(404).json({ error: 'Kontrakten ble ikke funnet' });
-    }
-
-    // Check if user is provider or customer
-    if (
-      String(order.providerId) !== String(userId) &&
-      String(order.customerId) !== String(userId)
-    ) {
-      return res.status(403).json({ error: 'Ikke autorisert' });
-    }
-
-    if (String(order.providerId) === String(userId)) {
-      if (!(await ensureProviderConnectReady(req, res, order.providerId))) return;
-    }
-
-    // Bug 5: Validate order status before starting
-    if (order.paymentStatus !== 'paid') {
-      return res.status(400).json({ error: 'Betaling må fullføres før jobb kan startes' });
-    }
-
-    // Bug 11: Status transition check
-    if (order.status !== 'awaiting_payment' && order.status !== 'paid') {
-      return res.status(400).json({ error: 'Jobben kan ikke startes fra denne statusen' });
-    }
-
-    // Update order status
-    order.status = 'in_progress';
-    order.history.push({
-      action: 'job_started',
-      userId,
-      timestamp: new Date(),
-      data: { message: 'Oppdraget er startet' },
-    });
-    await order.save();
-
-    // If order has chatId, add system message to chat
-    if (order.chatId) {
-      const Chat = require('../models/ChatMessage');
-      const chat = await Chat.findById(order.chatId);
-      if (chat) {
-        chat.messages.push({
-          type: 'system_status',
-          systemData: { orderId: order._id },
-          text: 'Jobben er startet!',
-          createdAt: new Date(),
-        });
-        await chat.save();
-      }
-    }
-
-    // Create notification for the other party
-    const otherUserId =
-      String(order.providerId) === String(userId) ? order.customerId : order.providerId;
-    await notify({
-      userId: otherUserId,
-      type: 'order',
-      content: 'Oppdraget er startet.',
-      orderId: order._id,
-      senderId: userId,
-      event: 'order_started',
-      payload: { orderId: String(order._id) },
-    });
-
-    res.json({ message: 'Oppdraget startet', order });
-  } catch (err) {
-    console.error('Error starting job:', err);
-    res.status(500).json({ error: 'Serverfeil ved start av oppdrag' });
   }
 };
 
@@ -477,19 +574,23 @@ exports.getSafePayHistory = async (req, res) => {
         const refundedAmount =
           record.refundStatus === 'succeeded' ? Math.min(originalPayment, recordedRefund) : 0;
         const remainingPayment = Math.max(0, originalPayment - refundedAmount);
-        // Jobblo's fee is always 3 % of the price, out of the payout. Records written while
-        // the fee was taken as "paid − price" say 0 for orders paid without a surcharge.
         const agreedPrice = Number(record.amounts?.agreedPrice) || 0;
-        const fee = safePayFee(agreedPrice);
+        // The fee stored at payment (from the order's own percent); records from before it
+        // was stored correctly say 0, and those orders were all charged 3 %. Who paid it follows
+        // from what was charged: on top (customerFee) since 2026-11-24, else out of the payout.
+        const fee =
+          Number(record.amounts?.fee) > 0
+            ? Number(record.amounts.fee)
+            : safePayFee(agreedPrice, LEGACY_FEE_PERCENT);
+        const customerFee = Math.max(0, Math.min(fee, originalPayment - agreedPrice));
+        const providerFee = fee - customerFee;
         const amounts = {
           agreedPrice,
           fee,
           tax: Number(record.amounts?.tax) || 0,
           totalCustomer: Number(record.amounts?.totalCustomer) || 0,
-          netProvider: agreedPrice - fee,
+          netProvider: agreedPrice - providerFee,
         };
-        // What the customer paid on top of the price: only orders from the old rule.
-        const customerFee = Math.max(0, Math.min(fee, originalPayment - agreedPrice));
         const transfer = transferByOrder.get(String(record.orderId)) || {
           amountMinor: 0,
           grossMinor: 0,
@@ -505,7 +606,13 @@ exports.getSafePayHistory = async (req, res) => {
         const countsAsEarnings = !refundConfirmed && transferredAmountMinor > 0;
         if (isProvider) {
           if (countsAsEarnings) totalEarned += transferredAmountMinor / 100;
-          if (countsAsEarnings) totalFees += fee;
+          // What the provider actually gave up: price − verified transfer (some old orders had
+          // the fee both charged on top and deducted), else the rule the order was charged under.
+          if (countsAsEarnings)
+            totalFees +=
+              transfer.grossMinor > 0
+                ? Math.max(0, agreedPrice - transfer.grossMinor / 100)
+                : providerFee;
         } else {
           totalSpent += remainingPayment;
           totalFees += Math.max(0, customerFee - Math.min(customerFee, refundedAmount));
@@ -566,7 +673,7 @@ exports.getSafePayHistory = async (req, res) => {
               ? record.stripeLivemode
               : payout?.stripeLivemode,
           payoutAmountMinor: Number.isFinite(payout?.netProviderAmount)
-            ? Math.round(payout.netProviderAmount * 100)
+            ? minorOf(payout, 'netProviderAmount')
             : Math.round(amounts.netProvider * 100),
           refundCompletedAt: record.refundCompletedAt,
           refundFailedAt: record.refundFailedAt,
@@ -668,11 +775,15 @@ exports.getSafePayHistory = async (req, res) => {
         const isProvider = orderProviderId === String(userId);
 
         // Consistent fee calculation
-        const fee = safePayFee(order.agreedPrice);
         const tax = 0;
-        const netProvider = order.agreedPrice - fee;
-        // What was charged (the order's checkout snapshot), not a fee added on top.
+        // What was charged (the order's checkout snapshot); who paid the fee follows from it.
         const totalCustomer = customerTotal(order);
+        const { fee, customerFee, providerFee } = feeSplit(
+          order.agreedPrice,
+          totalCustomer,
+          feeRuleOf(order)
+        );
+        const netProvider = order.agreedPrice - providerFee;
         const transfer = transferByOrder.get(String(order._id)) || {
           amountMinor: 0,
           grossMinor: 0,
@@ -685,10 +796,11 @@ exports.getSafePayHistory = async (req, res) => {
 
         if (isProvider) {
           totalEarned += transferredAmountMinor / 100;
-          if (transfer.grossMinor > 0) totalFees += fee;
+          if (transfer.grossMinor > 0)
+            totalFees += Math.max(0, order.agreedPrice - transfer.grossMinor / 100);
         } else {
           totalSpent += totalCustomer;
-          totalFees += fee;
+          totalFees += customerFee;
         }
         totalTax += tax;
 
@@ -705,7 +817,9 @@ exports.getSafePayHistory = async (req, res) => {
           providerTransferAmountMinor: transferredAmountMinor,
           hasVerifiedProviderTransfer: transfer.grossMinor > 0,
           providerTransferReversed: transfer.reversed,
-          payoutAmountMinor: Math.round((payout?.netProviderAmount ?? netProvider) * 100),
+          payoutAmountMinor: payout
+            ? minorOf(payout, 'netProviderAmount')
+            : Math.round(netProvider * 100),
           payoutStatus:
             payout?.status === 'transferred' && transfer.grossMinor === 0
               ? 'reconciliation_required'

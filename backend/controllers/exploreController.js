@@ -1,3 +1,4 @@
+const { PUBLIC_SERVICE_STATUSES } = require('../constants/serviceVisibility');
 const Service = require('../models/Service');
 const User = require('../models/User');
 const Order = require('../models/Order');
@@ -29,7 +30,7 @@ exports.getFeaturedFavourites = async (req, res) => {
     // Fetch services: either they have recent orders, OR they were created in last 24h
     let topJobs = await Service.find({
       $or: [{ _id: { $in: orderServiceIds } }, { createdAt: { $gte: twentyFourHoursAgo } }],
-      status: { $in: ['open', 'active'] },
+      status: { $in: PUBLIC_SERVICE_STATUSES },
     })
       .sort({ views: -1, createdAt: -1 })
       .limit(12)
@@ -41,7 +42,7 @@ exports.getFeaturedFavourites = async (req, res) => {
       const existingIds = topJobs.map((j) => j._id);
       const moreJobs = await Service.find({
         _id: { $not: { $in: existingIds } },
-        status: { $in: ['open', 'active'] },
+        status: { $in: PUBLIC_SERVICE_STATUSES },
       })
         .sort({ views: -1, createdAt: -1 })
         .limit(12 - topJobs.length)
@@ -131,7 +132,7 @@ exports.getDashboardStats = async (req, res) => {
 
 async function computeDashboardStats() {
   const [activeJobs, totalUsers, [rating]] = await Promise.all([
-    Service.countDocuments({ status: { $in: ['open', 'active'] } }),
+    Service.countDocuments({ status: { $in: PUBLIC_SERVICE_STATUSES } }),
     User.countDocuments({ isDeleted: { $ne: true } }),
     // Average of averageRating across users who have reviews, rounded to 1 decimal.
     User.aggregate([

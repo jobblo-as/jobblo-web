@@ -92,10 +92,14 @@ exports.getApplicantsForService = async (req, res) => {
         return {
           _id: reqDoc._id,
           status: reqDoc.status,
+          // `declined` + withdrawnAt: the applicant withdrew it themselves.
+          withdrawnAt: reqDoc.withdrawnAt || null,
           message: reqDoc.message || 'Ingen melding',
           appliedAt: reqDoc.createdAt,
           favorite: reqDoc.favorite,
           archived: reqDoc.archived,
+          // "Jeg ønsker SafePay": shown to the owner when hiring.
+          providerWantsSafePay: reqDoc.providerWantsSafePay === true,
           applicant: {
             _id: applicant._id,
             name: `${applicant.name} ${applicant.lastName || ''}`.trim(),
@@ -137,6 +141,10 @@ exports.getApplicantsForService = async (req, res) => {
         // (F-38) Sent so the page can show the real estimate instead of a hardcoded
         // "Ca. 2 timer".
         duration: service.duration,
+        safePayPreferred: service.safePayPreferred !== false,
+        // A renovation project is awarded through its offers and signed contract, not here
+        // (services/renovation/awardGuard): the page sends the owner there instead.
+        isRenovation: Boolean(service.renovation?.plan),
       },
       applicants: sortedApplicants,
       // ready_for_review and disputed were missing. The moment a provider marked
@@ -147,16 +155,16 @@ exports.getApplicantsForService = async (req, res) => {
         serviceId: service._id,
         status: {
           $in: [
+            'accepted', // a direct hire ("Velg uten SafePay")
             'awaiting_payment',
             'paid',
             'in_progress',
             'ready_for_review',
-            'waiting_for_approval',
             'completed',
             'disputed',
           ],
         },
-      }).select('_id status providerId'),
+      }).select('_id status providerId paymentMethod directPaidAt'),
     });
   } catch (err) {
     console.error('Error fetching applicants:', err);
@@ -200,12 +208,31 @@ exports.getMyServicesWithApplicants = async (req, res) => {
         // owner, i.e. whoever is looking at this page — and `providerId` is the worker
         // they picked. Populating `customerId` made "Valgt utfører" show the viewer their
         // own name on every awarded job.
+        // `disputed` holds money for the picked worker too: without it the card said
+        // «Velg utfører» on a job whose payment is frozen in a dispute (scan3 W-5).
         const activeOrder = await Order.findOne({
           serviceId: service._id,
           status: {
-            $in: ['awaiting_payment', 'paid', 'in_progress', 'ready_for_review', 'completed'],
+            $in: [
+              'accepted', // a direct hire
+              'awaiting_payment',
+              'paid',
+              'in_progress',
+              'ready_for_review',
+              'disputed',
+              'completed',
+            ],
           },
         }).populate('providerId', 'name lastName avatarUrl');
+        // No live order: the latest cancelled one, so the owner sees why the job is open
+        // again. It names no selected worker.
+        const cancelledOrder = activeOrder
+          ? null
+          : await Order.findOne({ serviceId: service._id, status: 'cancelled' })
+              .sort({ updatedAt: -1 })
+              .select('status paymentStatus paymentMethod agreedPrice')
+              .lean();
+        const shownOrder = activeOrder || cancelledOrder;
 
         // Last activity: use latest between service updatedAt, last request createdAt, last order updatedAt
         let lastActivity = service.updatedAt;
@@ -242,12 +269,13 @@ exports.getMyServicesWithApplicants = async (req, res) => {
             : null,
           // The order's own state, so the list can say "betalt" or "venter på godkjenning"
           // rather than only ever "utfører valgt".
-          order: activeOrder
+          order: shownOrder
             ? {
-                _id: activeOrder._id,
-                status: activeOrder.status,
-                paymentStatus: activeOrder.paymentStatus,
-                agreedPrice: activeOrder.agreedPrice,
+                _id: shownOrder._id,
+                status: shownOrder.status,
+                paymentStatus: shownOrder.paymentStatus,
+                paymentMethod: shownOrder.paymentMethod,
+                agreedPrice: shownOrder.agreedPrice,
               }
             : null,
         };

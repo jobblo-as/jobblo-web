@@ -1,3 +1,4 @@
+const { estimatedJobTotal } = require('../utils/jobTotal');
 const Order = require('../models/Order');
 const Service = require('../models/Service');
 const mongoose = require('mongoose');
@@ -16,6 +17,7 @@ const {
 } = require('../services/subscriptions/v2Entitlements');
 const { serverError } = require('../utils/serverError');
 const { parsePagination } = require('../utils/pagination');
+const renovationOffers = require('../services/renovation/offers');
 
 // Helper to validate ObjectId
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -51,6 +53,9 @@ function authorizeOrderAction(req, order) {
 exports.createJobRequest = async (req, res) => {
   try {
     const { serviceId, message } = req.body;
+    // "Jeg ønsker SafePay": the applicant asks to be paid through SafePay.
+    const providerWantsSafePay =
+      req.body.providerWantsSafePay === true || req.body.providerWantsSafePay === 'true';
     const customerId = req.userId;
 
     if (!serviceId) return res.status(400).json({ error: 'Service ID is required' });
@@ -112,7 +117,30 @@ exports.createJobRequest = async (req, res) => {
     if (providerId.toString() === customerId)
       return res.status(400).json({ error: 'Cannot request your own service' });
 
-    if (!(await ensureProviderConnectReady(req, res, customerId))) return;
+    // A renovation project takes offers (renovation PDF section 10), only from businesses with
+    // an active business plan, and none once the customer has accepted one.
+    let offer;
+    if (service.renovation?.plan) {
+      if (service.renovation.acceptedRequestId)
+        return res.status(400).json({ error: 'Prosjektet er allerede tatt.' });
+      if (!(await renovationOffers.hasBusinessPlan(customerId)))
+        return res.status(403).json({
+          code: 'BUSINESS_PLAN_REQUIRED',
+          error:
+            'Bare bedrifter med aktivt bedriftsabonnement kan sende tilbud på oppussingsprosjekter.',
+        });
+      const parsed = renovationOffers.parseOffer(req.body.offer);
+      if (parsed.error) return res.status(400).json({ error: parsed.error });
+      offer = parsed.offer;
+    }
+
+    // Payout set-up is only needed when SafePay may be used: the owner prefers it, or the
+    // applicant asks for it. Hiring with SafePay checks it again (safepayController).
+    if (
+      (service.safePayPreferred !== false || providerWantsSafePay) &&
+      !(await ensureProviderConnectReady(req, res, customerId))
+    )
+      return;
 
     // Applying opens a chat with the owner, so a block in either direction stops it here too.
     if (await require('./chatController').isBlockedBetween(customerId, providerId)) {
@@ -155,16 +183,33 @@ exports.createJobRequest = async (req, res) => {
     }
 
     const jobRequestId = new mongoose.Types.ObjectId();
+    // Earlier applications by this person to this job: their contact covers this one too.
+    const previousJobRequestIds = (
+      await JobRequest.find({ serviceId, customerId }).select('_id').lean()
+    ).map((r) => r._id);
+    // An offer (renovation projects) always opens the chat, with the offer as its first line,
+    // so the customer can ask about it straight away.
+    const typed = typeof message === 'string' ? message.trim() : '';
+    const firstMessage = offer
+      ? [renovationOffers.offerSummary(offer), typed].filter(Boolean).join('\n\n')
+      : typed;
     let jobRequest;
+    let chat;
     const session = await mongoose.startSession();
     try {
+      // Contact, application and chat are written together (spec section 4): either all three
+      // exist or none does, so a contact is never spent without its conversation.
       await session.withTransaction(async () => {
+        chat = null; // withTransaction may retry the callback
         await consumeApplicationContact(
           {
             userId: customerId,
             jobRequestId,
-            servicePrice: service.price,
+            // The estimated total (Timepris: rate × hours); null when unknown, which is never
+            // treated as a small job (spec section 4).
+            servicePrice: estimatedJobTotal(service),
             serviceId: service._id,
+            previousJobRequestIds,
           },
           { session }
         );
@@ -175,11 +220,61 @@ exports.createJobRequest = async (req, res) => {
               serviceId,
               customerId,
               providerId,
+              providerWantsSafePay,
               ...(message && { message }),
+              ...(offer && { offer }),
             },
           ],
           { session }
         );
+
+        // Direction-agnostic: match the pair, not the slots. If the owner messaged the
+        // applicant first, the chat exists as { clientId: owner, providerId: applicant },
+        // and a slot-specific lookup here would miss it and open a second conversation for
+        // the same pair and job.
+        chat = await Chat.findOne(
+          {
+            serviceId,
+            $or: [
+              { clientId: customerId, providerId }, // applicant applied first
+              { clientId: providerId, providerId: customerId }, // owner messaged first
+            ],
+          },
+          null,
+          { session }
+        );
+
+        // No message, no chat: the request alone waits for the owner, and accepting it opens
+        // the chat (updateJobRequestStatus).
+        if (!chat && firstMessage) {
+          const now = new Date();
+          [chat] = await Chat.create(
+            [
+              {
+                clientId: customerId,
+                providerId,
+                serviceId,
+                messages: [
+                  {
+                    senderId: customerId,
+                    text: firstMessage,
+                    createdAt: now,
+                    seenBy: [customerId],
+                  },
+                  {
+                    type: 'system_status',
+                    systemData: { event: 'application_submitted', requestId: jobRequestId },
+                    text: `Forespørsel sendt for "${service.title}"`,
+                    createdAt: now,
+                  },
+                ],
+                lastMessage: firstMessage,
+                status: 'requested',
+              },
+            ],
+            { session }
+          );
+        }
       });
     } catch (err) {
       if (err.code === 11000) {
@@ -200,42 +295,6 @@ exports.createJobRequest = async (req, res) => {
     await jobRequest.populate('serviceId');
     await jobRequest.populate('customerId', 'name');
 
-    // ── Create or get Chat so it appears in "Forespørsler Sendt" ──────────────
-    const Chat = require('../models/ChatMessage');
-    // Direction-agnostic: match the pair, not the slots. If the owner messaged the
-    // applicant first, the chat exists as { clientId: owner, providerId: applicant },
-    // and a slot-specific lookup here would miss it and open a second conversation for
-    // the same pair and job.
-    let chat = await Chat.findOne({
-      serviceId,
-      $or: [
-        { clientId: customerId, providerId }, // applicant applied first
-        { clientId: providerId, providerId: customerId }, // owner messaged first
-      ],
-    });
-
-    // No message, no chat: the request alone waits for the owner, and accepting it opens the
-    // chat (updateJobRequestStatus). Before, an empty request opened a chat with only a status line.
-    const firstMessage = typeof message === 'string' ? message.trim() : '';
-    if (!chat && firstMessage) {
-      chat = await Chat.create({
-        clientId: customerId,
-        providerId: providerId,
-        serviceId,
-        messages: [
-          { senderId: customerId, text: firstMessage, createdAt: new Date(), seenBy: [customerId] },
-          {
-            type: 'system_status',
-            systemData: { event: 'application_submitted', requestId: jobRequest._id },
-            text: `Forespørsel sendt for "${service.title}"`,
-            createdAt: new Date(),
-          },
-        ],
-        lastMessage: firstMessage,
-        status: 'requested',
-      });
-    }
-
     // Tell the job owner someone applied. `notify` creates and delivers in one call, so
     // this can never again end up written to the database but not sent.
     await notify({
@@ -243,7 +302,9 @@ exports.createJobRequest = async (req, res) => {
       senderId: customerId,
       requestId: jobRequest._id,
       type: 'application',
-      content: `${jobRequest.customerId.name} har søkt på "${jobRequest.serviceId.title}"`,
+      content: offer
+        ? `${jobRequest.customerId.name} har sendt et tilbud på "${jobRequest.serviceId.title}"`
+        : `${jobRequest.customerId.name} har søkt på "${jobRequest.serviceId.title}"`,
       event: 'new_job_request',
       payload: jobRequest,
     });
@@ -290,6 +351,19 @@ exports.updateJobRequestStatus = async (req, res) => {
       return res.status(400).json({
         error: `Forespørselen er allerede ${jobRequest.status === 'accepted' ? 'godkjent' : 'avvist'}`,
       });
+    }
+
+    // An offer (only renovation projects take them): accepting it takes the project and
+    // declines the rest, the same as POST /api/renovation/offers/:id/accept.
+    if (status === 'accepted' && jobRequest.offer?.price) {
+      try {
+        const result = await renovationOffers.acceptOffer({ requestId: id, ownerId: userId });
+        return res.json(result.request);
+      } catch (err) {
+        if (err instanceof renovationOffers.OfferError)
+          return res.status(err.status).json(err.body);
+        throw err;
+      }
     }
 
     // Accepting opens a chat and posts into it; a block either way stops that (declining still works).
