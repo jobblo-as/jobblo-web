@@ -183,7 +183,7 @@ export function BugReportSheet({
                       className="h-20 w-20 items-center justify-center gap-1 rounded-xl border border-dashed border-line"
                     >
                       <ImagePlus size={18} color={TC.muted} />
-                      <Text className="text-[0.75rem] text-muted">Legg til</Text>
+                      <Text className="text-[0.8125rem] text-muted">Legg til</Text>
                     </Pressable>
                   ) : null}
                 </View>

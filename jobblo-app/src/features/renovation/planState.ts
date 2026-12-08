@@ -2,6 +2,7 @@ import type {
   AreaKey,
   HomeFacts,
   PlanRequest,
+  ProjectPlan,
   Quality,
   SavedPlan,
   SavedPlanBody,
@@ -82,6 +83,22 @@ export const toSavedPlanBody = (state: PlanState): SavedPlanBody => {
     },
     notes: state.notes,
     finnCode: state.finnInput,
+  };
+};
+
+/**
+ * The plan a job draft carries, so the published job is listed on the "Oppussing" page.
+ * `area` narrows it to that one area's job; the budget is for the whole plan, so it goes.
+ */
+export const toProjectPlan = (state: PlanState, area?: AreaKey): ProjectPlan => {
+  const { facts } = toSavedPlanBody(state);
+  const request = toPlanRequest(state);
+  return {
+    plan: area
+      ? { ...request, areas: request.areas.filter((a) => a.key === area), budget: undefined }
+      : request,
+    yearBuilt: facts.yearBuilt,
+    homeType: facts.homeType,
   };
 };
 

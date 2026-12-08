@@ -14,10 +14,13 @@ function invalidateApprovalQueries(
   void queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.detail(orderId) });
   void queryClient.invalidateQueries({ queryKey: queryKeys.applicants.overview });
   void queryClient.invalidateQueries({ queryKey: queryKeys.applicants.detailRoot });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.applications.all });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.applications.root });
   void queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.all });
   void queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.reviews(orderId) });
   void queryClient.invalidateQueries({ queryKey: queryKeys.auth.profile });
+  // The listing turns completed and the payout shows in the history.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.jobs.mine });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.safepay.history });
 }
 
 export function useCustomerChecklistMutation(orderId: string) {

@@ -1,7 +1,14 @@
 import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
-import { addDisputeMessage, getDisputeByOrder, openDispute } from '../services/disputes.service';
+import {
+  acceptDisputeAgreement,
+  addDisputeMessage,
+  declineDisputeAgreement,
+  getDisputeByOrder,
+  openDispute,
+  proposeDisputeAgreement,
+} from '../services/disputes.service';
 import type { Dispute, OpenDisputeInput, OpenDisputeResponse } from '../types/Dispute';
 
 /**
@@ -18,11 +25,22 @@ export function useDisputeByOrder(orderId: string) {
   });
 }
 
-/** Targeted invalidation only — the order screens carry the activeDispute flag. */
+/**
+ * The order's own screens carry the activeDispute flag; the lists show the order's state too
+ * (a provider who opened a dispute saw "Jobb pågår" in their own applications until a refetch).
+ */
 function invalidateDisputeQueries(queryClient: QueryClient, orderId: string) {
-  void queryClient.invalidateQueries({ queryKey: queryKeys.disputes.byOrder(orderId) });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.detail(orderId) });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.safepay.checkout(orderId) });
+  for (const queryKey of [
+    queryKeys.disputes.byOrder(orderId),
+    queryKeys.providerOrders.all,
+    queryKeys.safepay.checkout(orderId),
+    queryKeys.applications.root,
+    ['applicants'],
+    queryKeys.jobs.mine,
+    queryKeys.safepay.history,
+  ]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
 }
 
 export function useOpenDisputeMutation(orderId: string) {
@@ -63,4 +81,28 @@ export function useFetchDisputeByOrder() {
       }),
     [queryClient]
   );
+}
+
+/** Propose, accept or decline the parties' own settlement; every outcome refreshes the order. */
+export function useDisputeAgreementMutations(orderId: string) {
+  const queryClient = useQueryClient();
+  const done = () => invalidateDisputeQueries(queryClient, orderId);
+  return {
+    propose: useMutation({
+      mutationFn: (body: Parameters<typeof proposeDisputeAgreement>[1]) =>
+        proposeDisputeAgreement(orderId, body),
+      retry: 0,
+      onSuccess: done,
+    }),
+    accept: useMutation({
+      mutationFn: () => acceptDisputeAgreement(orderId),
+      retry: 0,
+      onSuccess: done,
+    }),
+    decline: useMutation({
+      mutationFn: () => declineDisputeAgreement(orderId),
+      retry: 0,
+      onSuccess: done,
+    }),
+  };
 }

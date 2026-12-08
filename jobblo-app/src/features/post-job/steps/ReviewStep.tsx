@@ -5,6 +5,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   useWindowDimensions,
   View,
@@ -37,6 +38,8 @@ import { usePostJobStore } from '../store';
 import { discardDraft } from '../draftSync';
 import { PhotoTips } from '../PhotoTips';
 import { DATE_LOCALE, t } from '../i18n';
+import { formatDuration, usePublicSettings } from '../../../hooks/usePublicSettings';
+import { DIRECT_PAYMENT_METHODS, DIRECT_PAYMENT_WARNING } from '../../../constants/directPayment';
 
 /** English for the shared (Norwegian) validator's messages, by field. */
 const PROBLEM_EN: Record<string, string> = {
@@ -50,9 +53,6 @@ const PROBLEM_EN: Record<string, string> = {
   durationValue: 'Choose how long the job takes.',
   price: 'Enter a price above 0 kr.',
 };
-
-// ponytail: mirrors URGENT_PRICE_NOK in backend/services/urgentPurchase.js (label only).
-const URGENT_PRICE_NOK = 39;
 
 const kr = (n: number) => `${Math.round(n).toLocaleString('nb-NO')} kr`;
 const dateLabel = (v: string) => {
@@ -77,6 +77,12 @@ function errorMessage(error: unknown) {
  * bottom; then preview (the job as applicants see it) and publish.
  */
 export function ReviewStep({ onSaved }: { onSaved: () => void }) {
+  // «Haster» price and duration are admin settings (labels only; the server charges its own).
+  const { URGENT_PRICE_NOK, URGENT_DURATION_MINUTES } = usePublicSettings();
+  const hastDays = t(
+    formatDuration(URGENT_DURATION_MINUTES),
+    formatDuration(URGENT_DURATION_MINUTES, true)
+  );
   // For the preview Modal: an iOS Modal's own SafeAreaView gets no insets (see CameraStep).
   const insets = useSafeAreaInsets();
   const {
@@ -368,8 +374,9 @@ export function ReviewStep({ onSaved }: { onSaved: () => void }) {
           ))}
         </View>
 
-        {/* SafePay, as on the web's "Nesten ferdig" step. Info only: every hire uses it, so
-            it shows on iOS too (nothing is sold here). */}
+        {/* SafePay, as on the web's "Nesten ferdig" step, with the owner's choice: SafePay is
+            optional (spec section 6) and the final choice is made when hiring. Nothing is sold
+            here, so it shows on iOS too. */}
         {!editId ? (
           <View className="mt-5 rounded-xl border border-line bg-surface p-4">
             <View className="flex-row items-center gap-2">
@@ -405,6 +412,43 @@ export function ReviewStep({ onSaved }: { onSaved: () => void }) {
                 <Text className="flex-1 text-[0.875rem] leading-5 text-ink">{text}</Text>
               </View>
             ))}
+            <View className="mt-4 flex-row items-center justify-between gap-3 rounded-xl border border-line p-3">
+              <View className="flex-1">
+                <Text className="text-[0.9375rem] font-semibold text-ink">
+                  {t('Betal trygt med SafePay', 'Pay safely with SafePay')}
+                </Text>
+                <Text className="mt-0.5 text-[0.8125rem] leading-5 text-muted">
+                  {values.safePayPreferred !== false
+                    ? t(
+                        'Anbefalt. Pengene holdes trygt til du har godkjent jobben.',
+                        'Recommended. The money is held until you approve the job.'
+                      )
+                    : t(
+                        'Du betaler tilbyderen direkte. Du kan fortsatt velge SafePay når du velger tilbyder.',
+                        'You pay the provider directly. You can still choose SafePay when you hire.'
+                      )}
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel={t('Betal trygt med SafePay', 'Pay safely with SafePay')}
+                value={values.safePayPreferred !== false}
+                onValueChange={(on) => update({ safePayPreferred: on })}
+              />
+            </View>
+            {/* Payments spec: the warning shows the moment direct payment is chosen, here too. */}
+            {values.safePayPreferred === false ? (
+              <View
+                testID="post-job-direct-warning"
+                className="mt-3 rounded-xl border border-warn-line bg-warn-tint px-3 py-3"
+              >
+                <Text className="text-[0.8125rem] font-semibold leading-5 text-warn">
+                  {DIRECT_PAYMENT_WARNING}
+                </Text>
+                <Text className="mt-1 text-[0.8125rem] leading-5 text-warn">
+                  {DIRECT_PAYMENT_METHODS}
+                </Text>
+              </View>
+            ) : null}
           </View>
         ) : null}
 
@@ -427,8 +471,8 @@ export function ReviewStep({ onSaved }: { onSaved: () => void }) {
                   name: t('Hast', 'Urgent'),
                   price: kr(URGENT_PRICE_NOK),
                   point: t(
-                    'Merket «Haster» og øverst i søket i 3 dager',
-                    'Marked urgent and at the top of search for 3 days'
+                    `Merket «Haster» og øverst i søket i ${hastDays}`,
+                    `Marked urgent and at the top of search for ${hastDays}`
                   ),
                 },
               ].map((p) => {
@@ -476,8 +520,8 @@ export function ReviewStep({ onSaved }: { onSaved: () => void }) {
                 <CheckCircle2 size={18} color={TC.brandText} />
                 <Text className="flex-1 text-[0.875rem] font-medium leading-5 text-brand-text">
                   {t(
-                    `Betalingen er fullført (${URGENT_PRICE_NOK} kr). Publiser oppdraget, så merkes det «Haster». Publiserer du ikke innen 3 dager, får du pengene tilbake.`,
-                    `Payment complete (${URGENT_PRICE_NOK} kr). Publish the job and it is marked urgent. If you do not publish within 3 days, you get the money back.`
+                    `Betalingen er fullført (${URGENT_PRICE_NOK} kr). Publiser oppdraget, så merkes det «Haster». Publiserer du ikke innen ${hastDays}, får du pengene tilbake.`,
+                    `Payment complete (${URGENT_PRICE_NOK} kr). Publish the job and it is marked urgent. If you do not publish within ${hastDays}, you get the money back.`
                   )}
                 </Text>
               </View>

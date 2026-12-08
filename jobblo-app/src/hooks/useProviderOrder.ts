@@ -29,7 +29,7 @@ function invalidateProviderOrderQueries(
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.detail(orderId) }),
     queryClient.invalidateQueries({ queryKey: queryKeys.safepay.checkout(orderId) }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.applications.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.applications.root }),
     queryClient.invalidateQueries({ queryKey: queryKeys.applicants.overview }),
     queryClient.invalidateQueries({ queryKey: queryKeys.applicants.detailRoot }),
   ]);

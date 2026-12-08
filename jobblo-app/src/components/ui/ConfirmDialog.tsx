@@ -17,6 +17,8 @@ interface ConfirmDialogProps {
   errorMessage?: string | null;
   /** Only the confirm button, e.g. for a "done" message. */
   hideCancel?: boolean;
+  /** Extra content under the message, e.g. an optional note field. */
+  children?: React.ReactNode;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -39,6 +41,7 @@ export function ConfirmDialog({
   isPending = false,
   errorMessage = null,
   hideCancel = false,
+  children,
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
@@ -72,6 +75,8 @@ export function ConfirmDialog({
         {message ? (
           <Text className="mt-2 text-[0.875rem] leading-relaxed text-muted">{message}</Text>
         ) : null}
+
+        {children}
 
         {errorMessage ? (
           <View className="mt-4 rounded-2xl border border-[#E7CFCB] dark:border-danger-line bg-[#FBF1F0] dark:bg-danger-tint px-3.5 py-3">

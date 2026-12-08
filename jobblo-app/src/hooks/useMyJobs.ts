@@ -24,8 +24,8 @@ export function useDeleteMyJobMutation() {
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.jobs.mine }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.jobs.list() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.jobs.infinite() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.jobs.listRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.jobs.infiniteRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.applicants.overview }),
       ]);
     },
