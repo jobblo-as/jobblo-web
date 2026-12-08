@@ -143,3 +143,36 @@ test('list view on a phone: no sideways scroll', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0);
   await shot(page, 'jobs-list-view-phone');
 });
+
+test('"SafePay" on a card only when the job uses it (grid, list and home)', async ({ page }) => {
+  const errors = watchErrors(page);
+  const DIRECT = { ...NO_PHOTO, safePayPreferred: false }; // the owner chose direct payment
+  const LEGACY = { ...WITH_PHOTO }; // no field: jobs from before the choice use SafePay
+  await mockApi(page, {
+    routes: {
+      ...routes(12),
+      'GET /api/services': () => listing([DIRECT, LEGACY]),
+    },
+  });
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto('/search');
+  const card = (job) => page.getByRole('link', { name: new RegExp(job.title) });
+  await expect(card(DIRECT)).toBeVisible();
+  await expect(card(DIRECT).getByText('SafePay', { exact: true })).toHaveCount(0);
+  await expect(card(LEGACY).getByText('SafePay', { exact: true })).toBeVisible();
+  await shot(page, 'cards-safepay-only-when-used');
+
+  await page.getByRole('button', { name: 'Vis som liste' }).click();
+  await expect(card(DIRECT).getByText('SafePay', { exact: true })).toHaveCount(0);
+  await expect(card(LEGACY).getByText('SafePay', { exact: true })).toBeVisible();
+
+  await page.goto('/');
+  const home = (job) =>
+    page
+      .getByText(job.title, { exact: true })
+      .locator('xpath=ancestor::*[self::a or @role="button" or self::button][1]');
+  await expect(page.getByText(DIRECT.title, { exact: true })).toBeVisible();
+  await expect(home(DIRECT).getByText('SafePay', { exact: true })).toHaveCount(0);
+  await expect(home(LEGACY).getByText('SafePay', { exact: true })).toBeVisible();
+  expect(errors.filter((e) => !e.includes('images.example.test'))).toEqual([]);
+});

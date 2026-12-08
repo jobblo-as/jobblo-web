@@ -107,7 +107,8 @@ test('an ?error= callback leaves the current account untouched', async ({ page }
   await mockApi(page, { cookieSession: VICTIM });
   await page.goto('/oauth-success?error=google_invalid_state');
 
-  await expect(page.getByText('Innloggingen mislyktes')).toBeVisible();
+  // The heading; the paragraph now carries the code's own message too.
+  await expect(page.getByRole('heading', { name: 'Innloggingen mislyktes' })).toBeVisible();
   await expect.poll(async () => (await auth(page)).user?._id).toBe('victim');
 });
 
@@ -130,4 +131,41 @@ test('a session the server no longer honours leaves the browser signed out', asy
   const state = await auth(page);
   expect(state.isAuthenticated).toBe(false);
   expect(state.tokens).toBeNull();
+});
+
+// Bug 12 (2026-12-02): every sign-in landed on /home and a failure lost its reason.
+test('a provider refusal shows its reason and carries the code to the login form', async ({
+  page,
+}) => {
+  await mockApi(page, { cookieSession: null });
+  await page.goto('/oauth-success?error=vipps_account_exists');
+
+  await expect(
+    page.getByText('Det finnes allerede en konto med denne e-postadressen.')
+  ).toBeVisible();
+  await page.waitForURL('**/login?error=vipps_account_exists');
+  // The login form explains it again over the empty fields.
+  await expect(
+    page.getByText('Det finnes allerede en konto med denne e-postadressen.')
+  ).toBeVisible();
+});
+
+test('a social sign-in returns to the page the visitor was heading for', async ({ page }) => {
+  await mockApi(page, { cookieSession: NEW_USER });
+  // What the Vipps/Google button stores before leaving for the provider.
+  await page.addInitScript(() => sessionStorage.setItem('jobblo:oauthReturnTo', '/membership'));
+  await page.goto('/oauth-success');
+
+  await expect(page.getByText('Velkommen tilbake!')).toBeVisible();
+  await page.waitForURL('**/membership');
+});
+
+test('a stored return path off this site is ignored', async ({ page }) => {
+  await mockApi(page, { cookieSession: NEW_USER });
+  await page.addInitScript(() =>
+    sessionStorage.setItem('jobblo:oauthReturnTo', '//evil.example/membership')
+  );
+  await page.goto('/oauth-success');
+
+  await page.waitForURL('**/home');
 });

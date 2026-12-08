@@ -294,16 +294,17 @@ test('publish a job: step 1 validates, a complete draft (edit mode) is saved', a
   expect(
     calls.some((c) => c.pathname === `/api/services/${SERVICE._id}` && c.method === 'GET')
   ).toBe(true);
-  // Two pages, not four: page 2 holds place/time/price with checklist and contact folded in.
-  await expect(page.getByText('Steg 1 av 2')).toBeVisible();
+  // Page 2 holds place/time/price with checklist and contact folded in; page 3 is SafePay.
+  await expect(page.getByText('Steg 1 av 3')).toBeVisible();
   await page.getByRole('button', { name: 'Neste', exact: true }).click();
-  await expect(page.getByText('Steg 2 av 2')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Publiser oppdrag/ })).toBeVisible();
+  await expect(page.getByText('Steg 2 av 3')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Gå videre/ })).toBeVisible();
   await expect(page.getByText('Legg til sjekkliste')).toBeVisible();
   await expect(page.locator('#job-email')).toBeHidden();
   await page.getByText('Kontaktinformasjon', { exact: true }).click();
   await expect(page.locator('#job-email')).toBeVisible();
-  await page.getByRole('button', { name: /Publiser oppdrag/ }).click();
+  await page.getByRole('button', { name: /Gå videre/ }).click();
+  await page.getByRole('button', { name: 'Lagre endringer' }).click();
   await expect
     .poll(() =>
       calls.some((c) => c.pathname === `/api/services/${SERVICE._id}` && c.method === 'PUT')
@@ -506,7 +507,8 @@ test('AI price: the PDF range and text are shown, and the job type is published 
   await shot(page, 'pdf-2-typisk-pris-notat');
 
   await page.getByRole('button', { name: 'Neste', exact: true }).click();
-  await page.getByRole('button', { name: /Publiser oppdrag/ }).click();
+  await page.getByRole('button', { name: /Gå videre/ }).click();
+  await page.getByRole('button', { name: 'Lagre endringer' }).click();
   await expect
     .poll(() =>
       calls.some((c) => c.method === 'PUT' && c.pathname === `/api/services/${SERVICE._id}`)
@@ -929,7 +931,7 @@ test('address: one Kartverket search fills postnummer, sted, fylke and kommune, 
 
   await page.goto(`/Publish-job/${SERVICE._id}`);
   await page.getByRole('button', { name: 'Neste', exact: true }).click();
-  await expect(page.getByText('Steg 2 av 2')).toBeVisible();
+  await expect(page.getByText('Steg 2 av 3')).toBeVisible();
   // No fylke/kommune dropdowns any more: the address decides them.
   await expect(page.locator('#job-county')).toHaveCount(0);
 
@@ -939,7 +941,8 @@ test('address: one Kartverket search fills postnummer, sted, fylke and kommune, 
   await expect(page.locator('#job-postal-code')).toHaveValue('5003');
   await expect(page.locator('#job-city')).toHaveValue('Bergen');
 
-  await page.getByRole('button', { name: /Publiser oppdrag/ }).click();
+  await page.getByRole('button', { name: /Gå videre/ }).click();
+  await page.getByRole('button', { name: 'Lagre endringer' }).click();
   await expect
     .poll(() =>
       calls.some((c) => c.method === 'PUT' && c.pathname === `/api/services/${SERVICE._id}`)
@@ -1287,7 +1290,7 @@ test('the address search offers "Mine adresser" first, and picking it confirms t
   );
   await page.goto(`/Publish-job/${SERVICE._id}`);
   await page.getByRole('button', { name: 'Neste', exact: true }).click();
-  await expect(page.getByText('Steg 2 av 2')).toBeVisible();
+  await expect(page.getByText('Steg 2 av 3')).toBeVisible();
 
   await page.getByRole('button', { name: 'Tøm adresse' }).click();
   await page.locator('#job-address').focus();
