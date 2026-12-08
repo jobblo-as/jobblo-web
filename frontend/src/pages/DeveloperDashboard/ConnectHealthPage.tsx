@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { ago, dateTime, money, num, until } from '@/lib/devFormat';
 import { cn } from '@/lib/utils';
-import { devApi, type ConnectProviderRow } from '../../api/developer';
+import { devApi, type ConnectAccountKind, type ConnectProviderRow } from '../../api/developer';
 import {
   useDevConnectHealth,
   useDevConnectProvider,
@@ -66,14 +66,17 @@ function Requirements({ title, items, tone }: { title: string; items: string[]; 
 
 function ProviderSheet({
   userId,
+  account,
   onClose,
   canAct,
 }: {
   userId: string | null;
+  /** Which of the provider's accounts; none = the one the payout settings use now. */
+  account?: ConnectAccountKind;
   onClose: () => void;
   canAct: boolean;
 }) {
-  const { data, isLoading, error } = useDevConnectProvider(userId || undefined);
+  const { data, isLoading, error } = useDevConnectProvider(userId || undefined, account);
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const resync = async () => {
@@ -103,6 +106,7 @@ function ProviderSheet({
               />
             )}
             <span className="font-mono text-xs">{data?.user.accountId || 'no account'}</span>
+            {data?.user.kind === 'direct' && <Badge variant="outline">direct</Badge>}
             <Badge variant="outline">{data?.mode}</Badge>
           </SheetDescription>
         </SheetHeader>
@@ -117,7 +121,8 @@ function ProviderSheet({
                     Admin user page <ArrowUpRight />
                   </Link>
                 </Button>
-                {canAct && data.user.accountId && (
+                {/* Resync updates our cached flags, which describe the current account only. */}
+                {canAct && data.user.accountId && data.user.current !== false && (
                   <Button size="sm" variant="outline" disabled={busy} onClick={resync}>
                     <RefreshCw className={cn(busy && 'animate-spin')} /> Resync flags from Stripe
                   </Button>
@@ -310,7 +315,7 @@ function ProviderSheet({
 }
 
 export default function ConnectHealthPage() {
-  const [f, setF] = useUrlFilters({ user: '' });
+  const [f, setF] = useUrlFilters({ user: '', account: '' });
   const { data: me } = useDevMe();
   const { data, isLoading, isFetching, error, refetch } = useDevConnectHealth();
   const qc = useQueryClient();
@@ -332,7 +337,20 @@ export default function ConnectHealthPage() {
       cell: (r) => (
         <div className="min-w-0">
           <div className="truncate font-medium">{r.name}</div>
-          <div className="truncate font-mono text-[11px] text-muted-foreground">{r.accountId}</div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-mono text-[11px] text-muted-foreground">
+              {r.accountId}
+            </span>
+            {r.kind === 'direct' && (
+              <Badge
+                variant="outline"
+                className="shrink-0 text-[10px]"
+                data-testid="connect-direct-badge"
+              >
+                direct
+              </Badge>
+            )}
+          </div>
         </div>
       ),
     },
@@ -508,8 +526,8 @@ export default function ConnectHealthPage() {
           columns={columns}
           rows={data?.providers}
           loading={isLoading}
-          rowKey={(r) => r.userId}
-          onRowClick={(r) => setF({ user: r.userId })}
+          rowKey={(r) => r.accountId}
+          onRowClick={(r) => setF({ user: r.userId, account: r.kind })}
           emptyTitle="No connected accounts"
         />
       </Section>
@@ -590,7 +608,12 @@ export default function ConnectHealthPage() {
         </Section>
       ) : null}
 
-      <ProviderSheet userId={f.user || null} onClose={() => setF({ user: '' })} canAct={canAct} />
+      <ProviderSheet
+        userId={f.user || null}
+        account={f.account === 'direct' || f.account === 'platform' ? f.account : undefined}
+        onClose={() => setF({ user: '', account: '' })}
+        canAct={canAct}
+      />
     </div>
   );
 }

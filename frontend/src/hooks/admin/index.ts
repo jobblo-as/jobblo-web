@@ -140,7 +140,10 @@ export const useUpdateServiceStatus = () => {
       qc.invalidateQueries({ queryKey: adminKeys.all });
       toast.success('Tjenestestatus oppdatert.');
     },
-    onError: () => toast.error('Kunne ikke oppdatere tjeneste.'),
+    onError: (err: unknown) => {
+      const data = (err as { response?: { data?: { message?: string } } })?.response?.data;
+      toast.error(data?.message || 'Kunne ikke oppdatere tjeneste.');
+    },
   });
 };
 
@@ -152,8 +155,11 @@ export const useDeleteAdminService = () => {
       qc.invalidateQueries({ queryKey: adminKeys.all });
       toast.success('Tjeneste slettet.');
     },
-    onError: (e: { response?: { data?: { error?: string } } }) =>
-      toast.error(e?.response?.data?.error || 'Kunne ikke slette tjeneste.'),
+    // Admin routes answer { success: false, message } (e.g. the 409 for a job with an order).
+    onError: (e: { response?: { data?: { error?: string; message?: string } } }) =>
+      toast.error(
+        e?.response?.data?.message || e?.response?.data?.error || 'Kunne ikke slette tjeneste.'
+      ),
   });
 };
 

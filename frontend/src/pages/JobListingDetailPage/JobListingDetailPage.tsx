@@ -1,10 +1,9 @@
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { isAxiosError, type AxiosError } from 'axios';
 import { toast } from 'react-hot-toast';
 import { useUserStore } from '../../stores/userStore';
 import {
   useJobDetailQuery,
-  useSendMessageMutation,
   useCreateJobRequestMutation,
   useMyJobRequestsQuery,
 } from '../../features/jobDetail/hook.ts';
@@ -43,6 +42,9 @@ const SITE_URL =
 import { ShareModal } from '../../components/shared/ShareModal/ShareModal';
 import { UpgradeModal, type ExtraContactOffer } from '../../components/shared/UpgradeModal';
 import OrderRequestModal from '../../components/job/OrderRequestModal';
+import RenovationOfferModal from '../../components/job/RenovationOfferModal';
+import PromoteJobCard from '../../components/job/PromoteJobCard';
+import type { OfferInput } from '../../api/orderAPI';
 import ReportJobModal from '../../components/job/ReportJobModal';
 import { submitUserJobReport } from '../../api/admin/jobReports';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -53,7 +55,8 @@ import {
   getUrgentStatus,
 } from '../../api/stripeAPI';
 
-import { useConfigByKey, usePlans } from '../../features/plans/hooks';
+import { useConfigByKey, usePlans, usePublicSettings } from '../../features/plans/hooks';
+import { estimatedJobTotal } from '../../utils/jobTotal';
 import { errorBody } from '../../utils/getErrorMessage';
 import { equipmentLabel, formatDuration } from '../../types/Jobs';
 import { JobTextCover } from '../../components/component/jobCard/JobTextCover';
@@ -164,7 +167,6 @@ const JobListingDetailPage = () => {
   }>({});
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const sendMessageMutation = useSendMessageMutation();
   const createJobRequestMutation = useCreateJobRequestMutation();
 
   const submitReportMutation = useMutation({
@@ -228,6 +230,7 @@ const JobListingDetailPage = () => {
       ? Math.max(0, includedContactLimit - includedContactsUsed)
       : undefined);
   const freeJobsToggle = useConfigByKey('FREE_PRIVATE_JOBS_UNDER_10000').data?.value === true;
+  const freeJobLimit = usePublicSettings().FREE_PRIVATE_JOB_PRICE_LIMIT;
 
   const {
     isFavorited,
@@ -241,6 +244,9 @@ const JobListingDetailPage = () => {
     refetch: refetchJob,
   } = useJobDetailQuery(id!);
   const isOwnJob = job?.userId?._id === currentUser?._id;
+  // The owner's "Betal trygt med SafePay" choice (on unless they chose direct payment).
+  const jobUsesSafePay =
+    (job as { safePayPreferred?: boolean } | undefined)?.safePayPreferred !== false;
 
   useListingSeo(job, id);
 
@@ -252,7 +258,7 @@ const JobListingDetailPage = () => {
     const sessionId = searchParams.get('session_id');
     setSearchParams({}, { replace: true });
     if (outcome !== 'success' || !sessionId) {
-      toast('Betalingen for ekstra kontakt ble avbrutt.');
+      toast('Betalingen for ekstra kontakt ble avbrutt.', { id: 'extra-contact-return' });
       return;
     }
     let cancelled = false;
@@ -260,7 +266,9 @@ const JobListingDetailPage = () => {
       for (let attempt = 0; attempt < 10 && !cancelled; attempt += 1) {
         try {
           const data = await getExtraContactStatus(sessionId);
+          if (cancelled) return; // unmounted (or StrictMode's second run took over)
           if (data.status === 'paid') {
+            void entitlementsQuery.refetch();
             toast.success('Ekstra kontakt er betalt. Send forespørselen nå.');
             setIsOrderModalOpen(true);
             return;
@@ -292,7 +300,9 @@ const JobListingDetailPage = () => {
     const sessionId = searchParams.get('session_id');
     setSearchParams({}, { replace: true });
     if (outcome !== 'success' || !sessionId) {
-      toast('Betalingen for Hast ble avbrutt. Oppdraget er publisert uten «Haster».');
+      toast('Betalingen for Hast ble avbrutt. Oppdraget er publisert uten «Haster».', {
+        id: 'urgent-return',
+      });
       return;
     }
     let cancelled = false;
@@ -300,13 +310,19 @@ const JobListingDetailPage = () => {
       for (let attempt = 0; attempt < 10 && !cancelled; attempt += 1) {
         try {
           const data = await getUrgentStatus(sessionId);
-          if (data.status === 'paid') {
+          if (cancelled) return; // the page was left while this answered
+          // consumed: the mark was used already, still a paid Haster purchase.
+          if (data.status === 'paid' || data.status === 'consumed') {
             toast.success('Betalt. Oppdraget er merket «Haster».');
             queryClient.invalidateQueries({ queryKey: ['jobDetail', id] });
             return;
           }
           if (data.status === 'expired') {
             toast.error('Betalingen ble ikke fullført.');
+            return;
+          }
+          if (data.status === 'refunding' || data.status === 'refunded') {
+            toast('Betalingen for «Haster» er refundert.');
             return;
           }
         } catch {
@@ -335,10 +351,17 @@ const JobListingDetailPage = () => {
         return;
       }
 
-      // Bypass cooldown if job is under 10k and toggle is ON (Private users only)
-      const isFreeUnder10k = accountPlanType === 'private' && freeJobsToggle && job.price < 10000;
+      // Bypass cooldown if the job is under the admin's free limit and the toggle is ON
+      // (private users only). The backend applies the same setting (v2Entitlements).
+      // The estimated total (Timepris: rate × hours); an unknown total is never a small job.
+      const jobTotal = estimatedJobTotal(job);
+      const isFreeSmallJob =
+        accountPlanType === 'private' &&
+        freeJobsToggle &&
+        jobTotal !== null &&
+        jobTotal < freeJobLimit;
 
-      if (isFreeUnder10k) {
+      if (isFreeSmallJob) {
         setIsTimerActive(false);
         setUnlockTime(null);
         return;
@@ -384,6 +407,7 @@ const JobListingDetailPage = () => {
     jobRequests,
     job,
     freeJobsToggle,
+    freeJobLimit,
     accountPlanType,
     currentPlan,
     entitlementsQuery.isLoading,
@@ -417,7 +441,9 @@ const JobListingDetailPage = () => {
     (req) =>
       req.serviceId?._id === id &&
       req.customerId?._id === currentUser?._id &&
-      req.status === 'declined'
+      req.status === 'declined' &&
+      // The applicant's own withdrawal is not "ikke valgt denne gangen".
+      !req.withdrawnAt
   );
 
   // ── Service status guard ───────────────────────────────────────────────────
@@ -425,7 +451,18 @@ const JobListingDetailPage = () => {
   // awaiting_payment, paid and waiting_for_approval — all three are written by
   // the backend — so a job in any of them kept an enabled "Send forespørsel"
   // and printed its raw status string as the chip.
-  const isServiceClosed = !!job && isClosedService(job.status);
+  // A renovation project takes offers; once the customer accepted one it is taken.
+  const isRenovation = Boolean(job?.renovation?.plan);
+  const projectTaken = Boolean(job?.renovation?.acceptedRequestId);
+  const isServiceClosed =
+    !!job &&
+    (isClosedService(job.status) ||
+      // An order holds the job although the listing still reads open (the server refuses).
+      (job.hasActiveOrder === true && !isOwnJob && !hasRequested) ||
+      (projectTaken && !isOwnJob && !hasRequested));
+  // Closed to applicants only: the owner still reaches «Se søkere» on a paid, ongoing or
+  // finished job (scan3 W-4), and is not told it cannot apply to it.
+  const applyClosed = isServiceClosed && !isOwnJob;
   // Blue for four different states, plus grey, red and amber — seven colours saying one
   // thing: you cannot apply. The emoji that led each of them (✅ 🔨 ❌ ⏰ 🔒 ⏸️) went with
   // them. Two tones now: quiet for "finished", dark for "someone else has it".
@@ -455,7 +492,7 @@ const JobListingDetailPage = () => {
     if (!job?._id) return;
 
     if (isOwnJob) {
-      navigate(`/job-applicants/${job._id}`);
+      navigate(isRenovation ? `/oppussing/${job._id}/tilbud` : `/job-applicants/${job._id}`);
       return;
     }
 
@@ -465,7 +502,9 @@ const JobListingDetailPage = () => {
       return;
     }
 
-    if (connectStatusQuery.data?.payoutReady !== true) {
+    // Payout set-up is needed only when SafePay may be used: the owner prefers it (default).
+    // On a job the owner pays directly, the applicant can still ask for SafePay in the dialog.
+    if (jobUsesSafePay && connectStatusQuery.data?.payoutReady !== true) {
       setIsConnectRequiredModalOpen(true);
       if (connectStatusQuery.isError) void connectStatusQuery.refetch();
       return;
@@ -474,16 +513,28 @@ const JobListingDetailPage = () => {
     setIsOrderModalOpen(true);
   };
 
-  const handleOrderSubmit = (message?: string) => {
+  const handleOrderSubmit = (
+    message: string | undefined,
+    wantsSafePay = false,
+    offer?: OfferInput
+  ) => {
     if (!job?._id) return;
-    if (connectStatusQuery.data?.payoutReady !== true) return;
+    if ((jobUsesSafePay || wantsSafePay) && connectStatusQuery.data?.payoutReady !== true) {
+      setIsOrderModalOpen(false);
+      setIsConnectRequiredModalOpen(true);
+      return;
+    }
 
     createJobRequestMutation.mutate(
-      { serviceId: job._id, message },
+      { serviceId: job._id, message, providerWantsSafePay: wantsSafePay, offer },
       {
         onSuccess: () => {
           setIsOrderModalOpen(false);
-          toast.success('Forespørsel sendt! Venter på godkjenning.');
+          toast.success(
+            offer
+              ? 'Tilbudet er sendt. Kunden kan svare deg i chatten.'
+              : 'Forespørsel sendt! Venter på godkjenning.'
+          );
         },
         onError: (err) => {
           const response = isAxiosError<{
@@ -541,7 +592,7 @@ const JobListingDetailPage = () => {
     );
   };
 
-  const isMessageLoading = sendMessageMutation.isPending || createJobRequestMutation.isPending;
+  const isMessageLoading = createJobRequestMutation.isPending;
 
   const handleShare = () => {
     setIsShareModalOpen(true);
@@ -967,16 +1018,42 @@ const JobListingDetailPage = () => {
 
               {job._id && (
                 <div className="mt-5 space-y-3">
-                  {isServiceClosed && job.status && SERVICE_STATUS_LABELS[job.status] && (
+                  {projectTaken && (isOwnJob || wasAccepted) && (
+                    <Link
+                      to={`/oppussing/${job._id}/avtale`}
+                      data-testid="job-contract-link"
+                      className="flex h-12 items-center justify-center rounded-xl border border-[#2E6641] text-[14px] font-semibold text-[#2E6641] transition-colors hover:bg-[#EAF1E9]"
+                    >
+                      Se avtalen
+                    </Link>
+                  )}
+                  {projectTaken && !isOwnJob && !hasRequested && (
+                    <p
+                      data-testid="project-taken"
+                      className="rounded-2xl bg-[#F4F6F0] px-4 py-3 text-[0.8125rem] leading-relaxed text-[#63665F]"
+                    >
+                      Prosjektet er tatt. Kunden har valgt et tilbud.
+                    </p>
+                  )}
+                  {job.hasActiveOrder === true && !isOwnJob && !hasRequested && (
+                    <p
+                      data-testid="job-has-order"
+                      className="rounded-2xl bg-[#F4F6F0] px-4 py-3 text-[0.8125rem] leading-relaxed text-[#63665F]"
+                    >
+                      Utfører er valgt. Det er ikke mulig å søke på dette oppdraget lenger.
+                    </p>
+                  )}
+                  {applyClosed && job.status && SERVICE_STATUS_LABELS[job.status] && (
                     <p className="rounded-2xl bg-[#F4F6F0] px-4 py-3 text-[0.8125rem] leading-relaxed text-[#63665F]">
                       {SERVICE_STATUS_LABELS[job.status].label}. Det er ikke mulig å søke på dette
                       oppdraget lenger.
                     </p>
                   )}
 
-                  <div className={isServiceClosed ? 'pointer-events-none opacity-50' : ''}>
+                  <div className={applyClosed ? 'pointer-events-none opacity-50' : ''}>
                     <JobButton
-                      handleSendMessage={isServiceClosed ? () => {} : handleCreateOrder}
+                      handleSendMessage={applyClosed ? () => {} : handleCreateOrder}
+                      isClosed={applyClosed}
                       id={job._id}
                       job={job}
                       isOwnJob={isOwnJob}
@@ -985,8 +1062,18 @@ const JobListingDetailPage = () => {
                       wasAccepted={wasAccepted}
                       wasDeclined={wasDeclined}
                       isTimerActive={isTimerActive}
+                      isRenovation={isRenovation}
                     />
                   </div>
+
+                  {/* Only what the server promotes (open / pending); a draft showed it too. */}
+                  {isOwnJob && ['open', 'pending'].includes(job.status) && (
+                    <PromoteJobCard
+                      jobId={job._id}
+                      promoted={job.promoted}
+                      promotedUntil={job.promotedUntil}
+                    />
+                  )}
 
                   {isAuth &&
                     includedContactLimit !== undefined &&
@@ -1022,7 +1109,8 @@ const JobListingDetailPage = () => {
 
                   {/* The page where someone decides to commit had no mention of the
                       protection that makes committing safe. */}
-                  {!isServiceClosed && !isOwnJob && (
+                  {/* Not on a direct-payment job: SafePay does not cover it. */}
+                  {!isServiceClosed && !isOwnJob && jobUsesSafePay && (
                     <p className="flex items-start gap-2 text-[0.75rem] leading-relaxed text-[#63665F]">
                       <ShieldCheck
                         size={14}
@@ -1172,13 +1260,25 @@ const JobListingDetailPage = () => {
         {...upgradeInfo}
       />
 
-      <OrderRequestModal
-        isOpen={isOrderModalOpen}
-        onClose={() => setIsOrderModalOpen(false)}
-        onConfirm={handleOrderSubmit}
-        isLoading={createJobRequestMutation.isPending}
-        jobTitle={job.title}
-      />
+      {isRenovation ? (
+        <RenovationOfferModal
+          isOpen={isOrderModalOpen}
+          onClose={() => setIsOrderModalOpen(false)}
+          onConfirm={(offer, message) => handleOrderSubmit(message, false, offer)}
+          isLoading={createJobRequestMutation.isPending}
+          jobTitle={job.title}
+        />
+      ) : (
+        <OrderRequestModal
+          isOpen={isOrderModalOpen}
+          onClose={() => setIsOrderModalOpen(false)}
+          onConfirm={handleOrderSubmit}
+          isLoading={createJobRequestMutation.isPending}
+          jobTitle={job.title}
+          offerSafePayChoice={!jobUsesSafePay}
+          payoutReady={connectStatusQuery.data?.payoutReady === true}
+        />
+      )}
 
       {isConnectRequiredModalOpen && (
         <div

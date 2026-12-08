@@ -30,8 +30,14 @@ import { useMutation } from '@tanstack/react-query';
 import { createOrGetChat } from '../../api/chatAPI';
 import EmptyState from '../../components/Ui/EmptyState';
 import { timeFormatter } from '../../utils/timeFormatter';
-import { safePayFee, safePayNetToProvider } from '../../utils/safePayFee';
+import { safePayFee, safePayCustomerTotal } from '../../utils/safePayFee';
+import { usePublicSettings } from '../../features/plans/hooks';
 import { errorBody } from '../../utils/getErrorMessage';
+import { completeDirectOrder, cancelDirectOrder } from '../../api/applicantAPI';
+
+// From this job size SafePay is shown as the recommended way to pay (spec section 6:
+// "For larger jobs the option is highlighted, but direct payment must still be possible").
+const SAFEPAY_RECOMMENDED_FROM = 5000;
 import {
   Select,
   SelectContent,
@@ -39,6 +45,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/Ui/select';
+import { nok } from '../../utils/money';
+import { customerOrderPath, isPaidOrder } from '../../constants/statuses';
+import { DIRECT_PAYMENT_METHODS, DIRECT_PAYMENT_WARNING } from '../../constants/directPayment';
 
 /** "4.5★", or "–" for someone nobody has reviewed yet: "0★" read as the worst possible score. */
 const ratingText = (a: { rating?: number; reviewCount?: number }) =>
@@ -48,6 +57,14 @@ const FILTER_CONTROL =
   'h-10 min-w-[150px] flex-1 rounded-full border-[#E6E7E1] bg-white text-[0.8125rem] font-medium text-[#0B0B0B] md:w-[190px] md:flex-none';
 
 const ApplicantsPage: React.FC = () => {
+  const {
+    SAFEPAY_FEE_PERCENT: feePercent,
+    SAFEPAY_FEE_MIN_NOK: feeMin,
+    SAFEPAY_MAX_JOB_NOK: safePayMax,
+    SAFEPAY_DIRECT_CHARGES_ENABLED: directCharges,
+  } = usePublicSettings();
+  // With direct charges on, the limit depends on the provider's own account: the server decides.
+  const safePayLimited = safePayMax > 0 && !directCharges;
   const { serviceId } = useParams<{ serviceId: string }>();
   const navigate = useNavigate();
   const [sortBy, setSortBy] = useState<string>('createdAt');
@@ -66,6 +83,19 @@ const ApplicantsPage: React.FC = () => {
   const declineMutation = useDeclineApplicantMutation();
 
   const activeOrder = data?.activeOrder;
+  // Hired without SafePay ("Velg uten SafePay"): no checkout, the parties pay each other.
+  const isDirect = activeOrder?.paymentMethod === 'direct';
+  const directAction = useMutation({
+    mutationFn: ({ action, orderId }: { action: 'complete' | 'cancel'; orderId: string }) =>
+      action === 'complete' ? completeDirectOrder(orderId) : cancelDirectOrder(orderId),
+    onSuccess: (_res, { action }) => {
+      toast.success(
+        action === 'complete' ? 'Oppdraget er markert som betalt og ferdig.' : 'Avtalen er avlyst.'
+      );
+      void refetch();
+    },
+    onError: (err) => toast.error(errorBody(err)?.error || 'Noe gikk galt. Prøv igjen.'),
+  });
 
   if (isLoading) {
     return (
@@ -106,6 +136,9 @@ const ApplicantsPage: React.FC = () => {
   }
 
   const { service, applicants } = data;
+  // The owner chose direct payment ("Betal trygt med SafePay" off) and nobody is hired with
+  // SafePay yet: lead with hiring directly; SafePay stays one click away.
+  const directJob = service.safePayPreferred === false && !(activeOrder && !isDirect);
 
   // This page is always step 1 ("Velg søker"), so the steps bar always
   // shows this page as the current step.
@@ -121,15 +154,14 @@ const ApplicantsPage: React.FC = () => {
   const progressStep =
     activeOrder?.status === 'awaiting_payment'
       ? 2
-      : ['paid', 'in_progress'].includes(activeOrder?.status)
+      : // A dispute needs a paid order: it stays at the paid step, not back at 1.
+        ['paid', 'in_progress', 'disputed'].includes(activeOrder?.status)
         ? 3
         : ['ready_for_review', 'completed'].includes(activeOrder?.status)
           ? 4
           : 1;
 
-  const isJobAlreadyPaid =
-    activeOrder &&
-    ['paid', 'in_progress', 'ready_for_review', 'completed'].includes(activeOrder.status);
+  const isJobAlreadyPaid = activeOrder && isPaidOrder(activeOrder.status);
   const hasAwaitingPayment = activeOrder && activeOrder.status === 'awaiting_payment';
 
   const jobDateLabel = service.date
@@ -155,26 +187,37 @@ const ApplicantsPage: React.FC = () => {
     }
   };
 
-  const handleSelectApplicant = (applicantId: string, requestId: string) => {
+  const handleSelectApplicant = (applicantId: string, requestId: string, direct = false) => {
+    // A direct hire is handled in its own panel above; there is no SafePay page for it.
+    if (activeOrder && isDirect) return;
     if (activeOrder) {
-      if (activeOrder.status === 'awaiting_payment') {
-        navigate(`/safepay/checkout/${activeOrder._id}`);
-      } else if (['paid', 'in_progress'].includes(activeOrder.status)) {
-        navigate(`/safepay/success?orderId=${activeOrder._id}`);
-      } else if (['ready_for_review', 'completed'].includes(activeOrder.status)) {
-        navigate(`/safepay/approval/${activeOrder._id}`);
-      } else {
-        // disputed, refunded, or a status added later — send them somewhere real rather
-        // than leaving the click with nothing but a toast.
-        navigate(`/safepay/success?orderId=${activeOrder._id}`);
-      }
+      // The shared customer route: approval once reported done, status once paid,
+      // checkout while awaiting payment; anything else goes somewhere real, not a toast.
+      navigate(
+        customerOrderPath(activeOrder._id, activeOrder.status) ??
+          (activeOrder.status === 'awaiting_payment'
+            ? `/safepay/checkout/${activeOrder._id}`
+            : `/safepay/success?orderId=${activeOrder._id}`)
+      );
+      return;
+    }
+
+    // A renovation project is awarded through the accepted offer and its signed contract; the
+    // server refuses an award from here (RENOVATION_CONTRACT_REQUIRED), so go there instead.
+    if (service.isRenovation) {
+      navigate(`/oppussing/${serviceId}/tilbud`);
       return;
     }
 
     createContractMutation.mutate(
-      { serviceId: serviceId!, applicantId, requestId },
+      { serviceId: serviceId!, applicantId, requestId, ...(direct ? { direct: true } : {}) },
       {
         onSuccess: (res) => {
+          if (direct) {
+            toast.success('Avtale uten SafePay er inngått. Dere avtaler betalingen direkte.');
+            void refetch();
+            return;
+          }
           toast.success('Kontrakt opprettet! Sender deg til SafePay Checkout.');
           navigate(`/safepay/checkout/${res.orderId}`);
         },
@@ -223,13 +266,82 @@ const ApplicantsPage: React.FC = () => {
           <ArrowLeft size={16} /> Tilbake til profil
         </button>
 
-        {/* Steps Bar */}
-        <SafePaySteps
-          currentStep={currentStep}
-          navigableThroughStep={progressStep}
-          serviceId={serviceId}
-          orderId={activeOrder?._id}
-        />
+        {isDirect ? (
+          /* Hired without SafePay: no SafePay steps, only done or called off. */
+          <div
+            data-testid="direct-order-panel"
+            className="mb-6 rounded-2xl border border-black/5 bg-white p-5 md:p-6"
+          >
+            <p className="text-[15px] font-semibold text-gray-900">
+              {activeOrder.status === 'completed' ? 'Oppdraget er fullført' : 'Avtalt uten SafePay'}
+            </p>
+            {activeOrder.status === 'completed' && activeOrder.directPaidAt && (
+              <p
+                data-testid="direct-paid-at"
+                className="mt-1 text-[13px] font-medium text-[#2E6641]"
+              >
+                Betalt direkte{' '}
+                {new Date(activeOrder.directPaidAt).toLocaleDateString('nb-NO', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </p>
+            )}
+            <p className="mt-1 text-[13px] leading-relaxed text-gray-600">
+              Dere avtaler og betaler direkte. {DIRECT_PAYMENT_METHODS}
+            </p>
+            <p
+              data-testid="direct-payment-warning"
+              className="mt-2 text-[13px] leading-relaxed text-[#5C4209]"
+            >
+              {DIRECT_PAYMENT_WARNING}
+            </p>
+            {activeOrder.status === 'accepted' && (
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <Button
+                  label="Marker som betalt og ferdig"
+                  icon={<Check size={16} />}
+                  loading={directAction.isPending}
+                  onClick={() =>
+                    directAction.mutate({ action: 'complete', orderId: activeOrder._id })
+                  }
+                  className="w-auto rounded-full bg-custom-green px-5 py-2.5 text-[13px] font-medium text-white hover:bg-[#266b3c]"
+                />
+                <Button
+                  variant="outline"
+                  label="Avlys avtalen"
+                  icon={<X size={16} />}
+                  disabled={directAction.isPending}
+                  onClick={() =>
+                    directAction.mutate({ action: 'cancel', orderId: activeOrder._id })
+                  }
+                  className="w-auto rounded-full border-black/20 px-5 py-2.5 text-[13px] font-medium hover:bg-gray-50"
+                />
+              </div>
+            )}
+          </div>
+        ) : directJob ? (
+          <div
+            data-testid="direct-job-note"
+            className="mb-6 rounded-2xl border border-[#E6E7E1] bg-white p-5"
+          >
+            <p className="flex items-center gap-2 text-[15px] font-semibold text-gray-900">
+              <Check size={16} className="text-custom-green" /> Du har valgt direkte betaling
+            </p>
+            <p className="mt-1 text-[13px] leading-relaxed text-gray-600">
+              Du betaler tilbyderen direkte når jobben er gjort. {DIRECT_PAYMENT_METHODS} Vil du
+              heller at pengene holdes trygt, kan du velge SafePay når du velger tilbyder.
+            </p>
+          </div>
+        ) : (
+          <SafePaySteps
+            currentStep={currentStep}
+            navigableThroughStep={progressStep}
+            serviceId={serviceId}
+            orderId={activeOrder?._id}
+          />
+        )}
 
         {/* Oppdrag Summary */}
         <div className="bg-[#122A1C] rounded-2xl p-5 md:p-6 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -256,7 +368,7 @@ const ApplicantsPage: React.FC = () => {
             </div>
           </div>
           <div className="text-right">
-            <div className="text-2xl font-medium text-[#8FBF9A]">{service.price} kr</div>
+            <div className="text-2xl font-medium text-[#8FBF9A]">{nok(service, 'price')} kr</div>
             <div className="text-[11px] text-white/50 uppercase tracking-wider">Oppdragsbeløp</div>
             <div className="bg-[#8FBF9A] text-[#122A1C] rounded-full px-3 py-1 text-[11px] font-medium inline-block mt-2">
               Aktiv
@@ -490,15 +602,20 @@ const ApplicantsPage: React.FC = () => {
                             >
                               <Archive size={17} />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDecline(app._id)}
-                              aria-label="Avslå søker"
-                              title="Avslå søker"
-                              className="flex size-9 items-center justify-center rounded-full text-[#9B9E96] transition-colors hover:bg-[#FBF4F2] hover:text-[#B4544A] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/15"
-                            >
-                              <X size={17} />
-                            </button>
+                            {/* Only an open application can be declined: the server refuses the
+                                one holding the contract (409 applicant_has_active_order), and
+                                a declined or withdrawn one has nothing left to decline. */}
+                            {app.status === 'pending' && !isContractedApplicant && (
+                              <button
+                                type="button"
+                                onClick={() => handleDecline(app._id)}
+                                aria-label="Avslå søker"
+                                title="Avslå søker"
+                                className="flex size-9 items-center justify-center rounded-full text-[#9B9E96] transition-colors hover:bg-[#FBF4F2] hover:text-[#B4544A] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/15"
+                              >
+                                <X size={17} />
+                              </button>
+                            )}
                           </div>
 
                           <dl className="grid grid-cols-3 gap-2 md:flex md:shrink-0 md:items-start md:gap-5">
@@ -551,35 +668,105 @@ const ApplicantsPage: React.FC = () => {
                       label and the base sets `whitespace-nowrap` — side by side on a narrow
                       phone would overflow the card rather than wrap.
                     */}
+                      {app.providerWantsSafePay && !activeOrder && (
+                        <p className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#EAF1E9] px-3 py-1 text-[12px] font-medium text-[#2E6641]">
+                          <ShieldCheck size={14} /> Ønsker SafePay
+                        </p>
+                      )}
+                      {/* Above the SafePay limit (20 000 kr for launch): the server refuses a
+                          SafePay award, so say it here and leave «Velg uten SafePay». The agreed
+                          price can differ from the listing's; the server checks that one. */}
+                      {!activeOrder &&
+                        app.status !== 'declined' &&
+                        !directJob &&
+                        !service.isRenovation &&
+                        safePayLimited &&
+                        nok(service, 'price') > safePayMax && (
+                          <p
+                            data-testid="safepay-limit-note"
+                            className="mb-2 text-[12px] text-[#7A4B0A]"
+                          >
+                            SafePay kan brukes for oppdrag opp til{' '}
+                            {safePayMax.toLocaleString('nb-NO')} kr. Velg uten SafePay.
+                          </p>
+                        )}
+                      {!activeOrder &&
+                        app.status !== 'declined' &&
+                        nok(service, 'price') >= SAFEPAY_RECOMMENDED_FROM &&
+                        !(safePayLimited && nok(service, 'price') > safePayMax) && (
+                          <p className="mb-2 text-[12px] text-gray-500">
+                            SafePay anbefales for oppdrag over{' '}
+                            {SAFEPAY_RECOMMENDED_FROM.toLocaleString('nb-NO')} kr.
+                          </p>
+                        )}
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <Button
-                          onClick={() => handleSelectApplicant(app.applicant._id, app._id)}
+                          onClick={() =>
+                            handleSelectApplicant(
+                              app.applicant._id,
+                              app._id,
+                              directJob && !activeOrder
+                            )
+                          }
                           loading={createContractMutation.isPending}
                           disabled={
                             (!!activeOrder && !isContractedApplicant) ||
-                            (!activeOrder && app.status === 'declined')
+                            (!activeOrder && app.status === 'declined') ||
+                            // A new SafePay award above the limit (the server refuses it).
+                            (!activeOrder &&
+                              !directJob &&
+                              !service.isRenovation &&
+                              safePayLimited &&
+                              nok(service, 'price') > safePayMax)
                           }
                           label={
                             !activeOrder
                               ? app.status === 'declined'
-                                ? 'Søknaden er avslått'
-                                : 'Velg og start SafePay'
+                                ? app.withdrawnAt
+                                  ? 'Søknaden er trukket'
+                                  : 'Søknaden er avslått'
+                                : service.isRenovation
+                                  ? 'Gå til tilbud og avtale'
+                                  : directJob
+                                    ? 'Velg tilbyder'
+                                    : 'Velg og start SafePay'
                               : !isContractedApplicant
                                 ? 'Ikke valgt'
-                                : isJobAlreadyPaid
-                                  ? 'Betalt'
-                                  : hasAwaitingPayment
-                                    ? 'Gå til betaling'
-                                    : 'Kontrakt inngått'
+                                : isDirect
+                                  ? 'Avtalt uten SafePay'
+                                  : isJobAlreadyPaid
+                                    ? 'Betalt'
+                                    : hasAwaitingPayment
+                                      ? 'Gå til betaling'
+                                      : 'Kontrakt inngått'
                           }
                           icon={<Check size={16} />}
                           className={`w-auto rounded-full bg-custom-green px-5 py-2.5 text-[13px] font-medium text-white shadow-sm hover:bg-[#266b3c] sm:flex-1 sm:basis-0 ${(activeOrder && !isContractedApplicant) || (!activeOrder && app.status === 'declined') ? 'opacity-50' : ''}`}
                         />
-                        {/* (F-35) "Velg uten SafePay" removed: it only fired
-                          toast.success('Bruker valgt uten SafePay') — no API call, no
-                          contract, no applicant selected and nobody notified, while the
-                          poster believed they had hired someone. Hiring outside escrow
-                          is not an implemented flow. */}
+                        {/* "Velg uten SafePay": a real direct hire now (the old button only
+                          showed a toast). Only before anyone is chosen. */}
+                        {!activeOrder && app.status !== 'declined' && (
+                          <Button
+                            variant="outline"
+                            label={directJob ? 'Velg med SafePay' : 'Velg uten SafePay'}
+                            loading={createContractMutation.isPending}
+                            onClick={() => {
+                              if (
+                                !directJob &&
+                                !window.confirm(
+                                  [
+                                    DIRECT_PAYMENT_WARNING,
+                                    DIRECT_PAYMENT_METHODS,
+                                    'Velge uten SafePay?',
+                                  ].join('\n\n')
+                                )
+                              )
+                                return;
+                              handleSelectApplicant(app.applicant._id, app._id, !directJob);
+                            }}
+                            className="w-auto rounded-full border-black/20 px-5 py-2.5 text-[13px] font-medium hover:bg-gray-50 sm:flex-1 sm:basis-0"
+                          />
+                        )}
                         {/*
                         `sm:flex-1 sm:basis-0` on both, so the row splits down the middle.
                         `flex-1` alone would not: its basis is 0% but the labels differ in
@@ -624,21 +811,33 @@ const ApplicantsPage: React.FC = () => {
                     desc: 'Søker valgt',
                     stepNumber: 1,
                   },
-                  {
-                    label: 'Start SafePay',
-                    desc: 'Kontrakt genereres automatisk',
-                    stepNumber: 2,
-                  },
+                  directJob
+                    ? {
+                        label: 'Avtal betalingen',
+                        desc: 'Dere betaler hverandre direkte',
+                        stepNumber: 2,
+                      }
+                    : {
+                        label: 'Start SafePay',
+                        desc: 'Kontrakt genereres automatisk',
+                        stepNumber: 2,
+                      },
                   {
                     label: 'Jobben utføres',
                     desc: jobDateLabel,
                     stepNumber: 3,
                   },
-                  {
-                    label: 'Godkjenn og utbetal',
-                    desc: `${safePayNetToProvider(service.price)} kr til oppdragstaker`,
-                    stepNumber: 4,
-                  },
+                  directJob
+                    ? {
+                        label: 'Marker som betalt og ferdig',
+                        desc: `Du betaler ${nok(service, 'price')} kr til tilbyderen`,
+                        stepNumber: 4,
+                      }
+                    : {
+                        label: 'Godkjenn og utbetal',
+                        desc: `${nok(service, 'price')} kr til oppdragstaker`,
+                        stepNumber: 4,
+                      },
                 ].map((step) => {
                   const stepNumber = step.stepNumber ?? 1;
                   const isCurrent = stepNumber === currentStep;
@@ -686,34 +885,65 @@ const ApplicantsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* SafePay Info */}
-            <div className="bg-white border border-black/5 rounded-2xl p-5">
-              <div className="flex items-center gap-2 text-[13px] font-medium text-gray-900 mb-4">
-                <ShieldCheck size={16} className="text-custom-green" /> SafePay beskytter deg
-              </div>
-              <div className="bg-[#EAF1E9] rounded-xl p-3 mb-3">
-                <p className="text-[12px] text-[#2E6641] leading-relaxed">
-                  <strong className="block mb-1 text-[13px]">Slik fungerer det</strong>
-                  Pengene holdes trygt til du godkjenner jobben. Ingen betaling før du er fornøyd.
+            {/* SafePay Info (a direct job: what direct payment means, SafePay still possible) */}
+            {directJob ? (
+              <div
+                className="bg-white border border-black/5 rounded-2xl p-5"
+                data-testid="direct-payment-card"
+              >
+                <div className="flex items-center gap-2 text-[13px] font-medium text-gray-900 mb-3">
+                  <ShieldCheck size={16} className="text-gray-400" /> Direkte betaling
+                </div>
+                <p className="text-[12px] text-gray-600 leading-relaxed">
+                  Du og tilbyderen avtaler og betaler direkte. {DIRECT_PAYMENT_METHODS}
+                </p>
+                <p className="mt-2 text-[12px] text-[#5C4209] leading-relaxed">
+                  {DIRECT_PAYMENT_WARNING}
+                </p>
+                <p className="mt-2 text-[12px] text-gray-500 leading-relaxed">
+                  Vil du ha SafePay likevel? Velg «Velg med SafePay». Gebyr{' '}
+                  {feePercent.toLocaleString('nb-NO')} % (min. {feeMin} kr, inkl. mva):{' '}
+                  {safePayCustomerTotal(nok(service, 'price'), feePercent, feeMin)} kr totalt.
                 </p>
               </div>
-              <div className="space-y-1 text-[11px] text-gray-400 leading-relaxed">
-                <div className="flex justify-between">
-                  <span>Oppdragsbeløp:</span>
-                  <strong className="text-gray-900">{service.price} kr</strong>
+            ) : (
+              <div className="bg-white border border-black/5 rounded-2xl p-5">
+                <div className="flex items-center gap-2 text-[13px] font-medium text-gray-900 mb-4">
+                  <ShieldCheck size={16} className="text-custom-green" /> SafePay beskytter deg
                 </div>
-                <div className="flex justify-between">
-                  <span>SafePay-gebyr (3%):</span>
-                  <strong className="text-gray-900">{safePayFee(service.price)} kr</strong>
+                <div className="bg-[#EAF1E9] rounded-xl p-3 mb-3">
+                  <p className="text-[12px] text-[#2E6641] leading-relaxed">
+                    <strong className="block mb-1 text-[13px]">Slik fungerer det</strong>
+                    Pengene holdes trygt til du godkjenner jobben. Ingen betaling før du er fornøyd.
+                  </p>
                 </div>
-                <div className="flex justify-between">
-                  <span>Utbetalt til søker:</span>
-                  <strong className="text-custom-green">
-                    {safePayNetToProvider(service.price)} kr
-                  </strong>
+                <div className="space-y-1 text-[11px] text-gray-400 leading-relaxed">
+                  <div className="flex justify-between">
+                    <span>Oppdragsbeløp:</span>
+                    <strong className="text-gray-900">{nok(service, 'price')} kr</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>
+                      SafePay-gebyr ({feePercent.toLocaleString('nb-NO')} %, min. {feeMin} kr, inkl.
+                      mva):
+                    </span>
+                    <strong className="shrink-0 whitespace-nowrap text-gray-900">
+                      {safePayFee(nok(service, 'price'), feePercent, feeMin)} kr
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Du betaler:</span>
+                    <strong className="text-gray-900">
+                      {safePayCustomerTotal(nok(service, 'price'), feePercent, feeMin)} kr
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Utbetalt til søker:</span>
+                    <strong className="text-custom-green">{nok(service, 'price')} kr</strong>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* Checklist */}
             <div className="bg-white border border-black/5 rounded-2xl p-5">

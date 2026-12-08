@@ -40,9 +40,13 @@ import { Button } from '../../components/Ui/button/Button';
 import { ContractViewModal } from '../../components/SafePay/ContractViewModal';
 import { DisputePanel } from '../../components/SafePay/DisputePanel';
 import { useDispute } from '../../features/disputes/hooks';
-import { disputeReasonOptions } from '../../constants/disputes';
+import { canOpenDispute, disputeReasonOptions } from '../../constants/disputes';
+import { statusLabel } from '../../constants/statuses';
 import { compressImages } from '../../utils/compressImage';
 import { errorBody } from '../../utils/getErrorMessage';
+import { nok } from '../../utils/money';
+import { getConnectStatus } from '../../api/stripeAPI';
+import { cancelDirectOrder } from '../../api/applicantAPI';
 
 // ── Status config ──────────────────────────────────────────────────────────────
 //
@@ -81,15 +85,32 @@ const STATUS_CONFIG: Record<string, { label: string; cls: string; note: string }
     cls: 'bg-[#122A1C] text-white',
     note: 'Utbetalingen står på vent til tvisten er avklart.',
   },
-  refunded: {
-    label: 'Refundert',
-    cls: 'border border-[#E6E7E1] bg-white text-[#9B9E96]',
-    note: 'Beløpet er tilbakeført til oppdragsgiver.',
-  },
   cancelled: {
     label: 'Kansellert',
     cls: 'border border-[#E6E7E1] bg-white text-[#9B9E96]',
     note: 'Oppdraget er avlyst.',
+  },
+};
+
+/**
+ * A direct hire («Velg uten SafePay»): the parties pay each other and Jobblo holds nothing, so
+ * the SafePay wording above would promise money that never comes (scan3 W-13).
+ */
+const DIRECT_STATUS_CONFIG: Record<string, { label: string; cls: string; note: string }> = {
+  accepted: {
+    label: 'Avtalt uten SafePay',
+    cls: 'bg-[#EAF1E9] text-[#2E6641]',
+    note: 'Dere betaler direkte, utenfor Jobblo. Oppdragsgiver markerer oppdraget som betalt og ferdig når det er gjort.',
+  },
+  completed: {
+    label: 'Fullført',
+    cls: 'bg-[#EAF1E9] text-[#2E6641]',
+    note: 'Oppdragsgiver har markert oppdraget som betalt og ferdig.',
+  },
+  cancelled: {
+    label: 'Avlyst',
+    cls: 'border border-[#E6E7E1] bg-white text-[#9B9E96]',
+    note: 'Avtalen er avlyst.',
   },
 };
 
@@ -109,6 +130,18 @@ const ACTION_LABELS: Record<string, string> = {
 // Scoped to the provider's side — the shared list let the provider file
 // "Tilbyder samarbeider ikke", i.e. a dispute accusing themselves.
 const DISPUTE_REASON_OPTIONS = disputeReasonOptions('provider');
+
+/**
+ * providerConnectTimeout states during which the backend refuses to start the job
+ * (providerWorkController.startJob, 409). Same list as the app's provider order screen.
+ */
+const REFUND_BLOCKING_TIMEOUT_STATUSES = [
+  'processing',
+  'pending',
+  'reconciliation_required',
+  'failed',
+  'manual_review',
+];
 
 const MAX_IMAGES_PER_TYPE = 10;
 const ALLOWED_MIME = 'image/jpeg,image/png,image/webp,application/pdf';
@@ -187,6 +220,16 @@ const ProviderOrderDetailPage: React.FC = () => {
   const [completionNote, setCompletionNote] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [connectRequired, setConnectRequired] = useState(false);
+  // Same query as the job page and the payout reminder. Only a known "not ready" shows the
+  // set-up box; while it loads or fails nothing is assumed and the server still guards the start.
+  const { data: connectStatus } = useQuery({
+    queryKey: ['connect-readiness', user?._id],
+    queryFn: () => getConnectStatus(),
+    enabled: !!user?._id,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  const payoutMissing = connectRequired || connectStatus?.payoutReady === false;
 
   // Provider review state
   const [showReviewForm, setShowReviewForm] = useState(false);
@@ -215,6 +258,18 @@ const ProviderOrderDetailPage: React.FC = () => {
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['provider-order', orderId] });
+
+  // The provider may call off a direct hire too (the server allows both parties); a silent
+  // customer otherwise kept the deal, and the listing, held for good (scan3 W-13).
+  const cancelDirectMutation = useMutation({
+    mutationFn: () => cancelDirectOrder(orderId!),
+    onSuccess: () => {
+      toast.success('Avtalen er avlyst.');
+      queryClient.invalidateQueries({ queryKey: ['provider-order', orderId] });
+      queryClient.invalidateQueries({ queryKey: ['my-applications-overview'] });
+    },
+    onError: (err) => toast.error(errorBody(err)?.error || 'Noe gikk galt. Prøv igjen.'),
+  });
 
   const startMutation = useMutation({
     mutationFn: () => startProviderOrder(orderId!),
@@ -459,19 +514,30 @@ const ProviderOrderDetailPage: React.FC = () => {
 
   const { order, calculation, isProvider, isCustomer, activeDispute } = data;
   const status = order.status as string;
-  const statusConf = STATUS_CONFIG[status] || {
-    label: status,
+  // Never the raw value (pending / accepted / declined showed as snake_case).
+  const isDirect = order.paymentMethod === 'direct';
+  const statusConf = (isDirect ? DIRECT_STATUS_CONFIG[status] : STATUS_CONFIG[status]) || {
+    label: statusLabel(status),
     cls: 'bg-[#F4F6F0] text-[#63665F]',
     note: '',
   };
 
+  // The order stays `paid` while the start-deadline refund (or its manual review) runs, so the
+  // status alone offered «Start jobben» and the server answered 409.
+  const refundRunning = REFUND_BLOCKING_TIMEOUT_STATUSES.includes(
+    order.providerConnectTimeout?.status ?? ''
+  );
   const canStart =
-    isProvider && status === 'paid' && order.paymentStatus === 'paid' && !activeDispute;
-  const canUpload = isProvider && ['paid', 'in_progress'].includes(status);
+    isProvider &&
+    status === 'paid' &&
+    order.paymentStatus === 'paid' &&
+    !activeDispute &&
+    !refundRunning;
+  // Evidence is locked while a dispute runs, as the other actions are.
+  const canUpload = isProvider && !activeDispute && ['paid', 'in_progress'].includes(status);
   const canMarkReady = isProvider && status === 'in_progress' && !activeDispute;
   const canApprove = isCustomer && status === 'ready_for_review' && !activeDispute;
-  const canRaiseDispute =
-    isProvider && !activeDispute && ['paid', 'in_progress', 'ready_for_review'].includes(status);
+  const canRaiseDispute = isProvider && !activeDispute && canOpenDispute(order);
 
   const beforeImgs: string[] = order.beforeImages || [];
   const afterImgs: string[] = order.afterImages || [];
@@ -504,7 +570,12 @@ const ProviderOrderDetailPage: React.FC = () => {
           />
         </div>
 
-        <DisputePanel orderId={orderId} dispute={dispute} viewerRole="provider" />
+        <DisputePanel
+          orderId={orderId}
+          dispute={dispute}
+          viewerRole="provider"
+          jobPrice={nok(order, 'agreedPrice')}
+        />
 
         {/* Header card */}
         <div className="bg-[#122A1C] rounded-2xl p-5 mb-4 text-white">
@@ -516,9 +587,11 @@ const ProviderOrderDetailPage: React.FC = () => {
               </p>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-[22px] font-bold text-[#8FBF9A]">{order.agreedPrice} kr</div>
+              <div className="text-[22px] font-bold text-[#8FBF9A]">
+                {nok(order, 'agreedPrice')} kr
+              </div>
               <div className="text-white/50 text-[11px]">
-                Du mottar: {calculation?.providerNet} kr
+                Du mottar: {nok(calculation, 'providerNet')} kr
               </div>
             </div>
           </div>
@@ -537,6 +610,23 @@ const ProviderOrderDetailPage: React.FC = () => {
             <p className="mt-2.5 text-[0.875rem] leading-relaxed text-[#63665F]">
               {statusConf.note}
             </p>
+          )}
+          {isDirect && isProvider && status === 'accepted' && (
+            <Button
+              variant="outline"
+              label="Avlys avtalen"
+              icon={<X size={16} />}
+              loading={cancelDirectMutation.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Avlyse avtalen? Oppdraget åpnes igjen for andre, og oppdragsgiver får beskjed.'
+                  )
+                )
+                  cancelDirectMutation.mutate();
+              }}
+              className="mt-3 w-auto rounded-full border-black/20 px-5 py-2.5 text-[13px] font-medium hover:bg-gray-50"
+            />
           )}
           {activeDispute && (
             <p className="mt-2.5 flex items-center gap-1.5 text-[0.8125rem] font-medium text-[#B4453A]">
@@ -590,10 +680,44 @@ const ProviderOrderDetailPage: React.FC = () => {
           <div className="space-y-2 text-[13px]">
             {[
               ['Sted', fullAddress(order.serviceId?.location) || 'Ikke angitt'],
-              ['Avtalt pris', `${order.agreedPrice} kr`],
-              ['Platform-gebyr 3%', `${calculation?.fee} kr`],
-              ['Du mottar', `${calculation?.providerNet} kr`],
-              ['Betalingsstatus', order.paymentStatus === 'paid' ? '✅ Betalt' : '⏳ Venter'],
+              ['Avtalt pris', `${nok(order, 'agreedPrice')} kr`],
+              ...(isDirect
+                ? [
+                    [
+                      'Betaling',
+                      order.directPaidAt
+                        ? `Betalt direkte ${new Date(order.directPaidAt).toLocaleDateString('nb-NO')}`
+                        : 'Direkte mellom dere, utenfor Jobblo',
+                    ],
+                  ]
+                : []),
+              // The fee is paid on top by the customer; only orders charged before
+              // 2026-11-24 have it taken from the payout.
+              ...(!isDirect &&
+              calculation &&
+              nok(calculation, 'providerNet') < nok(calculation, 'basePrice')
+                ? [
+                    [
+                      'SafePay-gebyr 3%',
+                      `−${nok(calculation, 'basePrice') - nok(calculation, 'providerNet')} kr`,
+                    ],
+                  ]
+                : []),
+              ...(isDirect
+                ? []
+                : [
+                    ['Du mottar', `${nok(calculation, 'providerNet')} kr`],
+                    [
+                      'Betalingsstatus',
+                      order.paymentStatus === 'paid'
+                        ? '✅ Betalt'
+                        : order.paymentStatus === 'refunded'
+                          ? 'Refundert'
+                          : order.paymentStatus === 'partially_refunded'
+                            ? 'Delvis refundert'
+                            : '⏳ Venter',
+                    ],
+                  ]),
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between border-b border-black/5 pb-1.5">
                 <span className="text-gray-400">{k}</span>
@@ -998,8 +1122,11 @@ const ProviderOrderDetailPage: React.FC = () => {
           {/* Start job */}
           {canStart && (
             <>
-              {connectRequired && (
-                <div className="rounded-xl border border-[#E6E7E1] bg-[#F4F6F0] p-4">
+              {payoutMissing && (
+                <div
+                  data-testid="provider-order-payout"
+                  className="rounded-xl border border-[#E6E7E1] bg-[#F4F6F0] p-4"
+                >
                   <p className="text-sm font-medium text-[#0B0B0B]">
                     Du må fullføre og verifisere Stripe Connect-kontoen din før du kan sende
                     forespørsler eller starte oppdrag.
@@ -1020,6 +1147,19 @@ const ProviderOrderDetailPage: React.FC = () => {
                 <Play size={17} /> Start jobben
               </Button>
             </>
+          )}
+
+          {/* Why there is no start button: the customer's money is on its way back. */}
+          {isProvider && status === 'paid' && refundRunning && (
+            <div
+              data-testid="provider-order-refund-running"
+              className="rounded-xl border border-[#E6E7E1] bg-[#F4F6F0] p-4"
+            >
+              <p className="text-sm font-medium text-[#0B0B0B]">
+                Fristen for å starte oppdraget er utløpt, og betalingen refunderes til
+                oppdragsgiveren. Oppdraget kan ikke startes.
+              </p>
+            </div>
           )}
 
           {/* Continue work */}

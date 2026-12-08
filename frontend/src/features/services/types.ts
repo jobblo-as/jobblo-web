@@ -64,6 +64,9 @@ export interface Service {
   categories: string[];
   images: string[];
   urgent: boolean;
+  /** Paid promotion (Vipps): «Sponset» until `promotedUntil` (null: set by an admin). */
+  promoted?: boolean;
+  promotedUntil?: string | null;
   status:
     | 'open'
     | 'closed'
