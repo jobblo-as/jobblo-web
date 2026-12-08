@@ -5,6 +5,7 @@ import { apiUrl } from '../../config/env';
 import { oauthErrorMessage } from '../../features/auth/oauthErrors';
 import type { User } from '../../types/userTypes';
 import { useMaintenanceStatus } from '../../hooks/useMaintenanceStatus';
+import { useOnPageRestore } from '../../hooks/useOnPageRestore';
 
 /**
  * BankID identity verification, on the profile.
@@ -52,6 +53,9 @@ export function IdentityVerificationCard({
 }: IdentityVerificationCardProps) {
   const [searchParams] = useSearchParams();
   const [isStarting, setIsStarting] = useState(false);
+  // Back from the BankID page restores this page from the browser cache with the button still
+  // spinning and locked; a restored page starts over.
+  useOnPageRestore(() => setIsStarting(false));
 
   const isVerified = user?.identityVerified === true;
   const bankIdOff = useMaintenanceStatus().off('bankid');

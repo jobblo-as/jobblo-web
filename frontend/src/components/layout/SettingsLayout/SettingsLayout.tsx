@@ -22,6 +22,7 @@ import {
   Sparkles,
   Trash2,
   User,
+  Users,
   ShieldCheck,
   type LucideIcon,
 } from 'lucide-react';
@@ -104,6 +105,7 @@ export function SettingsLayout() {
         { name: 'SafePay-historikk', path: '/settings/safepay', icon: ShieldCheck },
         { name: 'Utbetalinger', path: '/settings/payout', icon: Banknote },
         { name: 'Abonnementer', path: '/settings/subscriptions', icon: CreditCard },
+        { name: 'Kontakter', path: '/settings/contacts', icon: Users },
         { name: 'Medlemskap', path: '/membership', icon: Sparkles },
       ],
     },

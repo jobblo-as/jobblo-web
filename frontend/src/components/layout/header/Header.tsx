@@ -16,6 +16,7 @@ import { Link, NavLink } from 'react-router-dom';
 import {
   Bell,
   Crown,
+  Hammer,
   Home,
   Menu,
   Bug,
@@ -199,6 +200,8 @@ export default function Header() {
       icon: <Users size={18} />,
       path: '/my-applicants',
     },
+    // Renovation projects ("Oppussing"): businesses with a plan find projects and send offers.
+    { name: 'Oppussing', icon: <Hammer size={18} />, path: '/oppussing' },
     {
       name: 'Medlemskap',
       icon: <Crown size={18} />,

@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import { CONTAINER, DISPLAY, MICRO_LABEL, SECTION } from '../../theme/brand';
 
 /**
@@ -71,6 +73,26 @@ export function SafePayExplainer() {
           Du betaler aldri direkte til en fremmed. Beløpet står hos SafePay til jobben er godkjent
           av deg — og begge parter kan åpne en tvist i stedet for å godkjenne.
         </p>
+
+        {/* For the person doing the job (Abdi's payments task 1): SafePay pays out to a Stripe
+            account set up through Jobblo. Logged out, ProtectedRoute sends them to log in first
+            and back to the payout page after. */}
+        <div
+          data-testid="safepay-payout-setup"
+          className="mt-10 flex flex-col gap-5 border-t border-[#EFF0EA]/16 pt-8 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="max-w-[56ch] text-[1rem] leading-relaxed text-[#EFF0EA]">
+            Skal du få betalt med SafePay? Sett opp utbetaling gratis via Jobblo med Stripe – det
+            tar et par minutter.
+          </p>
+          <Link
+            to="/settings/payout"
+            className="inline-flex h-12 shrink-0 items-center justify-center gap-2 self-start rounded-full bg-[#8FBF9A] px-6 text-[0.9375rem] font-semibold text-[#122A1C] transition-colors hover:bg-[#A6CDAF] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#8FBF9A]/40 sm:self-auto"
+          >
+            Sett opp utbetaling
+            <ArrowRight size={17} strokeWidth={2.2} aria-hidden />
+          </Link>
+        </div>
       </div>
     </section>
   );

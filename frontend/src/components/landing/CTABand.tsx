@@ -15,7 +15,7 @@ export function CTABand() {
         <div>
           <h2 className={`text-white ${DISPLAY}`}>Klar til å komme i gang?</h2>
           <p className="mt-5 max-w-[46ch] text-[1rem] leading-relaxed text-white/75">
-            Gratis å registrere seg — ingen abonnement nødvendig.
+            Gratis å registrere seg.
           </p>
         </div>
 

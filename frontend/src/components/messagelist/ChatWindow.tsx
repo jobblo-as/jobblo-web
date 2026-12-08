@@ -15,6 +15,7 @@ import {
   type ChatMessage,
 } from '../../api/chatAPI';
 import { customerOrderPath } from '../../constants/statuses';
+import { useOnPageRestore } from '../../hooks/useOnPageRestore';
 
 interface ChatWindowProps {
   conversationId?: string;
@@ -84,7 +85,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     onSuccess: (data) => {
       if (data.url) {
         window.location.href = data.url;
+        return;
       }
+      // No Checkout URL: say so (the click used to end in silence).
+      toast.error('Kunne ikke starte betalingen. Prøv igjen om litt.');
     },
     onError: (err) => {
       toast.error(apiError(err) || 'Kunne ikke starte betaling');
@@ -164,6 +168,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   // Stays disabled after success too: the chat refetch (contract) or the Checkout redirect
   // (payment) lands a moment later, and a second click in between made a second one.
+  // Back from Stripe: the pay button is usable again (scan3 W-11).
+  useOnPageRestore(() => createPaymentSessionMutation.reset());
   const contractBusy =
     createContractMutation.isPending ||
     (createContractMutation.isSuccess && createContractMutation.variables === activeChat?._id);
@@ -171,9 +177,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     createPaymentSessionMutation.isPending ||
     (createPaymentSessionMutation.isSuccess && !!createPaymentSessionMutation.data?.url);
 
+  // Only an order still waiting for its SafePay payment can be paid from here. The button
+  // used to show whenever paymentStatus was not 'paid': on refunded, cancelled and
+  // declined orders, and on direct hires that never go through SafePay.
+  const canStartPayment =
+    chatOrder?.status === 'awaiting_payment' &&
+    chatOrder.paymentMethod !== 'direct' &&
+    !['paid', 'refunded', 'partially_refunded'].includes(chatOrder.paymentStatus ?? '');
+
   // Check if chat is ready for action bar
+  // A cancelled or admin-restricted chat takes no new contract or payment.
+  // Same rule as the server's isChatRestricted (utils/chatRestriction.js).
+  const chatRestricted = !!activeChat?.restrictedAt || activeChat?.status === 'restricted';
+  const chatClosed = chatRestricted || activeChat?.status === 'cancelled';
   const isChatReady =
-    activeChat?.status === 'agreed' || activeChat?.agreedPrice !== undefined || activeChat?.orderId;
+    !chatClosed &&
+    (activeChat?.status === 'agreed' ||
+      activeChat?.agreedPrice !== undefined ||
+      !!activeChat?.orderId);
 
   const handleSystemMessageClick = (msg: ChatMessage) => {
     if (msg.systemData?.orderId) {
@@ -216,7 +237,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         Opprett kontrakt
                       </button>
                     ) : (
-                      chatOrder?.paymentStatus !== 'paid' && (
+                      canStartPayment && (
                         <button
                           type="button"
                           onClick={handleStartSafePay}
@@ -244,12 +265,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             />
           </div>
 
-          <MessageInput
-            newMessage={newMessage}
-            setNewMessage={setNewMessage}
-            handleSend={handleSend}
-            sending={sending}
-          />
+          {chatRestricted ? (
+            // The server refuses every message here (CHAT_RESTRICTED): no box to type into
+            // (scan3 W-12).
+            <p
+              role="status"
+              data-testid="chat-restricted-note"
+              className="border-t border-[#E6E7E1] bg-[#F4F6F0] px-4 py-3 text-center text-[0.8125rem] text-[#63665F]"
+            >
+              Chatten er begrenset av Jobblo, så du kan ikke sende meldinger her. Kontakt
+              kundeservice hvis du mener dette er feil.
+            </p>
+          ) : (
+            <MessageInput
+              newMessage={newMessage}
+              setNewMessage={setNewMessage}
+              handleSend={handleSend}
+              sending={sending}
+            />
+          )}
         </>
       )}
     </div>

@@ -24,6 +24,7 @@ import type { Jobs } from '../../../types/Jobs.ts';
 import type { EditSection } from '../EditProfileSheet';
 import { IdentityVerificationCard } from '../IdentityVerificationCard';
 import { EmailVerificationCard } from '../EmailVerificationCard';
+import { PayoutStatusCard } from '../PayoutStatusCard';
 
 /**
  * Everything below the tabs on a profile.
@@ -280,6 +281,7 @@ export function ItemsGrid({
             isOwnProfile={isOwner}
             className="hidden lg:block"
           />
+          <PayoutStatusCard isOwnProfile={isOwner} className="hidden lg:block" />
 
           <section className={`${CARD} p-5`}>
             <h2 className={MICRO}>Vurdering</h2>
