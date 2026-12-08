@@ -221,6 +221,32 @@ function isOurPublicBlobUrl(url) {
 }
 
 /**
+ * Reads one of OUR blobs (public or private container) by its stored URL, for server-side use
+ * (the chargeback evidence pack). Never fetches any other URL: the host and container must be
+ * ours, so a stored value cannot make the server call out (SSRF). null when it is not ours,
+ * missing, or larger than maxBytes.
+ */
+async function downloadOwnBlob(url, maxBytes = 10 * 1024 * 1024) {
+  let container = null;
+  let name = null;
+  try {
+    const target = new URL(String(url));
+    const base = new URL(getContainerClient(containerName).url);
+    if (target.origin !== base.origin) return null;
+    name = privateBlobNameFromUrl(url);
+    container = name ? privateContainerName : containerName;
+    name = name || blobNameFromUrl(url);
+  } catch {
+    return null; // not a URL, malformed escape, or no storage configured
+  }
+  if (!name) return null;
+  const blob = getContainerClient(container).getBlobClient(name);
+  const props = await blob.getProperties().catch(() => null);
+  if (!props || !(props.contentLength > 0) || props.contentLength > maxBytes) return null;
+  return blob.downloadToBuffer(0, props.contentLength);
+}
+
+/**
  * Delete a blob. Best-effort: a missing blob is not an error.
  * Accepts either a blob name (folder/uuid.ext) or a full blob URL — a value
  * that looks like a URL is converted back to its blob name first.
@@ -333,5 +359,6 @@ module.exports = {
   DOCUMENT_TYPES,
   signPrivateUrls,
   isPrivateBlobUrl,
+  downloadOwnBlob,
   isOurPublicBlobUrl,
 };

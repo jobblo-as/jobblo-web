@@ -27,4 +27,4 @@ async function memo(key, ttlSec, compute) {
   return inflight.get(key);
 }
 
-module.exports = { memo, _inflight: inflight };
+module.exports = { memo };

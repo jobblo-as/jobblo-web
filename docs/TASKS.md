@@ -82,7 +82,7 @@
 - [ ] Production DB → MongoDB Atlas (Cloud Backup + PITR).
 - [ ] Scaling: nginx `ip_hash` ke peeche doosra API process (upstream commented hai).
 - [ ] Sentry wire karein (installed, inert) + app force-update check.
-- [ ] Checkout par Vipps/Apple Pay (backend payment method forward kare).
+- [ ] Checkout par Vipps: code tayyar (admin switch, SafePay + Haster + Fremheving, 8 Dec); baqi Stripe Vipps private preview approval, test mode check, phir switch on. Subscriptions sirf card (Abdi, 7 Dec).
 - [ ] `revieweeRole` naming debt (poora, aadha nahi).
 - [ ] Dashboard: reconciliation notes/approval, scheduled reports, ticket attachments, flag rollout %, SMS, bounce tracking, distributed tracing.
 - [ ] Web dark mode toggle (tokens maujood).

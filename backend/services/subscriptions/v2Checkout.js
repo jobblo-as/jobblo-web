@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const SubscriptionPlan = require('../../models/SubscriptionPlan');
 const SubscriptionV2 = require('../../models/SubscriptionV2');
 const SubscriptionBillingOperationV2 = require('../../models/SubscriptionBillingOperationV2');
+const VippsSubscription = require('../../models/VippsSubscription');
 const User = require('../../models/User');
 const { getStripeConfiguration, getStripeForMode } = require('../../config/stripe');
 const { paidInFull } = require('./v2WebhookProcessor');
@@ -26,7 +27,7 @@ class SubscriptionV2Error extends Error {
 }
 
 function checkoutEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_CHECKOUT_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_CHECKOUT_ENABLED !== 'false';
 }
 
 function error(status, code, message) {
@@ -170,7 +171,46 @@ async function getExistingCheckout(operation, stripe, OperationModel) {
   throw error(409, 'SUBSCRIPTION_CHECKOUT_IN_PROGRESS', 'A checkout is already being processed.');
 }
 
-async function createSubscriptionCheckoutSession({ user, planId, couponCode }, overrides = {}) {
+/**
+ * Norwegian VAT on subscription invoices (client decision 2026-12-07: prices include VAT).
+ * Opt-in: the Stripe tax rate id per mode is an admin setting («Priser og grenser»,
+ * STRIPE_VAT_TAX_RATE_ID_TEST / STRIPE_VAT_TAX_RATE_ID; until saved, the env of the same name).
+ * Without one nothing changes. The rate is checked at Stripe first and
+ * used only when it is active, INCLUSIVE, 25 % and of this mode: an exclusive rate would add
+ * 25 % on top of the plan price and overcharge every subscriber, so it is refused (logged).
+ */
+async function vatTaxRatesFor(stripe, mode) {
+  const id = String(
+    require('../config/settings').getSettingSync(
+      mode === 'test' ? 'STRIPE_VAT_TAX_RATE_ID_TEST' : 'STRIPE_VAT_TAX_RATE_ID'
+    ) || ''
+  ).trim();
+  if (!id) return [];
+  let rate;
+  try {
+    rate = await stripe.taxRates.retrieve(id);
+  } catch (err) {
+    console.warn(`[subscriptions] VAT tax rate ${id} could not be read: ${err.message}`);
+    return [];
+  }
+  const usable =
+    rate?.active === true &&
+    rate.inclusive === true &&
+    Number(rate.percentage) === 25 &&
+    rate.livemode === (mode === 'live');
+  if (!usable) {
+    console.warn(
+      `[subscriptions] VAT tax rate ${id} ignored: must be active, inclusive, 25 % and ${mode} mode`
+    );
+    return [];
+  }
+  return [id];
+}
+
+async function createSubscriptionCheckoutSession(
+  { user, planId, couponCode, immediateStartConsent = false },
+  overrides = {}
+) {
   if (!user?._id) throw error(401, 'AUTHENTICATION_REQUIRED', 'Authentication required.');
   if (couponCode) {
     throw error(
@@ -187,6 +227,7 @@ async function createSubscriptionCheckoutSession({ user, planId, couponCode }, o
     PlanModel: SubscriptionPlan,
     SubscriptionV2Model: SubscriptionV2,
     OperationModel: SubscriptionBillingOperationV2,
+    VippsSubscriptionModel: VippsSubscription,
     UserModel: User,
     getConfiguration: getStripeConfiguration,
     stripeForMode: getStripeForMode,
@@ -271,6 +312,14 @@ async function createSubscriptionCheckoutSession({ user, planId, couponCode }, o
     );
   }
 
+  // A plan paid with Vipps (or one waiting for approval in Vipps) blocks a card subscription.
+  if (await deps.VippsSubscriptionModel.exists({ userId: user._id, open: true })) {
+    throw error(
+      409,
+      'active_subscription_exists',
+      'An active subscription already exists for this account.'
+    );
+  }
   let operation = await assertNoExistingSubscription(user, mode, deps);
   if (operation) {
     if (
@@ -301,6 +350,7 @@ async function createSubscriptionCheckoutSession({ user, planId, couponCode }, o
         targetPlanId: plan._id,
         stripePriceId: priceId,
         attempts: 0,
+        ...(immediateStartConsent ? { immediateStartConsentAt: new Date() } : {}),
       });
     } catch (err) {
       if (err.code !== 11000) {
@@ -405,6 +455,8 @@ async function createSubscriptionCheckoutSession({ user, planId, couponCode }, o
     throw err;
   }
 
+  const taxRates = await vatTaxRatesFor(stripe, mode);
+
   let session;
   try {
     session = await stripe.checkout.sessions.create(
@@ -418,7 +470,10 @@ async function createSubscriptionCheckoutSession({ user, planId, couponCode }, o
         success_url: urls.successUrl,
         cancel_url: urls.cancelUrl,
         metadata,
-        subscription_data: { metadata },
+        // The price already includes VAT; an inclusive rate only shows it on the invoices.
+        subscription_data: taxRates.length
+          ? { metadata, default_tax_rates: taxRates }
+          : { metadata },
       },
       { idempotencyKey: `jobblo-subv2-${mode}-${operation.idempotencyKey}` }
     );

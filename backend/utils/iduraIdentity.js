@@ -133,26 +133,9 @@ function buildIdentityVerification(claims) {
   };
 }
 
-/**
- * A trustworthy e-mail from the claim set, or null.
- *
- * Only used to decide whether a BRAND NEW account can be created without asking for an
- * address — never to find an existing account. Norwegian BankID via kodebrikke returns
- * no e-mail at all; biometrics returns one. Either way it is not proof of ownership of
- * a Jobblo account that happens to use the same address, and `utils/oauthLinking.js`
- * is what enforces that.
- */
-function verifiedEmailFrom(claims) {
-  const email = str(claims?.email) || str(claims?.emailaddress);
-  if (!email) return null;
-  if (claims.email_verified === false) return null;
-  return email.toLowerCase();
-}
-
 module.exports = {
   buildIdentityVerification,
   findNationalIdClaims,
-  verifiedEmailFrom,
   birthYearFrom,
   NATIONAL_ID_CLAIMS,
 };

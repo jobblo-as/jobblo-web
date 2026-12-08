@@ -37,4 +37,4 @@ async function firstView(req, listingId) {
   return true;
 }
 
-module.exports = { firstView, _seen: seen };
+module.exports = { firstView };

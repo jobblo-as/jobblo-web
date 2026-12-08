@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const SubscriptionPlan = require('../../models/SubscriptionPlan');
 const SubscriptionV2 = require('../../models/SubscriptionV2');
 const SubscriptionUsagePeriod = require('../../models/SubscriptionUsagePeriod');
+const VippsSubscription = require('../../models/VippsSubscription');
 const User = require('../../models/User');
 const GlobalConfig = require('../../models/GlobalConfig');
 const { getStripeForMode } = require('../../config/stripe');
@@ -24,7 +25,7 @@ function idOf(value) {
 }
 
 function enabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED !== 'false';
 }
 
 function freeCalendarPeriod(now = new Date()) {
@@ -151,6 +152,14 @@ async function freeEntitlements(userId, accountType, now, deps, status = 'free')
   return snapshot(plan, usage, status, false, accountType);
 }
 
+/**
+ * Private users apply for free to jobs priced BELOW the admin setting FREE_PRIVATE_JOB_PRICE_LIMIT
+ * (services/config/settings.js), while the on/off switch FREE_PRIVATE_JOBS_UNDER_10000 is on (an
+ * old key, kept: it is stored in the database and read by the web). This is the setting's
+ * default, 5,000 per the subscriptions spec. The web reads the live value from /api/config/public.
+ */
+const FREE_PRIVATE_JOB_PRICE_LIMIT = 5000;
+
 function snapshot(plan, usage, status, isPaid, planType) {
   const consumed = usage?.consumedIncludedContacts || 0;
   const included = usage?.includedContacts || 0;
@@ -175,6 +184,47 @@ function snapshot(plan, usage, status, isPaid, planType) {
   };
 }
 
+/**
+ * A plan paid with Vipps (services/subscriptions/vippsSubscription.js): the paid month running
+ * now, else, while the renewal is being charged, what is left of the last one (nothing new).
+ * The month comes from the record's own paid periods; its usage row is created here if the
+ * grant after payment did not get to it. Null when there is no paid Vipps month to give.
+ */
+async function vippsPaidEntitlements(userId, accountType, now, deps) {
+  const record = await deps.VippsSubscriptionModel.findOne({
+    userId,
+    open: true,
+    status: { $in: ['active', 'canceling'] },
+  }).lean();
+  if (!record) return null;
+  const { RENEWAL_GRACE_MS } = require('./vippsSubscription');
+  let status = record.status;
+  let period = (record.periods || []).find((p) => p.start <= now && now < p.end);
+  if (
+    !period &&
+    record.status === 'active' &&
+    record.currentPeriodEnd &&
+    now >= record.currentPeriodEnd &&
+    now - record.currentPeriodEnd < RENEWAL_GRACE_MS
+  ) {
+    period = (record.periods || []).find(
+      (p) => p.end.getTime() === record.currentPeriodEnd.getTime()
+    );
+    status = 'past_due';
+  }
+  if (!period) return null;
+  const plan = await deps.PlanModel.findById(record.planId).lean();
+  if (!plan || plan.type !== record.planType || accountType !== record.planType)
+    throw fail(503, 'SUBSCRIPTION_PLAN_UNVERIFIED', 'The subscription plan could not be verified.');
+  const usage =
+    (await deps.UsageModel.findOne({ userId, billingPeriodStart: period.start }).lean()) ||
+    (await ensurePaidUsagePeriod(
+      { userId, subscriptionId: record._id, plan, start: period.start, end: period.end },
+      deps.UsageModel
+    ));
+  return snapshot(plan, usage, status, true, accountType);
+}
+
 async function resolveEntitlements(userId, overrides = {}) {
   if (!mongoose.Types.ObjectId.isValid(String(userId || ''))) {
     throw fail(401, 'AUTHENTICATION_REQUIRED', 'Authentication required.');
@@ -184,6 +234,7 @@ async function resolveEntitlements(userId, overrides = {}) {
     PlanModel: SubscriptionPlan,
     SubscriptionModel: SubscriptionV2,
     UsageModel: SubscriptionUsagePeriod,
+    VippsSubscriptionModel: VippsSubscription,
     stripeForMode: getStripeForMode,
     now: () => new Date(),
     ...overrides,
@@ -193,6 +244,9 @@ async function resolveEntitlements(userId, overrides = {}) {
   const accountType =
     user.role === 'company' || user.planType === 'business' ? 'business' : 'private';
   const now = deps.now();
+  // A plan paid with Vipps first: a user has it or a billing Stripe one, never both.
+  const viaVipps = await vippsPaidEntitlements(userId, accountType, now, deps);
+  if (viaVipps) return viaVipps;
   const record = await deps.SubscriptionModel.findOne({ userId }).lean();
   if (!record) return freeEntitlements(userId, accountType, now, deps);
   if (!['test', 'live'].includes(record.stripeMode) || !record.stripeSubscriptionId) {
@@ -426,7 +480,7 @@ function contactQuotaError(entitlements) {
 }
 
 async function consumeApplicationContact(
-  { userId, jobRequestId, servicePrice, serviceId },
+  { userId, jobRequestId, servicePrice, serviceId, previousJobRequestIds = [] },
   overrides = {}
 ) {
   if (!mongoose.Types.ObjectId.isValid(String(jobRequestId || ''))) {
@@ -446,10 +500,35 @@ async function consumeApplicationContact(
       console.error('[Subscription V2] applicant subscription lookup failed:', error);
       throw fail(503, 'SUBSCRIPTION_STATUS_UNAVAILABLE', 'The subscription could not be verified.');
     }
-    if (!v2Subscription) return { enabled: false, newlyConsumed: false };
+    if (
+      !v2Subscription &&
+      !(await (overrides.VippsSubscriptionModel || VippsSubscription).exists({
+        userId,
+        open: true,
+      }))
+    )
+      return { enabled: false, newlyConsumed: false };
   }
   const entitlements = await resolveEntitlements(userId, deps);
-  if (!entitlements.period) throw contactQuotaError(entitlements);
+  if (!entitlements.period) {
+    // No plan period (a business without a plan): bought contacts still work (spec section 5:
+    // "without a paid contact or balance"). Nothing to record on a usage period.
+    const Purchases = overrides.ExtraContactModel || require('../../models/ExtraContactPurchase');
+    if (
+      previousJobRequestIds.length &&
+      (await Purchases.exists({ userId, jobRequestIds: { $in: previousJobRequestIds } }))
+    )
+      return { enabled: true, newlyConsumed: false, reused: true, operationId: null };
+    const extra = await require('./v2ExtraContacts').consumeExtraContact(
+      { userId, serviceId, jobRequestId, now: (deps.now || (() => new Date()))() },
+      {
+        session: overrides.session,
+        ...(overrides.ExtraContactModel && { Model: overrides.ExtraContactModel }),
+      }
+    );
+    if (extra.used) return { enabled: true, newlyConsumed: true, extra: true, operationId: null };
+    throw contactQuotaError(entitlements);
+  }
 
   const freeJobConfig = await deps.GlobalConfigModel.findOne({
     key: 'FREE_PRIVATE_JOBS_UNDER_10000',
@@ -458,7 +537,7 @@ async function consumeApplicationContact(
     entitlements.planType === 'private' &&
     freeJobConfig?.value === true &&
     Number.isFinite(servicePrice) &&
-    servicePrice < 10000
+    servicePrice < (await require('../config/settings').getSetting('FREE_PRIVATE_JOB_PRICE_LIMIT'))
   ) {
     return { enabled: true, newlyConsumed: false, exempt: true };
   }
@@ -480,35 +559,42 @@ async function consumeApplicationContact(
   if (repeated)
     return { enabled: true, newlyConsumed: false, usagePeriodId: usage._id, operationId };
 
-  // A paid extra contact bought for this job is used first: the applicant paid for this
-  // specific application, and taking an included contact instead would strand it.
-  const extraContacts = require('./v2ExtraContacts');
-  if (
-    await extraContacts.consumePaidExtraContact(
-      {
+  // Applying again to the same job (after a decline or a withdrawal) is the same contact:
+  // a contact is charged once per job and person, never returned (subscriptions spec,
+  // section 4 "Existing conversation: no new deduction").
+  if (previousJobRequestIds.length) {
+    const earlierOps = previousJobRequestIds.map((id) => `job-request:${id}`);
+    const earlierQuery = deps.UsageModel.findOne({
+      userId,
+      contactOperations: { $elemMatch: { operationId: { $in: earlierOps }, status: 'consumed' } },
+    }).select('_id');
+    const earlier = await (overrides.session
+      ? earlierQuery.session(overrides.session)
+      : earlierQuery);
+    const ExtraContactPurchase =
+      overrides.ExtraContactModel || require('../../models/ExtraContactPurchase');
+    const paidEarlier =
+      earlier ||
+      (await ExtraContactPurchase.exists({
         userId,
-        serviceId,
-        jobRequestId,
+        $or: [
+          { jobRequestId: { $in: previousJobRequestIds } },
+          { jobRequestIds: { $in: previousJobRequestIds } },
+        ],
+      }));
+    if (paidEarlier) {
+      return {
+        enabled: true,
+        newlyConsumed: false,
+        reused: true,
         usagePeriodId: usage._id,
         operationId,
-        now: (deps.now || (() => new Date()))(),
-      },
-      {
-        session: overrides.session,
-        ...(overrides.ExtraContactModel && { Model: overrides.ExtraContactModel }),
-        UsageModel: deps.UsageModel,
-      }
-    )
-  ) {
-    return {
-      enabled: true,
-      newlyConsumed: true,
-      extra: true,
-      usagePeriodId: usage._id,
-      operationId,
-    };
+      };
+    }
   }
 
+  // Included contacts first, then the bought balance (spec section 4).
+  const extraContacts = require('./v2ExtraContacts');
   const filter = {
     _id: usage._id,
     $expr: { $lt: ['$consumedIncludedContacts', '$includedContacts'] },
@@ -549,15 +635,46 @@ async function consumeApplicationContact(
         'This application contact was already released.'
       );
     }
-    const quotaError = contactQuotaError(entitlements);
+    const extra = await extraContacts.consumeExtraContact(
+      {
+        userId,
+        serviceId,
+        jobRequestId,
+        usagePeriodId: usage._id,
+        operationId,
+        cooldownMinutes: Number(entitlements.entitlements?.ContactUnlock) || 0,
+        now: (deps.now || (() => new Date()))(),
+      },
+      {
+        session: overrides.session,
+        ...(overrides.ExtraContactModel && { Model: overrides.ExtraContactModel }),
+        UsageModel: deps.UsageModel,
+      }
+    );
+    if (extra.used) {
+      return {
+        enabled: true,
+        newlyConsumed: true,
+        extra: true,
+        usagePeriodId: usage._id,
+        operationId,
+      };
+    }
+
+    const quotaError = extra.unlockAt
+      ? fail(403, 'CONTACT_LIMIT_REACHED', 'Your next extra contact can be used later.')
+      : contactQuotaError(entitlements);
     if (quotaError.code === 'CONTACT_LIMIT_REACHED') {
-      // Tell the client whether (and when) an extra contact can be bought for this job.
+      // Tell the client whether (and when) extra contacts can be bought or used.
       // Informational only: a lookup failure must not change the quota error itself.
       try {
-        quotaError.extraContact = await extraContacts.extraContactOffer(
-          { userId, serviceId, entitlements: { ...entitlements, remainingIncludedContacts: 0 } },
+        const offer = await extraContacts.extraContactOffer(
+          { userId, entitlements },
           overrides.ExtraContactModel
         );
+        quotaError.extraContact = extra.unlockAt
+          ? { ...offer, available: false, reason: 'cooldown', unlockAt: extra.unlockAt }
+          : offer;
       } catch (offerError) {
         console.error('[extra-contact] offer lookup failed:', offerError.message);
       }
@@ -589,6 +706,7 @@ async function releaseContact(
 }
 
 module.exports = {
+  FREE_PRIVATE_JOB_PRICE_LIMIT,
   V2EntitlementError,
   enabled,
   freeCalendarPeriod,
