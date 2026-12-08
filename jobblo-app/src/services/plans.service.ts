@@ -63,3 +63,59 @@ export async function getContactEntitlements(): Promise<ContactEntitlements> {
   const response = await apiClient.get<ContactEntitlements>('/stripe/v2/entitlements');
   return response.data;
 }
+
+/** How one application was paid for (GET /api/stripe/v2/contacts). */
+export type ContactKind = 'included' | 'extra' | 'released' | 'reused' | 'free';
+
+export type MyContacts = {
+  current:
+    | (ContactEntitlements & {
+        planType: 'private' | 'business';
+        plan: { name: string } | null;
+        period: { start: string; end: string } | null;
+      })
+    | null;
+  /** Bought contacts not used yet; they never expire. */
+  extraBalance: number;
+  /** What can be bought now; the server sets the price. */
+  extraOffer: {
+    available: boolean;
+    reason: 'no_period' | 'disabled' | 'period_limit_reached' | 'checkout_open' | null;
+    /** An unpaid checkout still open: not bought yet; nothing else can be bought until it ends. */
+    pending?: { quantity: number; expiresAt: string } | null;
+    priceNok: number;
+    maxPerPeriod: number;
+    boughtThisPeriod: number;
+    maxQuantity: number;
+    unlockAt: string | null;
+  } | null;
+  periods: {
+    id: string;
+    start: string;
+    end: string;
+    included: number;
+    includedUsed: number;
+  }[];
+  history: {
+    id: string;
+    createdAt: string;
+    status: string;
+    job: { id: string; title: string } | null;
+    contact: ContactKind;
+  }[];
+  purchases: {
+    id: string;
+    createdAt: string;
+    status: string;
+    amountNok: number;
+    quantity: number;
+    consumedCount: number;
+    job: { id: string; title: string } | null;
+  }[];
+};
+
+/** GET /api/stripe/v2/contacts — balance, applications and purchases for «Kontakter». */
+export async function getMyContacts(): Promise<MyContacts> {
+  const response = await apiClient.get<MyContacts>('/stripe/v2/contacts');
+  return response.data;
+}

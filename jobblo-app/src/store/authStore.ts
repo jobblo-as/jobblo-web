@@ -75,6 +75,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isAuthenticated: true,
         hydrated: true,
       });
+
+      // No usable cached user (missing or corrupt): read the profile now. Without an `_id` the
+      // realtime sockets never subscribed, the order screens said "Ikke tilgang", and the terms
+      // screen rebuilt a user with no id (rescan P-19).
+      if (!parsedUser || typeof parsedUser._id !== 'string') {
+        void (async () => {
+          try {
+            // Required here, not at the top: auth.service → api/client → this store.
+            const { fetchProfileWithToken } = require('../services/auth.service');
+            const profile = await fetchProfileWithToken(token);
+            if (get().token !== token || !profile || typeof profile._id !== 'string') return;
+            await storage.setItem('user', JSON.stringify(profile));
+            set({ user: profile });
+          } catch {
+            // Offline or signed out: the next authenticated call repairs it.
+          }
+        })();
+      }
     } catch (error) {
       console.warn('Unable to hydrate auth state', error);
       set({ token: null, user: null, isAuthenticated: false, hydrated: true });
@@ -115,10 +133,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       // Offline, or the session was already gone server-side. Sign out locally regardless.
     }
-    await clearAuthenticatedSession(get().user);
+    // Signed out first: queries gated on isAuthenticated stop before the cache is cleared
+    // (a refetch landing in between brought the old account's data back).
+    const previousUser = get().user;
     await storage.removeItem('token');
     await storage.removeItem('user');
     set({ token: null, user: null, isAuthenticated: false, hydrated: true });
+    await clearAuthenticatedSession(previousUser);
   },
 
   updateUser: async (patch) => {

@@ -49,6 +49,8 @@ export interface SafePayOrder {
   _id: string;
   status: string;
   paymentStatus?: string;
+  /** 'direct': hired without SafePay ("Velg uten SafePay"); nothing to pay in the app. */
+  paymentMethod?: 'safepay' | 'direct';
   agreedPrice?: number;
   /**
    * Stripe Checkout Session id. `create-session` only returns the Checkout URL, so this —
@@ -98,6 +100,8 @@ export interface SafePayCheckoutResponse {
   order: SafePayOrder;
   calculation: SafePayCalculation;
   startDeadline?: SafePayStartDeadline | null;
+  /** What the checkout offers: ['card'], or ['card', 'vipps'] when Vipps is on (SAFEPAY_VIPPS_ENABLED). */
+  paymentMethods?: string[];
 }
 
 export interface SafePaySessionResponse {

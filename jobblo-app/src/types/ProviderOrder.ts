@@ -32,6 +32,8 @@ export interface ProviderOrder extends Omit<
   /** Unstarted paid orders past this are auto-cancelled and fully refunded. */
   providerConnectDeadlineAt?: string | null;
   readyForReviewAt?: string | null;
+  /** A hire without SafePay: when the owner marked it paid and done. */
+  directPaidAt?: string | null;
 }
 
 export interface ActiveDisputeSummary {

@@ -14,6 +14,8 @@ const ALLOWED = [
   ['app/(auth)/register.tsx', '✓</Text>'],
   // the initial in the 24 px avatar badge
   ['app/(app)/messages/index.tsx', 'text-[0.6875rem] font-semibold text-brand-text'],
+  // the active-filter count in the 16 px badge on the filter button
+  ['src/components/search/SearchHeader.tsx', 'text-[0.6875rem] font-bold text-white'],
 ];
 const bad = [];
 const walk = (dir) => {

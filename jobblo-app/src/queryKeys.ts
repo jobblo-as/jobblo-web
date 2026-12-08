@@ -18,9 +18,18 @@ export const queryKeys = {
      */
     sessions: ['auth', 'sessions'] as const,
   },
+  config: {
+    /** GET /api/config/public: free-contact limit, SafePay %, «Haster» price and duration. */
+    public: ['config', 'public'] as const,
+  },
   subscription: {
     current: ['subscription', 'current'] as const,
     history: ['subscription', 'history'] as const,
+    /** GET /api/stripe/v2/contacts: the settings «Kontakter» screen. */
+    contacts: ['subscription', 'contacts'] as const,
+    /** GET /api/stripe/v2/entitlements: "Kontakter denne perioden" on the job page. */
+    entitlementsRoot: ['subscription', 'entitlements'] as const,
+    entitlements: (userId: string) => ['subscription', 'entitlements', userId] as const,
   },
   jobs: {
     /**
@@ -43,7 +52,17 @@ export const queryKeys = {
       lat?: number;
       lng?: number;
       radius?: number;
+      locations?: string[];
+      userId?: string;
     }) => ['jobs', 'list', params] as const,
+
+    /**
+     * Every job list / every infinite list, for invalidation. `list()` and `infinite()` build
+     * `['jobs', 'list', undefined]`, which TanStack's partial match does not treat as a
+     * prefix of `['jobs', 'list', {...}]`, so invalidating with them refreshed nothing.
+     */
+    listRoot: ['jobs', 'list'] as const,
+    infiniteRoot: ['jobs', 'infinite'] as const,
 
     /**
      * Query key for infinite pagination of jobs.
@@ -112,7 +131,12 @@ export const queryKeys = {
      * Query key for all applications/job requests (those I've sent).
      * Used by useApplyMutation for cache invalidation after applying.
      */
-    all: ['applications', 'all'] as const,
+    /**
+     * Every application query (requests, list, detail), for invalidation. The old
+     * `['applications', 'all']` was used by no query, so the six places that invalidated
+     * only that key refreshed nothing.
+     */
+    root: ['applications'] as const,
 
     requests: ['applications', 'requests'] as const,
 
@@ -128,7 +152,6 @@ export const queryKeys = {
     detail: (requestId: string) => ['applications', 'detail', requestId] as const,
   },
   applicants: {
-    all: ['applicants', 'all'] as const,
     overview: ['applicants', 'overview'] as const,
     detailRoot: ['applicants', 'detail'] as const,
     detail: (params: { serviceId: string; sort: string; filter: string }) =>
@@ -166,6 +189,20 @@ export const queryKeys = {
     catalogue: ['renovation', 'catalogue'] as const,
     /** "Mine planer" (GET /api/renovation/plans); private, so logout's removeQueries clears it. */
     plans: ['renovation', 'plans'] as const,
+    /** The offers on one of the user's projects (GET /api/renovation/projects/:id/offers). */
+    offers: (projectId: string) => ['renovation', 'offers', projectId] as const,
+    /** The contract for a project with an accepted offer (its two parties only). */
+    contract: (projectId: string) => ['renovation', 'contract', projectId] as const,
+    /** "Oppussingsprosjekter" (GET /api/renovation/projects), one entry per filter set. */
+    projectsRoot: ['renovation', 'projects'] as const,
+    projects: (filters: {
+      county: string;
+      area: string;
+      quality: string;
+      budgetMin: string;
+      budgetMax: string;
+      mine: boolean;
+    }) => ['renovation', 'projects', filters] as const,
   },
   notifications: {
     all: ['notifications'] as const,

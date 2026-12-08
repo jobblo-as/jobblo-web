@@ -66,7 +66,9 @@ export async function createSafePayContract(payload: {
   serviceId: string;
   applicantId: string;
   requestId: string;
-}): Promise<{ orderId: string }> {
+  /** "Velg uten SafePay": hire without SafePay; the parties pay each other directly. */
+  direct?: boolean;
+}): Promise<{ orderId: string; paymentMethod?: 'safepay' | 'direct' }> {
   const ids = [payload.serviceId, payload.applicantId, payload.requestId];
   if (ids.some((id) => typeof id !== 'string' || !id.trim())) {
     throw new Error('Mangler gyldig serviceId, applicantId eller requestId');
@@ -76,6 +78,17 @@ export async function createSafePayContract(payload: {
     serviceId: payload.serviceId.trim(),
     applicantId: payload.applicantId.trim(),
     requestId: payload.requestId.trim(),
+    ...(payload.direct ? { direct: true } : {}),
   });
   return response.data;
+}
+
+/** A hire without SafePay: the customer marks it done. */
+export async function completeDirectOrder(orderId: string) {
+  return (await apiClient.post(`/safepay/orders/${orderId}/complete-direct`)).data;
+}
+
+/** A hire without SafePay: either side calls it off; the job opens again. */
+export async function cancelDirectOrder(orderId: string) {
+  return (await apiClient.post(`/safepay/orders/${orderId}/cancel-direct`)).data;
 }

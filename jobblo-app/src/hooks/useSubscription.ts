@@ -8,12 +8,14 @@ import {
   getPurchaseHistory,
   resumeCurrentSubscription,
 } from '../services/subscription.service';
+import { planSyncRetry } from '../utils/planSync';
 
 export function useCurrentSubscription() {
   return useQuery({
     queryKey: queryKeys.subscription.current,
     queryFn: getCurrentSubscription,
     refetchOnMount: 'always',
+    ...planSyncRetry,
   });
 }
 

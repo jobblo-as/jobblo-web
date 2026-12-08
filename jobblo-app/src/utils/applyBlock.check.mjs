@@ -33,4 +33,14 @@ assert.equal(
 );
 // A finished job says so first.
 assert.equal(applyBlockReason({ status: 'completed' }, 'accepted'), 'Oppdraget er fullført');
+// A renovation project: offers, and taken once the customer accepted one.
+const project = { status: 'open', renovation: { acceptedRequestId: null } };
+assert.equal(applyBlockReason(project), null);
+assert.equal(applyBlockReason(project, 'pending'), 'Tilbud sendt');
+const taken = { status: 'open', renovation: { acceptedRequestId: 'r1' } };
+assert.equal(applyBlockReason(taken), 'Prosjektet er tatt');
+assert.equal(applyBlockReason(taken, 'accepted'), 'Tilbudet er godtatt');
+// An order holds the job although the listing still reads open (the server refuses).
+assert.equal(applyBlockReason({ status: 'open', hasActiveOrder: true }), 'Utfører er valgt');
+assert.equal(applyBlockReason({ status: 'open', hasActiveOrder: false }), null);
 console.log('applyBlock: ok');

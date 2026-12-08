@@ -70,6 +70,8 @@ export interface Job {
   price: number;
   hourlyRate?: number;
   paymentType?: string;
+  /** The owner's "Betal trygt med SafePay" choice (absent on older jobs = SafePay). */
+  safePayPreferred?: boolean;
   location: JobLocation;
   countyCode?: string;
   municipalityCode?: string;
@@ -85,6 +87,8 @@ export interface Job {
   maxApplicants?: number;
   currentApplicants?: number;
   isLimitReached?: boolean;
+  /** A renovation project from the planner: it takes offers (ApplyModal's offer fields). */
+  renovation?: { plan?: unknown; acceptedRequestId?: string | null } | null;
   equipment: Equipment;
   customerType?: 'private' | 'business';
   checklist?: Array<{

@@ -58,9 +58,53 @@ export async function validateCoupon(params: {
 export async function createSubscriptionCheckoutSession(params: {
   planId: string;
   couponCode?: string;
+  /** The buyer ticked «starts immediately» (angrerett); stored as proof on the server. */
+  immediateStartConsent?: boolean;
 }): Promise<{ url: string }> {
-  const body: { planId: string; couponCode?: string } = { planId: params.planId };
+  const body: { planId: string; couponCode?: string; immediateStartConsent?: boolean } = {
+    planId: params.planId,
+  };
   if (params.couponCode) body.couponCode = params.couponCode;
+  if (params.immediateStartConsent) body.immediateStartConsent = true;
   const response = await apiClient.post<{ url: string }>('/stripe/create-checkout-session', body);
+  return response.data;
+}
+
+/**
+ * Buy extra contacts (Stripe Checkout): 1 from a job's «no contacts left» sheet (`serviceId`),
+ * or 1–10 from «Kontakter». They go to the balance; the server sets the price.
+ */
+export async function createExtraContactPayment(
+  serviceId?: string,
+  quantity = 1
+): Promise<{ url: string; sessionId: string; priceNok: number }> {
+  const response = await apiClient.post<{ url: string; sessionId: string; priceNok: number }>(
+    '/stripe/create-extra-contact-payment',
+    { ...(serviceId && { serviceId }), quantity }
+  );
+  return response.data;
+}
+
+/** Back to the user's own open checkout: { url } while open, { status } if it ended or was paid. */
+export async function resumeExtraContactPayment(): Promise<{
+  url?: string;
+  sessionId?: string;
+  status?: string;
+}> {
+  const response = await apiClient.post('/stripe/extra-contact/resume');
+  return response.data;
+}
+
+/** End the user's own open checkout; { status: 'paid' } when it was paid meanwhile. */
+export async function cancelExtraContactPayment(): Promise<{ status: string }> {
+  const response = await apiClient.post<{ status: string }>('/stripe/extra-contact/cancel');
+  return response.data;
+}
+
+/** The extra contact purchase's status: `paid` once the server has the payment. */
+export async function getExtraContactStatus(sessionId: string): Promise<{ status: string }> {
+  const response = await apiClient.get<{ status: string }>(
+    `/stripe/extra-contact-status/${encodeURIComponent(sessionId)}`
+  );
   return response.data;
 }

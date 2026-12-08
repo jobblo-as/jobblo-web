@@ -18,6 +18,7 @@ export interface ApplicantOverviewOrder {
   _id: string;
   status: string;
   paymentStatus?: string;
+  paymentMethod?: 'safepay' | 'direct';
   agreedPrice?: number;
 }
 
@@ -55,6 +56,10 @@ export interface ApplicantDetailService {
   status: ServiceStatus;
   date?: string;
   duration?: { value?: number; unit?: string } | null;
+  /** The owner's "Betal trygt med SafePay" choice when posting. */
+  safePayPreferred?: boolean;
+  /** A renovation project: awarded through its offers and signed contract, not from this list. */
+  isRenovation?: boolean;
 }
 
 export interface ApplicantProfile {
@@ -73,16 +78,24 @@ export interface ApplicantProfile {
 export interface ApplicantApplication {
   _id: string;
   status: string;
+  /** The applicant withdrew it themselves (status is then 'declined'). */
+  withdrawnAt?: string | null;
   message: string;
   appliedAt: string;
   favorite?: boolean;
   archived?: boolean;
+  /** "Jeg ønsker SafePay": the applicant asks to be paid through SafePay. */
+  providerWantsSafePay?: boolean;
   applicant: ApplicantProfile;
 }
 
 export interface ActiveApplicantOrder {
   _id: string;
   status: string;
+  /** 'direct': hired without SafePay ("Velg uten SafePay"); no checkout or payout. */
+  paymentMethod?: 'safepay' | 'direct';
+  /** A direct hire marked «betalt og ferdig» by the customer (ISO date); Jobblo moved no money. */
+  directPaidAt?: string | null;
 }
 
 export interface ApplicantsDetailResponse {

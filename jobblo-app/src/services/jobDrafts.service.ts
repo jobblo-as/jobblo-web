@@ -15,13 +15,20 @@ export async function getJobDraft(id: string): Promise<Record<string, unknown>> 
   return data.draft.data ?? {};
 }
 
-/** Creates when `id` is null; returns the draft's id. */
-export async function saveJobDraft(id: string | null, data: object): Promise<string> {
+/**
+ * Creates when `id` is null; returns the draft's id. `renovation` (the planner's plan) is only
+ * sent on create: the server keeps it on the draft and puts it on the published job.
+ */
+export async function saveJobDraft(
+  id: string | null,
+  data: object,
+  renovation?: object
+): Promise<string> {
   const response = id
     ? await apiClient.put<{ draft: { _id: string } }>(`/job-drafts/${encodeURIComponent(id)}`, {
         data,
       })
-    : await apiClient.post<{ draft: { _id: string } }>('/job-drafts', { data });
+    : await apiClient.post<{ draft: { _id: string } }>('/job-drafts', { data, renovation });
   return response.data.draft._id;
 }
 
