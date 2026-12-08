@@ -1,5 +1,7 @@
 import { apiUrl } from '../../config/env';
 import { useMaintenanceStatus } from '../../hooks/useMaintenanceStatus';
+import { useLocation } from 'react-router-dom';
+import { rememberOAuthReturn } from '../../features/auth/oauthReturnTo';
 
 /**
  * Vipps first, and in Vipps' own orange.
@@ -83,7 +85,10 @@ const APPLE_SIGNIN_ENABLED = import.meta.env.VITE_APPLE_SIGNIN_ENABLED === 'true
 export default function SocialAuthButtons() {
   // Built by interpolating import.meta.env directly at one point, which produced
   // "undefined/api/auth/google" whenever the var was unset.
+  // Where ProtectedRoute bounced the visitor from, kept across the provider round trip.
+  const from = (useLocation().state as { from?: unknown } | null)?.from;
   const go = (path: string) => () => {
+    rememberOAuthReturn(from);
     window.location.href = apiUrl(path);
   };
   // Vedlikeholdsmodus: a sign-in method switched off by a Super Admin is disabled here.

@@ -107,6 +107,8 @@ export const ForgotPasswordForm = () => {
         setCountdownKey((k) => k + 1);
         toast.success('Ny kode er sendt!');
       },
+      // The shared onError writes the e-mail step's banner, which is not on screen here.
+      onError: () => setOtpError('Kunne ikke sende en ny kode. Prøv igjen om litt.'),
     });
   };
 

@@ -75,6 +75,18 @@ export const openOrderDispute = async (
 export const postDisputeMessage = (disputeId: string | undefined, message: string) =>
   mainLink.post(`/api/safepay/disputes/${disputeId}/message`, { message });
 
+// The parties settle a dispute themselves (client rule 2026-12-07).
+export type DisputeAgreementOutcome =
+  'release_to_provider' | 'full_refund_to_customer' | 'split_payment';
+export const proposeDisputeAgreement = async (
+  orderId: string,
+  body: { outcome: DisputeAgreementOutcome; providerAmount?: number }
+) => (await mainLink.post(`/api/safepay/contract/${orderId}/dispute/agreement`, body)).data;
+export const acceptDisputeAgreement = async (orderId: string) =>
+  (await mainLink.post(`/api/safepay/contract/${orderId}/dispute/agreement/accept`)).data;
+export const declineDisputeAgreement = async (orderId: string) =>
+  (await mainLink.post(`/api/safepay/contract/${orderId}/dispute/agreement/decline`)).data;
+
 // ── Finance history (provider: /api/safepay/finance, admin: /api/admin/safepay/finance) ──
 const financeRoot = (admin: boolean) =>
   admin ? '/api/admin/safepay/finance' : '/api/safepay/finance';

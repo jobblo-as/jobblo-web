@@ -4,10 +4,12 @@ import { AlertTriangle, Send, ShieldAlert } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { postDisputeMessage } from '../../api/safePayAPI';
 import type { Dispute } from '../../features/disputes/hooks';
+import { DisputeAgreement } from './DisputeAgreement';
 import { getErrorMessage } from '../../utils/getErrorMessage';
 import { dateFormatter } from '../../utils/dateFormatter';
 import {
   disputeReasonLabel,
+  disputeOutcomeLabel,
   disputeStatusLabel,
   isDisputeActive,
   type DisputeViewerRole,
@@ -17,9 +19,16 @@ interface DisputePanelProps {
   orderId?: string;
   dispute: Dispute | null | undefined;
   viewerRole: DisputeViewerRole;
+  /** The job price, for a split the parties agree on themselves. */
+  jobPrice?: number;
 }
 
-export const DisputePanel: React.FC<DisputePanelProps> = ({ orderId, dispute, viewerRole }) => {
+export const DisputePanel: React.FC<DisputePanelProps> = ({
+  orderId,
+  dispute,
+  viewerRole,
+  jobPrice,
+}) => {
   const [message, setMessage] = useState('');
   const queryClient = useQueryClient();
 
@@ -47,7 +56,7 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ orderId, dispute, vi
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-bold text-gray-900 text-[15px]">Tvist på dette oppdraget</h3>
               <span className="text-[11px] font-bold uppercase tracking-wider bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">
-                {disputeStatusLabel(dispute.status)}
+                {disputeStatusLabel(dispute.status, viewerRole)}
               </span>
             </div>
             <p className="text-[13px] text-amber-900/80 mt-1">
@@ -72,9 +81,18 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ orderId, dispute, vi
           <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
             <p className="text-[12px] font-bold text-gray-700 mb-1">Konklusjon</p>
             <p className="text-[13px] text-gray-600">
-              {dispute.resolution.note || dispute.resolution.outcome}
+              {dispute.resolution.note || disputeOutcomeLabel(dispute.resolution.outcome)}
             </p>
           </div>
+        )}
+
+        {active && orderId && (jobPrice ?? 0) > 0 && (
+          <DisputeAgreement
+            orderId={orderId}
+            dispute={dispute}
+            viewerRole={viewerRole}
+            jobPrice={jobPrice ?? 0}
+          />
         )}
 
         <div className="space-y-2.5">

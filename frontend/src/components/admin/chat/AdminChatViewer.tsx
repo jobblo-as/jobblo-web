@@ -1,10 +1,16 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'react-hot-toast';
 import { ChatReviewHeader } from './ChatReviewHeader';
 import { ChatParticipantsCard } from './ChatParticipantsCard';
 import { ChatRelatedRecordsCard } from './ChatRelatedRecordsCard';
 import { AdminMessageBubble } from './AdminMessageBubble';
 import { EmptyState, Section, StatusBadge } from '../../developer/kit';
-import type { AdminChatDetailResponse } from '../../../api/admin/chats';
+import { liftChatRestriction, type AdminChatDetailResponse } from '../../../api/admin/chats';
+import { AdminConfirmDialog } from '../AdminConfirmDialog';
+import { Button } from '../../developer/ui/button';
+import { Textarea } from '../../developer/ui/textarea';
+import { getErrorMessage } from '../../../utils/getErrorMessage';
 
 interface AdminChatViewerProps {
   data: AdminChatDetailResponse;
@@ -81,10 +87,68 @@ export function AdminChatViewer({
 
         {/* Sidebar — right 1/3 */}
         <div className="space-y-4">
+          {chat.restricted ? <RestrictionCard chatId={chat._id} /> : null}
           <ChatParticipantsCard participants={safeParticipants} />
           <ChatRelatedRecordsCard records={safeRecords as typeof relatedRecords} />
         </div>
       </div>
     </div>
+  );
+}
+
+/** «Chat begrenset» from a chat report: nobody can write or make a deal until an admin lifts it. */
+function RestrictionCard({ chatId }: { chatId: string }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [lifted, setLifted] = useState(false);
+  const lift = useMutation({
+    mutationFn: () => liftChatRestriction(chatId, reason.trim()),
+    onSuccess: () => {
+      setLifted(true);
+      toast.success('Begrensningen er opphevet.');
+      qc.invalidateQueries({ queryKey: ['admin-chat-detail', chatId] });
+      qc.invalidateQueries({ queryKey: ['admin-chats'] });
+    },
+    onError: (e) => toast.error(getErrorMessage(e, 'Kunne ikke oppheve begrensningen.')),
+  });
+  if (lifted) return null;
+
+  return (
+    <Section
+      title="Chatten er begrenset"
+      action={<StatusBadge status="restricted" tone="danger" label="Begrenset" />}
+    >
+      <p className="text-sm text-muted-foreground" data-testid="chat-restricted-note">
+        Ingen av partene kan sende meldinger, endre pris eller opprette kontrakt.
+      </p>
+      <AdminConfirmDialog
+        isOpen={open}
+        onOpenChange={setOpen}
+        trigger={
+          <Button variant="outline" size="sm" className="mt-3">
+            Opphev begrensning
+          </Button>
+        }
+        title="Opphev begrensning"
+        description="Partene kan skrive og gjøre avtaler igjen. Handlingen logges med begrunnelsen."
+        confirmText="Opphev"
+        onConfirm={async () => {
+          if (reason.trim().length < 5) {
+            toast.error('Skriv en begrunnelse (minst 5 tegn).');
+            throw new Error('reason');
+          }
+          await lift.mutateAsync();
+        }}
+      >
+        <Textarea
+          aria-label="Begrunnelse"
+          value={reason}
+          maxLength={500}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="Begrunnelse"
+        />
+      </AdminConfirmDialog>
+    </Section>
   );
 }

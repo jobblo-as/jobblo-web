@@ -25,7 +25,9 @@ interface Order {
     | 'completed'
     | 'cancelled'
     | 'awaiting_payment'
-    | 'paid';
+    | 'paid'
+    | 'ready_for_review'
+    | 'disputed';
   initialPrice?: number;
   agreedPrice?: number;
   scheduledDate?: string;
@@ -54,6 +56,8 @@ interface JobRequest {
     name: string;
   };
   status: 'pending' | 'accepted' | 'declined';
+  /** Set when the applicant withdrew it (status is then 'declined'). */
+  withdrawnAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -74,6 +78,17 @@ export const getAllOrders = async (): Promise<Order[]> => {
 // party to move a paid order to a terminal state without a payout or refund. Order
 // status is driven by the SafePay endpoints (/api/safepay/*, /api/safepay-checkout/*).
 
+/** A business's offer on a renovation project: kroner, dates as YYYY-MM-DD. */
+export type OfferInput = {
+  price: number;
+  /** Whether `price` includes VAT (mva). */
+  vatIncluded: boolean;
+  includes: string;
+  startDate: string;
+  durationDays: number;
+  validUntil: string;
+};
+
 /**
  * Create a new job request (Application)
  */
@@ -81,6 +96,10 @@ export const createJobRequest = async (payload: {
   serviceId: string;
   message?: string;
   sessionId?: string;
+  /** "Jeg ønsker SafePay": the applicant asks to be paid through SafePay. */
+  providerWantsSafePay?: boolean;
+  /** Required on a renovation project; ignored on other jobs. */
+  offer?: OfferInput;
 }): Promise<JobRequest> => {
   const response = await mainLink.post('/api/orders/request', payload);
   return response.data;

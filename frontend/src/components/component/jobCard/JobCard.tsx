@@ -154,6 +154,9 @@ export const JobCard = ({ job, isOwner, showDescription = false }: JobCardProps)
               title={job?.title || 'Uten tittel'}
               onDelete={() => deleteMutation.mutateAsync(job._id)}
               isDeleting={deleteMutation.isPending}
+              status={job.status}
+              promoted={job.promoted}
+              promotedUntil={job.promotedUntil}
               onPhoto
               // Full 44px where it is tapped; discreet where there is a pointer.
               className="size-11 sm:size-9"
@@ -202,13 +205,18 @@ export const JobCard = ({ job, isOwner, showDescription = false }: JobCardProps)
           <MapPin size={12} strokeWidth={2} className="shrink-0 text-[#9B9E96]" />
           <span className="truncate">{place}</span>
         </span>
-        <span aria-hidden="true" className="text-[#9B9E96]">
-          ·
-        </span>
-        <span className="inline-flex items-center gap-1 font-medium text-[#2E6641]">
-          <ShieldCheck size={12} strokeWidth={2.2} />
-          SafePay
-        </span>
+        {/* Only when the job uses SafePay: the owner may have chosen direct payment. */}
+        {job.safePayPreferred !== false && (
+          <>
+            <span aria-hidden="true" className="text-[#9B9E96]">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1 font-medium text-[#2E6641]">
+              <ShieldCheck size={12} strokeWidth={2.2} />
+              SafePay
+            </span>
+          </>
+        )}
       </p>
     </article>
   );
