@@ -19,15 +19,25 @@ const TAKEN = ['awaiting_payment', 'paid', 'in_progress', 'waiting_for_approval'
 
 /** `myRequestStatus`: this user's latest request on the job, if any (pending / accepted / ...). */
 export function applyBlockReason(
-  job?: { status?: string | null; isLimitReached?: boolean } | null,
+  job?: {
+    status?: string | null;
+    isLimitReached?: boolean;
+    /** An order holds the job (the server refuses new applications). */
+    hasActiveOrder?: boolean;
+    renovation?: { acceptedRequestId?: string | null } | null;
+  } | null,
   myRequestStatus?: string | null
 ): string | null {
   const status = job?.status ?? '';
+  // A renovation project takes offers, and is taken once the customer accepts one.
+  const offers = Boolean(job?.renovation);
   if (FINISHED[status]) return FINISHED[status];
   // Before "Utfører er valgt": the chosen provider sees their own state, not someone else's.
-  if (myRequestStatus === 'accepted') return 'Forespørsel godkjent';
-  if (myRequestStatus === 'pending') return 'Forespørsel sendt';
-  if (TAKEN.includes(status)) return 'Utfører er valgt';
+  if (myRequestStatus === 'accepted')
+    return offers ? 'Tilbudet er godtatt' : 'Forespørsel godkjent';
+  if (myRequestStatus === 'pending') return offers ? 'Tilbud sendt' : 'Forespørsel sendt';
+  if (TAKEN.includes(status) || job?.hasActiveOrder) return 'Utfører er valgt';
+  if (job?.renovation?.acceptedRequestId) return 'Prosjektet er tatt';
   if (job?.isLimitReached) return 'Fulltegnet';
   return null;
 }
