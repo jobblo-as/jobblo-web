@@ -15,6 +15,7 @@
  *    returns the existing Payout without creating a second transfer.
  */
 
+const { toMinor } = require('../../utils/minorUnits');
 const Payout = require('../../models/Payout');
 const User = require('../../models/User');
 const Payment = require('../../models/Payment');
@@ -22,6 +23,7 @@ const Order = require('../../models/Order');
 const Dispute = require('../../models/Dispute');
 const StripePaymentIncident = require('../../models/StripePaymentIncident');
 const { getStripeForMode } = require('../../config/stripe');
+const { isDirect, onAccountArgs } = require('../safepay/directCharges');
 const mongoose = require('mongoose');
 const PROCESSING_LEASE_MS = 5 * 60 * 1000;
 const UNKNOWN_OUTCOME_SETTLE_MS = 24 * 60 * 60 * 1000;
@@ -63,18 +65,45 @@ async function releaseOrderPayoutLock(orderId, payoutId) {
   );
 }
 
-/** A transfer an earlier attempt made (found by its payoutId) is recorded, never paid again. */
-async function recordRecoveredTransfer(payout, recovered, { orderId, livemode, saveOpts }) {
+// A payout moves a Payment to `released` only from these: never over `refunded`,
+// `partially_refunded` (a dispute refund recorded after the transfer), or `pending`.
+const RELEASABLE_PAYMENT_STATUSES = ['completed', 'disputed', 'released'];
+
+function markPaymentReleased(orderId) {
+  return Payment.updateOne(
+    { orderId, status: { $in: RELEASABLE_PAYMENT_STATUSES } },
+    { $set: { status: 'released' } }
+  );
+}
+
+/**
+ * Everything that follows a payout reaching `transferred`, however it got there (this
+ * service, a recovered transfer, or a `transfer.*` webhook): the Payment is released,
+ * the order's payout lock is freed and the provider's earnings are credited once.
+ * Each step is a compare-and-swap, so calling it twice changes nothing.
+ */
+async function settleTransferredPayout(payout) {
+  await markPaymentReleased(payout.orderId);
+  await releaseOrderPayoutLock(payout.orderId, payout._id);
+  await creditProviderEarnings(payout);
+}
+
+/**
+ * A transfer an earlier attempt made (found by its payoutId) is recorded, never paid again. For
+ * a direct order it is the bank payout from the provider's own account (point 2); its history
+ * comes from the `payout.*` webhooks of that account.
+ */
+async function recordRecoveredTransfer(payout, recovered, { orderId, livemode, saveOpts, direct }) {
   payout.status = 'transferred';
-  payout.stripeTransferId = recovered.id;
+  if (direct) payout.stripeBankPayoutId = recovered.id;
+  else payout.stripeTransferId = recovered.id;
   payout.transferInitiatedAt ||= new Date();
   payout.transferCompletedAt ||= new Date();
   payout.failureCode = null;
   payout.failureReason = null;
   await payout.save(saveOpts);
-  await Payment.findOneAndUpdate({ orderId }, { $set: { status: 'released' } });
-  await releaseOrderPayoutLock(orderId, payout._id);
-  await creditProviderEarnings(payout);
+  await settleTransferredPayout(payout);
+  if (direct) return { payout, transfer: recovered, alreadyPaid: false, reconciled: true };
   try {
     const { recordStripeTransfer } = require('../stripe/financialHistory');
     await recordStripeTransfer(recovered, { livemode, source: 'reconciliation' });
@@ -128,7 +157,9 @@ async function verifiedSourceCharge({
     throw payoutError('PAYOUT_SOURCE_PAYMENT_UNVERIFIED', 'Confirmed SafePay payment is required.');
   }
 
-  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  // A direct order's checkout lives on the provider's account and has no platform customer.
+  const direct = isDirect(order);
+  const session = await stripe.checkout.sessions.retrieve(sessionId, ...onAccountArgs(order));
   const expectedMode = order.checkoutMode;
   const expectedCustomer = order.checkoutCustomerId;
   const expectedMinor = order.checkoutAmountMinor;
@@ -141,8 +172,7 @@ async function verifiedSourceCharge({
     session.status !== 'complete' ||
     session.payment_status !== 'paid' ||
     idOf(session.payment_intent) !== paymentIntentId ||
-    !expectedCustomer ||
-    idOf(session.customer) !== expectedCustomer ||
+    (!direct && (!expectedCustomer || idOf(session.customer) !== expectedCustomer)) ||
     !Number.isSafeInteger(expectedMinor) ||
     session.amount_total !== expectedMinor ||
     session.currency?.toLowerCase() !== (order.checkoutCurrency || 'nok').toLowerCase() ||
@@ -156,16 +186,17 @@ async function verifiedSourceCharge({
     );
   }
 
-  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {
-    expand: ['latest_charge'],
-  });
+  const intent = await stripe.paymentIntents.retrieve(
+    paymentIntentId,
+    ...onAccountArgs(order, { expand: ['latest_charge'] })
+  );
   const chargeId = idOf(intent.latest_charge);
   if (
     intent.id !== paymentIntentId ||
     intent.status !== 'succeeded' ||
     intent.amount_received !== expectedMinor ||
     intent.currency?.toLowerCase() !== session.currency.toLowerCase() ||
-    idOf(intent.customer) !== expectedCustomer ||
+    (!direct && idOf(intent.customer) !== expectedCustomer) ||
     !chargeId
   ) {
     throw payoutError(
@@ -174,7 +205,10 @@ async function verifiedSourceCharge({
     );
   }
 
-  const charge = await stripe.charges.retrieve(chargeId, { expand: ['dispute'] });
+  const charge = await stripe.charges.retrieve(
+    chargeId,
+    ...onAccountArgs(order, { expand: ['dispute'] })
+  );
   if (
     charge.id !== chargeId ||
     charge.paid !== true ||
@@ -182,7 +216,7 @@ async function verifiedSourceCharge({
     charge.amount !== expectedMinor ||
     charge.currency?.toLowerCase() !== session.currency.toLowerCase() ||
     idOf(charge.payment_intent) !== paymentIntentId ||
-    idOf(charge.customer) !== expectedCustomer ||
+    (!direct && idOf(charge.customer) !== expectedCustomer) ||
     !Number.isSafeInteger(Number(charge.amount_refunded || 0)) ||
     Number(charge.amount_refunded || 0) < 0 ||
     Number(charge.amount_refunded || 0) > charge.amount ||
@@ -205,7 +239,8 @@ async function verifiedSourceCharge({
  * @param {string|ObjectId} opts.customerId
  * @param {string|ObjectId} opts.serviceId
  * @param {number}          opts.grossAmount        — agreedPrice (NOK, integer øre-safe)
- * @param {number}          opts.platformFee        — Math.round(grossAmount * 0.03)
+ * @param {number}          opts.platformFee        — the fee taken from the payout: safePayAmounts
+ *                                                    payoutFee (0 when the customer paid it on top)
  * @param {string}          opts.releaseSource      — 'customer_approve' | 'legacy_complete' | 'dispute_release' | 'admin_override'
  * @param {string|ObjectId} opts.releasedBy         — userId who triggered the release
  * @param {string}         [opts.stripePaymentIntentId]
@@ -256,6 +291,9 @@ async function releasePayoutToProvider(opts) {
     throw payoutError('PAYOUT_AMOUNT_INVALID', 'Payout amount or platform fee is invalid.');
   }
   const netProviderAmount = grossAmount - platformFee;
+  // What Stripe moves, in whole øre: price and fee are converted first and then subtracted,
+  // so a kroner float (e.g. 0.1 + 0.2) can never shift the transfer by an øre.
+  const netProviderMinor = toMinor(grossAmount) - toMinor(platformFee);
   const idempotencyKey = `payout_order_${String(orderId)}`;
   const [order, payment] = await Promise.all([
     Order.findById(orderId).lean(),
@@ -355,7 +393,7 @@ async function releasePayoutToProvider(opts) {
       payment,
       sessionId: stripeCheckoutSessionId,
       paymentIntentId: stripePaymentIntentId,
-      maxTransferMinor: Math.round(netProviderAmount * 100),
+      maxTransferMinor: netProviderMinor,
       releaseSource,
     });
   } catch (error) {
@@ -448,7 +486,10 @@ async function releasePayoutToProvider(opts) {
     throw payoutError('PAYOUT_PROVIDER_NOT_FOUND', 'Provider user was not found.');
   }
 
-  const stripeConnectAccountId = provider[connectAccountField];
+  // A direct order pays out from the account it was charged on (point 2), whatever account the
+  // provider has set up since.
+  const direct = isDirect(order);
+  const stripeConnectAccountId = direct ? order.chargeAccountId : provider[connectAccountField];
   if (!stripeConnectAccountId) {
     // Callers such as customer approval have already completed the order. Leave a
     // retryable record so retryFailedPayouts pays the provider once they connect —
@@ -487,6 +528,22 @@ async function releasePayoutToProvider(opts) {
     err.providerId = String(providerId);
     throw err;
   }
+
+  // Earlier attempts are found by this payout's id: transfers to the provider, or for a direct
+  // order the bank payouts made from the provider's own account.
+  const listAttempts = (startingAfter) => {
+    const page = { limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) };
+    return direct
+      ? stripe.payouts.list(page, { stripeAccount: stripeConnectAccountId })
+      : stripe.transfers.list({ destination: stripeConnectAccountId, ...page });
+  };
+  const attemptMatches = (found) =>
+    (direct ||
+      (idOf(found.destination) === stripeConnectAccountId &&
+        idOf(found.source_transaction) === source.chargeId)) &&
+    found.amount === netProviderMinor &&
+    found.currency?.toLowerCase() === 'nok' &&
+    found.livemode === source.livemode;
 
   // ── 3. Upsert Payout record ────────────────────────────────────────────────
   const saveOpts = session ? { session } : {};
@@ -558,11 +615,7 @@ async function releasePayoutToProvider(opts) {
     let recovered;
     let hasMore = true;
     while (hasMore && !recovered) {
-      const page = await stripe.transfers.list({
-        destination: stripeConnectAccountId,
-        limit: 100,
-        ...(startingAfter ? { starting_after: startingAfter } : {}),
-      });
+      const page = await listAttempts(startingAfter);
       recovered = (page.data || []).find(
         (candidate) => candidate.metadata?.payoutId === String(payout._id)
       );
@@ -600,13 +653,7 @@ async function releasePayoutToProvider(opts) {
         'Previous Stripe transfer attempt requires manual reconciliation.'
       );
     }
-    if (
-      idOf(recovered.destination) !== stripeConnectAccountId ||
-      idOf(recovered.source_transaction) !== source.chargeId ||
-      recovered.amount !== Math.round(netProviderAmount * 100) ||
-      recovered.currency?.toLowerCase() !== 'nok' ||
-      recovered.livemode !== source.livemode
-    ) {
+    if (!attemptMatches(recovered)) {
       payout.status = 'reconciliation_required';
       payout.failureCode = 'PAYOUT_TRANSFER_MISMATCH';
       payout.failureReason = 'A transfer exists but does not match the authorized payout.';
@@ -620,6 +667,7 @@ async function releasePayoutToProvider(opts) {
       orderId,
       livemode: source.livemode,
       saveOpts,
+      direct,
     });
   } else {
     payout = await Payout.findOneAndUpdate(
@@ -677,7 +725,7 @@ async function releasePayoutToProvider(opts) {
     account.deleted ||
     (account.metadata?.jobbloUserId && account.metadata.jobbloUserId !== String(providerId)) ||
     account.payouts_enabled !== true ||
-    account.capabilities?.transfers !== 'active'
+    (!direct && account.capabilities?.transfers !== 'active')
   ) {
     payout.status = 'failed';
     payout.failureCode = 'PAYOUT_CONNECT_ACCOUNT_UNVERIFIED';
@@ -696,11 +744,7 @@ async function releasePayoutToProvider(opts) {
     let recovered;
     let hasMore = true;
     while (hasMore && !recovered) {
-      const existingTransfers = await stripe.transfers.list({
-        destination: stripeConnectAccountId,
-        limit: 100,
-        ...(startingAfter ? { starting_after: startingAfter } : {}),
-      });
+      const existingTransfers = await listAttempts(startingAfter);
       recovered = (existingTransfers.data || []).find(
         (candidate) => candidate.metadata?.payoutId === String(payout._id)
       );
@@ -718,13 +762,7 @@ async function releasePayoutToProvider(opts) {
       }
     }
     if (recovered) {
-      if (
-        recovered.destination !== stripeConnectAccountId ||
-        recovered.source_transaction !== source.chargeId ||
-        recovered.amount !== Math.round(netProviderAmount * 100) ||
-        recovered.currency?.toLowerCase() !== 'nok' ||
-        recovered.livemode !== source.livemode
-      ) {
+      if (!attemptMatches(recovered)) {
         payout.status = 'reconciliation_required';
         payout.failureCode = 'PAYOUT_TRANSFER_MISMATCH';
         payout.failureReason = 'A transfer exists but does not match the authorized payout.';
@@ -740,6 +778,7 @@ async function releasePayoutToProvider(opts) {
         orderId,
         livemode: source.livemode,
         saveOpts,
+        direct,
       });
     }
   }
@@ -786,7 +825,7 @@ async function releasePayoutToProvider(opts) {
   let transfer;
   try {
     const transferParams = {
-      amount: Math.round(netProviderAmount * 100), // Stripe uses øre/cents
+      amount: netProviderMinor, // Stripe uses øre/cents
       currency: 'nok',
       destination: stripeConnectAccountId,
       source_transaction: source.chargeId,
@@ -802,9 +841,19 @@ async function releasePayoutToProvider(opts) {
     // One key per attempt: with a fixed key Stripe replayed a refused attempt's saved
     // error for 24 h, so every retry "failed" again. A second transfer is still
     // impossible: every attempt after the first lists this payout's transfers above.
-    transfer = await stripe.transfers.create(transferParams, {
-      idempotencyKey: `transfer_${idempotencyKey}_${payout.retryCount ?? 0}`,
-    });
+    if (direct) {
+      // Direct (point 2): the money is already on the provider's account; the platform pays it
+      // out to their bank (manual schedule). Funds not yet available is a 4xx: retried below.
+      const { destination: _d, source_transaction: _s, ...bankPayoutParams } = transferParams;
+      transfer = await stripe.payouts.create(bankPayoutParams, {
+        stripeAccount: stripeConnectAccountId,
+        idempotencyKey: `bankpayout_${idempotencyKey}_${payout.retryCount ?? 0}`,
+      });
+    } else {
+      transfer = await stripe.transfers.create(transferParams, {
+        idempotencyKey: `transfer_${idempotencyKey}_${payout.retryCount ?? 0}`,
+      });
+    }
   } catch (stripeErr) {
     // A 4xx answer (except 409, a concurrent request on the same key) means Stripe
     // refused it and created nothing: a plain failure the retry job picks up. Anything
@@ -844,7 +893,7 @@ async function releasePayoutToProvider(opts) {
 
   // ── 5. Mark transfer as completed ─────────────────────────────────────────
   payout.transitionTo('transferred', {
-    stripeTransferId: transfer.id,
+    ...(direct ? { stripeBankPayoutId: transfer.id } : { stripeTransferId: transfer.id }),
     transferInitiatedAt: new Date(),
     stripeLivemode: source.livemode,
   });
@@ -853,6 +902,11 @@ async function releasePayoutToProvider(opts) {
   // its lease expires, so a dispute cannot open mid-reconciliation.
   await releaseOrderPayoutLock(orderId, payout._id);
   await creditProviderEarnings(payout);
+  if (direct) {
+    // No transfer to record: the bank payout's history comes from the account's payout.* events.
+    await markPaymentReleased(orderId);
+    return { payout, transfer, alreadyPaid: false };
+  }
 
   try {
     const { recordStripeTransfer } = require('../stripe/financialHistory');
@@ -874,7 +928,7 @@ async function releasePayoutToProvider(opts) {
   await payout.save(saveOpts);
 
   // ── 6. Update Payment record status to 'released' if it exists ────────────
-  await Payment.findOneAndUpdate({ orderId }, { $set: { status: 'released' } });
+  await markPaymentReleased(orderId);
 
   return { payout, transfer, alreadyPaid: false };
 }
@@ -919,3 +973,4 @@ async function releasePayoutToProviderLogged(opts) {
 
 module.exports = releasePayoutToProviderLogged;
 module.exports.NEEDS_RECONCILIATION = NEEDS_RECONCILIATION;
+module.exports.settleTransferredPayout = settleTransferredPayout;

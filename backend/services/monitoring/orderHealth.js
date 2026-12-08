@@ -58,16 +58,12 @@ function orderIssues(
       `Order ${order.status} but money neither refunded nor paid out`
     );
   }
-  if (
-    order.status === 'ready_for_review' &&
-    t(order.readyForReviewAt) &&
-    t(order.readyForReviewAt) <= now - cfg.autoReleaseDays * DAY
-  ) {
-    add(
-      'review_overdue',
-      'high',
-      `In review longer than the ${cfg.autoReleaseDays}-day auto-release window`
-    );
+  // Past its own release moment, or (older orders) the old day window.
+  const overdue = order.autoReleaseAt
+    ? t(order.autoReleaseAt) <= now
+    : t(order.readyForReviewAt) && t(order.readyForReviewAt) <= now - cfg.autoReleaseDays * DAY;
+  if (order.status === 'ready_for_review' && overdue) {
+    add('review_overdue', 'high', 'In review past its auto-release time');
   }
   if (
     order.status === 'awaiting_payment' &&
@@ -138,8 +134,10 @@ async function scanOrders(limit = 300) {
   const candidates = await Order.find({
     $or: [
       { status: { $in: ['completed', 'cancelled'] }, paymentStatus: 'paid' },
+      { status: 'ready_for_review', autoReleaseAt: { $lte: new Date(now) } },
       {
         status: 'ready_for_review',
+        autoReleaseAt: null,
         readyForReviewAt: { $lte: new Date(now - cfg.autoReleaseDays * DAY) },
       },
       {
@@ -165,7 +163,7 @@ async function scanOrders(limit = 300) {
     .sort({ updatedAt: -1 })
     .limit(limit)
     .select(
-      'status paymentStatus customerId providerId serviceId agreedPrice checkoutAmountMinor createdAt updatedAt readyForReviewAt startedAt providerConnectDeadlineAt providerConnectTimeout payoutLockId payoutLockedAt'
+      'status paymentStatus customerId providerId serviceId agreedPrice checkoutAmountMinor createdAt updatedAt readyForReviewAt autoReleaseAt startedAt providerConnectDeadlineAt providerConnectTimeout payoutLockId payoutLockedAt'
     )
     .lean();
   const ids = candidates.map((o) => o._id);

@@ -85,10 +85,14 @@ async function register(role, label) {
   console.log(`\nSafePay end-to-end — ${API}\n${'─'.repeat(60)}`);
 
   // ── Guard: never run this against live Stripe keys ────────────────────────────
-  const key = process.env.STRIPE_SECRET_KEY || '';
-  if (!key) fail('preflight', 'STRIPE_SECRET_KEY is not set');
+  // Test mode reads STRIPE_TEST_SECRET_KEY (config/stripe.js); STRIPE_SECRET_KEY is the live slot.
+  const keyVar = process.env.STRIPE_TEST_SECRET_KEY
+    ? 'STRIPE_TEST_SECRET_KEY'
+    : 'STRIPE_SECRET_KEY';
+  const key = process.env[keyVar] || '';
+  if (!key) fail('preflight', 'Neither STRIPE_TEST_SECRET_KEY nor STRIPE_SECRET_KEY is set');
   if (!key.startsWith('sk_test_')) {
-    fail('preflight', 'STRIPE_SECRET_KEY is not a test key — refusing to charge a live account');
+    fail('preflight', `${keyVar} is not a test key — refusing to charge a live account`);
   }
   const stripe = require('stripe')(key);
 
@@ -153,6 +157,7 @@ async function register(role, label) {
       duration: { value: 2, unit: 'hours' },
       equipment: 'utstyrfri',
       tags: [],
+      contactPhone: '40000000', // posting needs a number (PHONE_REQUIRED)
     },
   });
   const serviceId = service._id || service.data?._id || service.service?._id;
@@ -186,7 +191,10 @@ async function register(role, label) {
   );
   if (calc.fee !== Math.round(calc.basePrice * 0.03)) fail('fee is not 3 % of base', calc);
   if (calc.total !== calc.basePrice + calc.fee) fail('total != base + fee', calc);
-  if (calc.providerNet !== calc.basePrice - calc.fee) fail('providerNet != base - fee', calc);
+  // The customer pays the fee on top (utils/safePayAmounts feeSplit); any part not paid on top
+  // comes off the payout.
+  if (calc.providerNet !== calc.basePrice - (calc.fee - calc.customerFee))
+    fail('providerNet != base - (fee - customerFee)', calc);
 
   head('Create the Stripe Checkout session  ← the endpoint returning 500 in production');
   const session = await api('POST', '/api/safepay-checkout/create-session', {
@@ -274,18 +282,61 @@ async function register(role, label) {
       const el = page.locator(sel).first();
       if (await el.isVisible({ timeout: 3000 }).catch(() => false)) await el.fill(value);
     };
-    await fillIf('#email', customer.email);
-    const cardTab = page.locator('[data-testid="card-accordion-item-button"]').first();
-    if (await cardTab.isVisible({ timeout: 3000 }).catch(() => false)) await cardTab.click();
-    await page.locator('#cardNumber').fill('4242424242424242', { timeout: 30_000 });
-    await page.locator('#cardExpiry').fill('12 / 34');
-    await page.locator('#cardCvc').fill('123');
-    await fillIf('#billingName', 'E2E Customer');
-    await fillIf('#billingPostalCode', '0150');
-    await page
-      .locator('[data-testid="hosted-payment-submit-button"], button[type="submit"]')
-      .first()
-      .click();
+    // Checkout has two layouts: the older one with #cardNumber on the page, and the newer one
+    // with a Payment Element in an iframe (#payment-numberInput). Wait for either.
+    const findForm = async () => {
+      for (let i = 0; i < 30; i++) {
+        for (const f of page.frames()) {
+          if (await f.$('#payment-numberInput').catch(() => null)) return { f, layout: 'element' };
+          if (await f.$('#cardNumber').catch(() => null)) return { f, layout: 'classic' };
+        }
+        await page.waitForTimeout(1000);
+      }
+      return fail('Checkout page shows no card form');
+    };
+    await findForm();
+    // Adaptive Pricing offers the visitor's local currency; try to pay in NOK like a Norwegian
+    // customer. Best effort: Jobblo is paid in NOK either way.
+    for (const f of page.frames()) {
+      if (!(await f.$('#currency-nok').catch(() => null))) continue;
+      await f
+        .locator('label[for="currency-nok"], [role="radiogroup"] >> text=NOK')
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => log('could not pick NOK; paying in the offered currency'));
+      await page.waitForTimeout(2000);
+    }
+    // Found again: a currency change can reload the form's iframe.
+    const form = await findForm();
+    if (form.layout === 'element') {
+      const f = form.f;
+      // Only what is editable: Checkout prefills (and locks) the customer's email.
+      const fillIfEditable = async (sel, value) => {
+        const el = await f.$(sel);
+        if (el && (await el.isVisible()) && (await el.isEditable())) await el.fill(value);
+      };
+      await fillIfEditable('#linkAuthentication-emailInput', customer.email);
+      await f.fill('#payment-numberInput', '4242424242424242');
+      await f.fill('#payment-expiryInput', '12 / 34');
+      await f.fill('#payment-cvcInput', '123');
+      await fillIfEditable('#payment-nameInput', 'E2E Customer');
+      const optIn = await f.$('#payment-linkOptInInput');
+      if (optIn && (await optIn.isChecked().catch(() => false))) await optIn.uncheck();
+      await f.click('[data-testid="payment-form-submit-button"]');
+    } else {
+      await fillIf('#email', customer.email);
+      const cardTab = page.locator('[data-testid="card-accordion-item-button"]').first();
+      if (await cardTab.isVisible({ timeout: 3000 }).catch(() => false)) await cardTab.click();
+      await page.locator('#cardNumber').fill('4242424242424242', { timeout: 30_000 });
+      await page.locator('#cardExpiry').fill('12 / 34');
+      await page.locator('#cardCvc').fill('123');
+      await fillIf('#billingName', 'E2E Customer');
+      await fillIf('#billingPostalCode', '0150');
+      await page
+        .locator('[data-testid="hosted-payment-submit-button"], button[type="submit"]')
+        .first()
+        .click();
+    }
     // Ask Stripe rather than waiting for the redirect: the success URL is the web app, which
     // does not have to be running for this script.
     let cs;

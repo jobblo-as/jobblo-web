@@ -29,6 +29,7 @@ router.post(
   subscriptionV2Controller.reconcilePaidUpgrade
 );
 router.get('/v2/entitlements', authenticate, subscriptionV2Controller.getEntitlements);
+router.get('/v2/contacts', authenticate, subscriptionV2Controller.getMyContacts);
 router.post(
   '/create-checkout-session',
   authenticate,
@@ -48,6 +49,17 @@ router.get(
   '/extra-contact-status/:sessionId',
   authenticate,
   subscriptionV2Controller.extraContactPaymentStatus
+);
+// The user's own open extra-contact checkout: back to Stripe, or end it.
+router.post(
+  '/extra-contact/resume',
+  authenticate,
+  subscriptionV2Controller.resumeExtraContactPayment
+);
+router.post(
+  '/extra-contact/cancel',
+  authenticate,
+  subscriptionV2Controller.cancelExtraContactPayment
 );
 router.post('/create-urgent-payment', authenticate, subscriptionV2Controller.createUrgentPayment);
 router.get('/urgent-status/:sessionId', authenticate, subscriptionV2Controller.urgentPaymentStatus);

@@ -4,6 +4,7 @@ const JobRequest = require('../../models/JobRequest');
 const Chat = require('../../models/ChatMessage');
 
 const LIVE_ORDER_STATUSES = [
+  'accepted', // a direct hire ("Velg uten SafePay") holds the listing until done or cancelled
   'awaiting_payment',
   'paid',
   'in_progress',
@@ -34,8 +35,16 @@ async function releaseListingAfterCancel(order) {
   }).select('_id');
   if (stillHeld) return false;
 
+  // Where the order left the listing: a SafePay award parks it at awaiting_payment, then
+  // payment, start and "ferdig" move it on; a direct hire starts at in_progress. Only
+  // awaiting_payment was matched, so a paid order cancelled by a dispute refund or a lost
+  // chargeback left the job hidden at paid / in_progress for good.
+  const heldAt =
+    order.paymentMethod === 'direct'
+      ? ['in_progress', 'waiting_for_approval']
+      : ['awaiting_payment', 'paid', 'in_progress', 'waiting_for_approval'];
   const service = await Service.findOneAndUpdate(
-    { _id: order.serviceId, status: 'awaiting_payment' },
+    { _id: order.serviceId, status: { $in: heldAt } },
     { $set: { status: 'open' } }
   );
   if (!service) return false;

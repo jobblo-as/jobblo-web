@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const orderController = require('../controllers/orderController');
 const { authenticate } = require('../middleware/auth');
-const { requireServiceApplicantConnectReady } = require('../middleware/requireProviderConnect');
 
 /**
  * @swagger
@@ -65,12 +64,9 @@ const { requireServiceApplicantConnectReady } = require('../middleware/requirePr
  *         description: Mangler eller ugyldig autentisering
  */
 router.get('/', authenticate, orderController.getAllOrders);
-router.post(
-  '/request',
-  authenticate,
-  requireServiceApplicantConnectReady,
-  orderController.createJobRequest
-);
+// Payout set-up is checked inside createJobRequest, only when SafePay may be used: a
+// direct-payment job takes applications without Stripe (Abdi's payments task 3).
+router.post('/request', authenticate, orderController.createJobRequest);
 router.get('/requests/my', authenticate, orderController.getMyJobRequests);
 router.patch('/request/:id', authenticate, orderController.updateJobRequestStatus);
 

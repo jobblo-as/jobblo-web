@@ -28,6 +28,13 @@ const upload = multer({
 
 // ── Contract (unified) ────────────────────────────────────────────────────────
 router.post('/create-contract', authenticate, safePayController.createContract);
+// A hire without SafePay ("Velg uten SafePay"): the customer marks it done, either side calls it off.
+router.post(
+  '/orders/:orderId/complete-direct',
+  authenticate,
+  safePayController.completeDirectOrder
+);
+router.post('/orders/:orderId/cancel-direct', authenticate, safePayController.cancelDirectOrder);
 router.get('/contract/:orderId', authenticate, safePayController.getContract);
 
 // ── Order detail (provider + customer) ───────────────────────────────────────
@@ -94,6 +101,22 @@ router.get('/finance/summary', authenticate, financeController.getSummary);
 // ── Disputes ──────────────────────────────────────────────────────────────────
 router.post('/contract/:orderId/dispute', authenticate, disputeController.openDisputeByUser);
 router.get('/contract/:orderId/dispute', authenticate, disputeController.getDisputeByOrder);
+// The parties settle a dispute themselves (client rule 2026-12-07).
+router.post(
+  '/contract/:orderId/dispute/agreement',
+  authenticate,
+  disputeController.proposeAgreement
+);
+router.post(
+  '/contract/:orderId/dispute/agreement/accept',
+  authenticate,
+  disputeController.acceptAgreement
+);
+router.post(
+  '/contract/:orderId/dispute/agreement/decline',
+  authenticate,
+  disputeController.declineAgreement
+);
 router.post('/disputes/:disputeId/message', authenticate, disputeController.addUserDisputeMessage);
 router.post('/orders/:orderId/dispute', authenticate, disputeController.openDisputeByUser);
 

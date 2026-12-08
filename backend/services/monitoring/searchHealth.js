@@ -9,7 +9,7 @@ const DAY = 86_400_000;
 const NORWAY = { lat: [57.8, 81.1], lng: [4.0, 31.5] };
 const inNorway = (lng, lat) =>
   lat >= NORWAY.lat[0] && lat <= NORWAY.lat[1] && lng >= NORWAY.lng[0] && lng <= NORWAY.lng[1];
-const PUBLIC = ['open', 'active'];
+const { PUBLIC_SERVICE_STATUSES: PUBLIC } = require('../../constants/serviceVisibility');
 const SEARCH_ROUTES = [
   'GET /api/services/',
   'GET /api/services/nearby',

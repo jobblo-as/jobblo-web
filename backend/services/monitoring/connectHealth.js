@@ -1,4 +1,9 @@
 const { readinessFromAccount } = require('../stripeConnectReadiness');
+const {
+  directChargesEnabled,
+  directAccountField,
+  directReadiness,
+} = require('../safepay/directCharges');
 
 /**
  * Stripe Connect health: every provider's connected account as Stripe sees it, compared with
@@ -6,6 +11,12 @@ const { readinessFromAccount } = require('../stripeConnectReadiness');
  *
  * One paged accounts.list per scan (cached 10 min) instead of one call per provider.
  * Readiness uses readinessFromAccount — the same rule that gates real payouts.
+ *
+ * Point 2 (direct charges): a provider can also have a new direct account
+ * (stripeDirectAccountId[Test]). Each account is its own row (`kind` platform / direct); a direct
+ * account is judged by directReadiness, the rule that decides whether a job is charged there.
+ * Our cached payout flags describe the account the payout settings use now (`current`: the
+ * direct one while the switch is on), so only that row is compared with them.
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -13,8 +24,13 @@ const model = (name) => require(`../../models/${name}`);
 const HELD_ORDER = ['paid', 'in_progress', 'ready_for_review', 'completed', 'disputed'];
 const SETTLED_PAYOUT = ['released_internal', 'processing', 'transferred'];
 
+const legacyAccountField = (testMode) =>
+  testMode ? 'stripeConnectAccountIdTest' : 'stripeConnectAccountId';
+/** The kind of account our cached payout flags describe now. */
+const currentKind = () => (directChargesEnabled() ? 'direct' : 'platform');
+
 /** Pure: what is wrong with one provider's Connect state. Unit-tested. */
-function problems({ db, stripe, accountId }) {
+function problems({ db, stripe, accountId, kind = 'platform', compareDb = true }) {
   const out = [];
   const add = (code, severity, detail) => out.push({ code, severity, detail });
   if (!accountId) return out;
@@ -68,6 +84,19 @@ function problems({ db, stripe, accountId }) {
         .join('; ')
         .slice(0, 300)
     );
+  if (kind === 'direct' && !stripe.manualPayouts)
+    add(
+      'payouts_not_manual',
+      'critical',
+      'Payout schedule is not manual: the account would pay itself out before the job is approved'
+    );
+  if (kind === 'direct' && stripe.detailsSubmitted && !stripe.cardPaymentsEnabled)
+    add(
+      'card_payments_inactive',
+      'high',
+      'Card payments are not active: new SafePay jobs for this provider use the platform flow'
+    );
+  if (!compareDb) return out;
   if (db.payoutEnabled && !stripe.ready)
     add(
       'db_says_ready',
@@ -99,7 +128,9 @@ async function scan({ force = false } = {}) {
   if (!force && cache.value && Date.now() - cache.at < 10 * 60 * 1000) return cache.value;
   const { getStripeConfiguration, getStripeForMode } = require('../../config/stripe');
   const cfg = await getStripeConfiguration();
-  const field = cfg.testMode ? 'stripeConnectAccountIdTest' : 'stripeConnectAccountId';
+  const field = legacyAccountField(cfg.testMode);
+  const directField = directAccountField(cfg.testMode);
+  const current = currentKind();
   let accounts = new Map();
   let stripeError = null;
   try {
@@ -110,9 +141,9 @@ async function scan({ force = false } = {}) {
 
   const [providers, activeWithoutAccount, held, failedPayouts, bankFailures] = await Promise.all([
     model('User')
-      .find({ [field]: { $nin: [null, ''] } })
+      .find({ $or: [{ [field]: { $nin: [null, ''] } }, { [directField]: { $nin: [null, ''] } }] })
       .select(
-        `name email role ${field} payoutEnabled payoutOnboardingStatus chargesEnabled detailsSubmitted payoutOnboardingLastRefreshedAt connectAccountCreatedAt createdAt`
+        `name email role ${field} ${directField} payoutEnabled payoutOnboardingStatus chargesEnabled detailsSubmitted payoutOnboardingLastRefreshedAt connectAccountCreatedAt createdAt`
       )
       .lean(),
     // Providers doing work without any Connect account (their earnings can never be paid).
@@ -126,12 +157,14 @@ async function scan({ force = false } = {}) {
           from: 'users',
           localField: '_id',
           foreignField: '_id',
-          pipeline: [{ $project: { [field]: 1, name: 1, email: 1 } }],
+          pipeline: [{ $project: { [field]: 1, [directField]: 1, name: 1, email: 1 } }],
           as: 'u',
         },
       },
       { $unwind: '$u' },
-      { $match: { [`u.${field}`]: { $in: [null, ''] } } },
+      {
+        $match: { [`u.${field}`]: { $in: [null, ''] }, [`u.${directField}`]: { $in: [null, ''] } },
+      },
       { $project: { orders: 1, name: '$u.name', email: '$u.email' } },
     ]),
     // Money the platform holds for each provider: paid orders without a settled payout.
@@ -154,9 +187,10 @@ async function scan({ force = false } = {}) {
       {
         $match: { $expr: { $not: { $in: [{ $arrayElemAt: ['$po.status', 0] }, SETTLED_PAYOUT] } } },
       },
+      // Per account kind: a direct order's money waits on the provider's direct account.
       {
         $group: {
-          _id: '$providerId',
+          _id: { provider: '$providerId', direct: { $eq: ['$chargeModel', 'direct'] } },
           nok: { $sum: { $ifNull: ['$agreedPrice', 0] } },
           orders: { $push: '$_id' },
         },
@@ -181,58 +215,79 @@ async function scan({ force = false } = {}) {
       .catch(() => []),
   ]);
 
-  const heldBy = new Map(held.map((h) => [String(h._id), h]));
+  const heldKey = (providerId, kind) => `${providerId}:${kind}`;
+  const heldBy = new Map(
+    held.map((h) => [heldKey(h._id.provider, h._id.direct ? 'direct' : 'platform'), h])
+  );
+  const heldNokOf = (providerId) =>
+    (heldBy.get(heldKey(providerId, 'platform'))?.nok || 0) +
+    (heldBy.get(heldKey(providerId, 'direct'))?.nok || 0);
   const known = new Set();
-  const rows = providers.map((u) => {
-    const accountId = u[field];
-    known.add(accountId);
-    const acct = accounts.get(accountId);
-    const s = acct ? readinessFromAccount(acct) : null;
-    const issues = stripeError ? [] : problems({ db: u, stripe: s, accountId });
-    const h = heldBy.get(String(u._id));
-    if (h && s && !s.ready)
-      issues.unshift({
-        code: 'money_blocked',
-        severity: 'critical',
-        detail: `${h.nok.toLocaleString('nb-NO')} NOK in ${h.orders.length} order(s) cannot be paid out until the account is ready`,
-      });
-    return {
-      userId: String(u._id),
-      name: u.name,
-      email: u.email,
-      accountId,
-      db: {
-        payoutEnabled: Boolean(u.payoutEnabled),
-        status: u.payoutOnboardingStatus,
-        lastRefreshed: u.payoutOnboardingLastRefreshedAt || null,
-      },
-      stripe: s && {
-        ready: s.ready,
-        status: s.payoutOnboardingStatus,
-        payoutsEnabled: s.payoutEnabled,
-        transfersEnabled: s.transfersEnabled,
-        chargesEnabled: s.chargesEnabled,
-        disabledReason: s.disabledReason,
-        currentlyDue: s.currentlyDue.length,
-        pastDue: s.pastDue.length,
-        pendingVerification: s.pendingVerification.length,
-        currentDeadline: s.currentDeadline,
-        country: acct.country,
-        created: acct.created ? new Date(acct.created * 1000) : null,
-      },
-      heldNok: h?.nok || 0,
-      heldOrders: h?.orders.length || 0,
-      issues,
-      worst: issues.reduce(
-        (w, i) =>
-          ['critical', 'high', 'medium', 'low'].indexOf(i.severity) <
-          ['critical', 'high', 'medium', 'low'].indexOf(w)
-            ? i.severity
-            : w,
-        issues.length ? 'low' : null
-      ),
-    };
-  });
+  const accountsOf = (u) =>
+    [
+      ['platform', u[field]],
+      ['direct', u[directField]],
+    ].filter(([, id]) => id);
+  const rows = providers.flatMap((u) =>
+    accountsOf(u).map(([kind, accountId]) => {
+      known.add(accountId);
+      const acct = accounts.get(accountId);
+      const s = acct
+        ? kind === 'direct'
+          ? directReadiness(acct)
+          : readinessFromAccount(acct)
+        : null;
+      const isCurrent = kind === current;
+      const issues = stripeError
+        ? []
+        : problems({ db: u, stripe: s, accountId, kind, compareDb: isCurrent });
+      const h = heldBy.get(heldKey(u._id, kind));
+      if (h && s && !s.ready)
+        issues.unshift({
+          code: 'money_blocked',
+          severity: 'critical',
+          detail: `${h.nok.toLocaleString('nb-NO')} NOK in ${h.orders.length} order(s) cannot be paid out until the account is ready`,
+        });
+      return {
+        userId: String(u._id),
+        name: u.name,
+        email: u.email,
+        accountId,
+        kind,
+        current: isCurrent,
+        db: {
+          payoutEnabled: Boolean(u.payoutEnabled),
+          status: u.payoutOnboardingStatus,
+          lastRefreshed: u.payoutOnboardingLastRefreshedAt || null,
+        },
+        stripe: s && {
+          ready: s.ready,
+          status: s.payoutOnboardingStatus,
+          payoutsEnabled: s.payoutEnabled,
+          transfersEnabled: s.transfersEnabled,
+          chargesEnabled: s.chargesEnabled,
+          disabledReason: s.disabledReason,
+          currentlyDue: s.currentlyDue.length,
+          pastDue: s.pastDue.length,
+          pendingVerification: s.pendingVerification.length,
+          currentDeadline: s.currentDeadline,
+          country: acct.country,
+          created: acct.created ? new Date(acct.created * 1000) : null,
+        },
+        heldNok: h?.nok || 0,
+        heldOrders: h?.orders.length || 0,
+        issues,
+        worst: issues.reduce(
+          (w, i) =>
+            ['critical', 'high', 'medium', 'low'].indexOf(i.severity) <
+            ['critical', 'high', 'medium', 'low'].indexOf(w)
+              ? i.severity
+              : w,
+          issues.length ? 'low' : null
+        ),
+      };
+    })
+  );
   const orphanAccounts = [...accounts.values()]
     .filter((a) => !known.has(a.id))
     .map((a) => ({
@@ -255,13 +310,14 @@ async function scan({ force = false } = {}) {
       name: p.name,
       email: p.email,
       orders: p.orders,
-      heldNok: heldBy.get(String(p._id))?.nok || 0,
+      heldNok: heldNokOf(p._id),
     })),
     orphanAccounts,
     failedPayouts,
     bankFailures,
     summary: {
       accounts: rows.length,
+      direct: rows.filter((r) => r.kind === 'direct').length,
       ready: rows.filter((r) => r.stripe?.ready).length,
       restricted: rows.filter(
         (r) => r.stripe && !r.stripe.ready && (r.stripe.disabledReason || r.stripe.pastDue)
@@ -276,7 +332,7 @@ async function scan({ force = false } = {}) {
       ).length,
       blockedNok:
         rows.filter((r) => r.stripe && !r.stripe.ready).reduce((a, r) => a + r.heldNok, 0) +
-        activeWithoutAccount.reduce((a, p) => a + (heldBy.get(String(p._id))?.nok || 0), 0),
+        activeWithoutAccount.reduce((a, p) => a + heldNokOf(p._id), 0),
       failedPayouts: failedPayouts.length,
       bankFailures: bankFailures.length,
     },
@@ -285,11 +341,17 @@ async function scan({ force = false } = {}) {
   return value;
 }
 
-/** Live detail for one provider: full requirement lists, capabilities, money records. */
-async function providerDetail(userId) {
+/**
+ * Live detail for one provider's account: full requirement lists, capabilities, money records.
+ * `kind`: 'platform' or 'direct'; else the account the payout settings use now.
+ */
+async function providerDetail(userId, { kind: wanted } = {}) {
   const { getStripeConfiguration, getStripeForMode } = require('../../config/stripe');
   const cfg = await getStripeConfiguration();
-  const field = cfg.testMode ? 'stripeConnectAccountIdTest' : 'stripeConnectAccountId';
+  const current = currentKind();
+  const kind = ['platform', 'direct'].includes(wanted) ? wanted : current;
+  const field =
+    kind === 'direct' ? directAccountField(cfg.testMode) : legacyAccountField(cfg.testMode);
   const u = await model('User')
     .findById(userId)
     .select(
@@ -307,7 +369,11 @@ async function providerDetail(userId) {
         e.code === 'resource_missing' ? 'Account not found in this Stripe mode.' : e.message;
     }
   }
-  const s = account ? readinessFromAccount(account) : null;
+  const s = account
+    ? kind === 'direct'
+      ? directReadiness(account)
+      : readinessFromAccount(account)
+    : null;
   const [payouts, bank, heldOrders] = await Promise.all([
     model('Payout')
       .find({ providerId: userId })
@@ -331,6 +397,7 @@ async function providerDetail(userId) {
         providerId: userId,
         status: { $in: HELD_ORDER },
         paymentStatus: { $in: ['paid', 'partially_refunded'] },
+        chargeModel: kind === 'direct' ? 'direct' : { $ne: 'direct' },
       })
       .select('status agreedPrice completedAt createdAt')
       .lean(),
@@ -342,6 +409,9 @@ async function providerDetail(userId) {
       name: u.name,
       email: u.email,
       accountId: u[field] || null,
+      kind,
+      // Resync and the cached flags concern this account only when it is the current one.
+      current: kind === current,
       db: {
         payoutEnabled: u.payoutEnabled,
         status: u.payoutOnboardingStatus,
@@ -366,7 +436,13 @@ async function providerDetail(userId) {
         status: x.status,
       })),
     },
-    issues: problems({ db: u, stripe: s, accountId: u[field] }),
+    issues: problems({
+      db: u,
+      stripe: s,
+      accountId: u[field],
+      kind,
+      compareDb: kind === current,
+    }),
     payouts,
     bankPayouts: bank,
     heldOrders,

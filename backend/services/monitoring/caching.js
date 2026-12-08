@@ -11,9 +11,6 @@ const cache = require('../../utils/cache');
 const { listWorkers } = require('./workers');
 const { accessLog } = require('./nginx');
 
-/** Pure: namespace of a cache key "<prefix>:cache:<namespace>:<rest>". */
-const namespaceOf = (key, prefix) => key.slice(`${prefix}:cache:`.length).split(':')[0];
-
 /**
  * Keys per namespace from utils/cache's index sets (<prefix>:cacheidx:<ns>, one SCARD each) —
  * no SCAN over the keyspace. ponytail: an index member can outlive its key by up to the
@@ -81,4 +78,4 @@ async function cachingOverview() {
   };
 }
 
-module.exports = { cachingOverview, namespaceOf };
+module.exports = { cachingOverview };
