@@ -1227,11 +1227,16 @@ export interface ConnectIssue {
   severity: 'critical' | 'high' | 'medium' | 'low';
   detail: string;
 }
+/** 'direct': the provider's new account for direct charges (point 2); 'platform': the older one. */
+export type ConnectAccountKind = 'platform' | 'direct';
 export interface ConnectProviderRow {
   userId: string;
   name: string;
   email: string;
   accountId: string;
+  kind: ConnectAccountKind;
+  /** The account the payout settings use now; only it is compared with our cached flags. */
+  current: boolean;
   db: { payoutEnabled: boolean; status: string; lastRefreshed: string | null };
   stripe: {
     ready: boolean;
@@ -1293,6 +1298,8 @@ export interface ConnectHealthInfo {
   }[];
   summary: {
     accounts: number;
+    /** How many of the accounts are direct ones. */
+    direct?: number;
     ready: number;
     restricted: number;
     pending: number;
@@ -1310,6 +1317,8 @@ export interface ConnectProviderDetail {
     name: string;
     email: string;
     accountId: string | null;
+    kind: ConnectAccountKind;
+    current: boolean;
     db: {
       payoutEnabled: boolean;
       status: string;
@@ -3333,7 +3342,8 @@ export const devApi = {
   ledgerOrder: (orderId: string) => get<OrderJournal>(`/ledger/${orderId}`),
   connectHealth: (refresh?: boolean) =>
     get<ConnectHealthInfo>('/connect', refresh ? { refresh: 'true' } : undefined),
-  connectProvider: (userId: string) => get<ConnectProviderDetail>(`/connect/${userId}`),
+  connectProvider: (userId: string, account?: ConnectAccountKind) =>
+    get<ConnectProviderDetail>(`/connect/${userId}`, account ? { account } : undefined),
   connectResync: (userId: string) => mainLink.post(`/api/developer/connect/${userId}/resync`),
   contracts: (flush?: boolean) =>
     get<ContractsInfo>('/contracts', flush ? { flush: 'true' } : undefined),

@@ -8,8 +8,12 @@ import { API, expect, mockApi, shot, watchErrors } from './helpers/app.js';
 
 /** The estimate and catalogue are pure arithmetic: answered by the real e2e backend. */
 const realBackend = (page) => ({
-  'GET /api/renovation/catalogue': async () =>
-    (await page.request.get(`${API}/api/renovation/catalogue`)).json(),
+  // FINN fetching off whatever the local .env says: these tests cover the paste/upload path
+  // (renovation-finn.spec.js covers fetching).
+  'GET /api/renovation/catalogue': async () => ({
+    ...(await (await page.request.get(`${API}/api/renovation/catalogue`)).json()),
+    finnFetch: false,
+  }),
   'POST /api/renovation/estimate': async ({ body }) =>
     (await page.request.post(`${API}/api/renovation/estimate`, { data: body })).json(),
 });
@@ -55,7 +59,7 @@ test('anonymous: estimate, over budget, apply a saving', async ({ page }) => {
   ).toHaveAttribute('aria-pressed', 'true');
 
   await expect(
-    page.getByRole('button', { name: 'Logg inn for å legge ut som oppdrag' })
+    page.getByRole('button', { name: 'Logg inn for å legge ut og få tilbud' })
   ).toBeVisible();
   await shot(page, 'renovation-planner-estimate');
   expect(errors).toEqual([]);
@@ -63,6 +67,7 @@ test('anonymous: estimate, over budget, apply a saving', async ({ page }) => {
 
 test('signed in: AI reads the listing, the plan becomes one draft per area', async ({ page }) => {
   const drafts = [];
+  const plans = [];
   const uploads = [];
   const updates = [];
   await mockApi(page, {
@@ -85,6 +90,7 @@ test('signed in: AI reads the listing, the plan becomes one draft per area', asy
       }),
       'POST /api/job-drafts': ({ body }) => {
         drafts.push(body.data);
+        plans.push(body.renovation);
         return { draft: { _id: `64d00000000000000000000${drafts.length}` } };
       },
       '~POST ^/api/job-drafts/[^/]+/images$': ({ url }) => {
@@ -137,7 +143,7 @@ test('signed in: AI reads the listing, the plan becomes one draft per area', asy
   );
 
   await page.getByRole('button', { name: 'Beregn estimat' }).click();
-  await page.getByRole('button', { name: 'Legg ut som oppdrag' }).click();
+  await page.getByRole('button', { name: 'Del opp: ett oppdrag per område' }).click();
   // What was saved, in a dialog: each draft with its price type and photos.
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByText('2 oppdrag er lagret som utkast')).toBeVisible();
@@ -162,6 +168,16 @@ test('signed in: AI reads the listing, the plan becomes one draft per area', asy
   expect(bathroom.description).toMatch(/sertifisert fagperson/);
   expect(kitchen).toMatchObject({ paymentType: 'Fastpris' });
   expect(kitchen.description).toContain('Originalt kjøkken fra 1985');
+  // Each draft carries its own area's plan (no budget: that is for the whole plan), so the
+  // published job is listed on the "Oppussing" page.
+  expect(plans.map((p) => p.plan.areas.map((a) => a.key)).sort()).toEqual([
+    ['bathroom'],
+    ['kitchen'],
+  ]);
+  for (const p of plans) {
+    expect(p).toMatchObject({ yearBuilt: 1978, homeType: 'leilighet' });
+    expect(p.plan.budget).toBeUndefined();
+  }
 
   // Photos go with the jobs: the kitchen photo only on the kitchen job, the whole-home
   // photo on both. Each is stored with its draft, then the draft is saved with its URLs.
@@ -173,6 +189,112 @@ test('signed in: AI reads the listing, the plan becomes one draft per area', asy
   expect(photosOn(kitchen)).toHaveLength(2);
   expect(photosOn(bathroom)).toHaveLength(1);
   expect(updates.find((u) => u.id === idOf(kitchen)).data.title).toBe(kitchen.title);
+});
+
+test('signed in: "Legg ut og få tilbud" posts the whole plan as ONE project (Anbud)', async ({
+  page,
+}) => {
+  const drafts = [];
+  const plans = [];
+  const uploads = [];
+  const updates = [];
+  await mockApi(page, {
+    as: 'user',
+    routes: {
+      ...realBackend(page),
+      'POST /api/ai/renovation-facts': () => ({
+        success: true,
+        facts: {
+          sizeM2: 82,
+          rooms: 3,
+          bathrooms: 1,
+          yearBuilt: 1978,
+          homeType: 'leilighet',
+          standardNotes: [{ area: 'kitchen', text: 'Originalt kjøkken fra 1985' }],
+          outdatedAreas: ['kitchen', 'bathroom'],
+          photoAreas: ['kitchen', null],
+        },
+      }),
+      'POST /api/job-drafts': ({ body }) => {
+        drafts.push(body.data);
+        plans.push(body.renovation);
+        return { draft: { _id: '64d000000000000000000001' } };
+      },
+      // The job form reads the draft back (last saved version, photos included).
+      'GET /api/job-drafts/64d000000000000000000001': () => ({
+        draft: {
+          _id: '64d000000000000000000001',
+          data: updates.length ? updates[updates.length - 1].data : drafts[0],
+        },
+      }),
+      '~POST ^/api/job-drafts/[^/]+/images$': ({ url }) => {
+        const id = url.pathname.split('/')[3];
+        uploads.push(id);
+        return { url: `https://img.example.test/${id}-${uploads.length}.jpg` };
+      },
+      '~PUT ^/api/job-drafts/[^/]+$': ({ url, body }) => {
+        updates.push({ id: url.pathname.split('/')[3], data: body.data });
+        return { draft: { _id: url.pathname.split('/')[3] } };
+      },
+    },
+  });
+  await page.goto('/oppussingskalkulator');
+  await page
+    .getByPlaceholder(/Kopier beskrivelsen/)
+    .fill('Pen 3-roms leilighet på 82 kvm fra 1978. Originalt kjøkken fra 1985.');
+  const png = (name) => ({
+    name,
+    mimeType: 'image/png',
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+  });
+  await page
+    .locator('input[type=file][multiple]')
+    .setInputFiles([png('kjokken.png'), png('stue.png')]);
+  await page.getByRole('button', { name: 'Les annonsen med AI' }).click();
+  await expect(page.getByLabel('Størrelse')).toHaveValue('82');
+  await page.getByLabel('Hvor mye vil du bruke?').fill('400000');
+  await page.getByRole('button', { name: 'Beregn estimat' }).click();
+
+  // The main action is the project; splitting per area is the second choice.
+  const project = page.getByTestId('post-project');
+  await expect(project).toHaveText('Legg ut og få tilbud');
+  await expect(page.getByTestId('post-per-area')).toBeVisible();
+  await project.scrollIntoViewIfNeeded();
+  await shot(page, 'renovation-post-project-buttons');
+  await project.click();
+
+  // Straight to the job form with the one draft: the user adds place and time, then publishes.
+  await expect(page).toHaveURL(/\/Publish-job\?utkast=64d000000000000000000001/);
+  expect(drafts).toHaveLength(1);
+  const [draft] = drafts;
+  expect(draft).toMatchObject({ categories: 'Oppussing', paymentType: 'Anbud' });
+  expect(draft.title).toMatch(/^Oppussing: /);
+  expect(draft.title).toMatch(/bad/);
+  expect(draft.title).toMatch(/kjøkken/);
+  expect(draft.description).toContain('ønsker tilbud på hele jobben');
+  expect(draft.description).toContain('Boligen: Leilighet, 82 m², 3 rom, 1 bad, bygget 1978.');
+  expect(draft.description).toContain('Originalt kjøkken fra 1985');
+  expect(draft.description).toContain('Mitt budsjett: 400 000 kr.');
+  expect(draft.description).toMatch(/Krever .*Rørlegger/);
+  expect(Number(draft.price)).toBe(400000); // the user's budget is the expected budget
+  // The whole plan goes with the draft, for the "Oppussing" page.
+  expect(plans).toHaveLength(1);
+  expect(plans[0].plan.areas.map((a) => a.key).sort()).toEqual(['bathroom', 'kitchen']);
+  expect(plans[0]).toMatchObject({
+    yearBuilt: 1978,
+    homeType: 'leilighet',
+    plan: { budget: 400000, facts: { sizeM2: 82 } },
+  });
+  // Both listing photos go with the one project.
+  expect(uploads).toEqual(['64d000000000000000000001', '64d000000000000000000001']);
+  expect(Object.values(updates[0].data.draftImageUrls)).toHaveLength(2);
+  // The job form opened with the project: its title field holds it.
+  await expect
+    .poll(() =>
+      page.locator('input').evaluateAll((els) => els.some((e) => e.value.startsWith('Oppussing: ')))
+    )
+    .toBe(true);
+  await shot(page, 'renovation-project-in-job-form');
 });
 
 test('signed in: FINN link, prospectus and photos, save, share, and the shared page', async ({

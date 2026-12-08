@@ -112,18 +112,6 @@ export const assignDispute = async (id: string): Promise<Dispute> => {
   return res.data.data.dispute;
 };
 
-export const updateDisputeStatus = async (
-  id: string,
-  status: string,
-  note?: string
-): Promise<Dispute> => {
-  const res = await mainLink.patch<ApiResponse<{ dispute: Dispute }>>(
-    `/api/admin/disputes/${id}/status`,
-    { status, note }
-  );
-  return res.data.data.dispute;
-};
-
 export const addInternalNote = async (id: string, note: string): Promise<void> => {
   await mainLink.post(`/api/admin/disputes/${id}/internal-note`, { note });
 };
@@ -136,12 +124,26 @@ export const resolveDispute = async (
     customerAmount?: number;
     providerAmount?: number;
   }
-): Promise<{ dispute: Dispute; stripeRefundId?: string }> => {
-  const res = await mainLink.post<ApiResponse<{ dispute: Dispute; stripeRefundId?: string }>>(
-    `/api/admin/disputes/${id}/resolve`,
-    payload
+): Promise<{ pending: boolean; message: string; dispute?: Dispute }> => {
+  const res = await mainLink.post<
+    ApiResponse<{ dispute: Dispute; stripeRefundId?: string }> & { code?: string }
+  >(`/api/admin/disputes/${id}/resolve`, payload);
+  // 202 refund_pending: Stripe has not confirmed the refund, so the dispute stays open. It
+  // has no `data`, and the caller used to report it as resolved.
+  if (res.status === 202 || res.data.code === 'refund_pending') {
+    return { pending: true, message: res.data.message ?? '' };
+  }
+  return { pending: false, message: res.data.message ?? '', dispute: res.data.data?.dispute };
+};
+
+/** A new refund after Stripe failed the automatic start-deadline refund. */
+export const retryTimeoutRefund = async (
+  orderId: string
+): Promise<{ result: string; message: string }> => {
+  const res = await mainLink.post<ApiResponse<{ result: string }>>(
+    `/api/admin/safepay/${orderId}/retry-timeout-refund`
   );
-  return res.data.data;
+  return { result: res.data.data.result, message: res.data.message ?? '' };
 };
 
 export const reopenDispute = async (id: string, reason: string): Promise<Dispute> => {

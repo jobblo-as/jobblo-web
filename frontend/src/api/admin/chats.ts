@@ -115,6 +115,9 @@ export interface AdminChatReport {
 export interface AdminChatDetail {
   _id: string;
   status: string;
+  /** Restricted by an admin (its own field, or an old chat with status 'restricted'). */
+  restricted?: boolean;
+  restrictedAt?: string | null;
   agreedPrice?: number;
   messageCount: number;
   attachmentCount: number;
@@ -137,6 +140,7 @@ export interface AdminChatDetailResponse {
 export interface AdminChatSummary {
   _id: string;
   status: string;
+  restrictedAt?: string | null;
   agreedPrice?: number;
   reportCount: number;
   createdAt: string;
@@ -280,6 +284,11 @@ export const fetchAdminChatById = async (
   return res.data.data;
 };
 
+/** Lifts «Chat begrenset»: the two can write and make deals again. Logged with the reason. */
+export const liftChatRestriction = async (chatId: string, reason: string): Promise<void> => {
+  await mainLink.post(`/api/admin/chats/${chatId}/lift-restriction`, { reason });
+};
+
 // ── Admin Chat Reports ────────────────────────────────────────────────────────
 
 export const fetchAdminChatReports = async (
@@ -354,6 +363,14 @@ export const dismissChatReport = async (
     { reason }
   );
   return res.data.data.report;
+};
+
+/** Open a SafePay dispute on the report's order, for the party who reported. */
+export const createDisputeFromChatReport = async (reportId: string) => {
+  const res = await mainLink.post<ApiResponse<{ dispute: { _id: string } }>>(
+    `/api/admin/chat-reports/${reportId}/dispute`
+  );
+  return res.data.data.dispute;
 };
 
 export const reopenChatReport = async (

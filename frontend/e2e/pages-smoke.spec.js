@@ -190,7 +190,8 @@ const redirects = [
   ['/dashboard/feature-flags', 'superAdmin', /\/developer\/flags$/],
   ['/dashboard/error-logs', 'superAdmin', /\/developer\/errors$/],
   ['/oauth-success', 'user', /\/home$/],
-  ['/my-applications', 'user', /\/my-applicants$/],
+  // Lands on the applicant's own tab ("Mine søknader"), not the owner's list.
+  ['/my-applications', 'user', /\/my-applicants\?tab=mine-soknader$/],
   // Without the router state a paid contact sets, there is nothing to confirm.
   // Guards
   ['/profile', null, /\/login$/],

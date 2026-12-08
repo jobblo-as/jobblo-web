@@ -16,6 +16,7 @@ export interface ChatOrder {
   _id: string;
   paymentStatus?: string;
   status?: string;
+  paymentMethod?: 'safepay' | 'direct';
 }
 
 export interface Chat {
@@ -69,7 +70,10 @@ export interface Chat {
     | 'in_progress'
     | 'completed'
     | 'disputed'
-    | 'cancelled';
+    | 'cancelled'
+    | 'restricted';
+  /** Set when an admin restricted the chat; the order stage in `status` no longer lifts it. */
+  restrictedAt?: string | null;
   agreedPrice?: number;
 }
 
