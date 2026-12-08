@@ -41,6 +41,12 @@ const SCHEDULE = [
     delayMs: 4 * MINUTE,
   },
   {
+    name: 'payApprovedOrdersWithoutPayout',
+    fn: jobs.payApprovedOrdersWithoutPayout,
+    everyMs: 2 * HOUR,
+    delayMs: 6 * MINUTE,
+  },
+  {
     name: 'cleanupAbandonedOrders',
     fn: jobs.cleanupAbandonedOrders,
     everyMs: 6 * HOUR,
@@ -59,6 +65,42 @@ const SCHEDULE = [
     // Hourly for the 3-day window; every minute when HAST_DURATION_MINUTES is short.
     everyMs: require('../urgentPurchase').unusedRefundMs() < HOUR ? MINUTE : HOUR,
     delayMs: 2 * MINUTE,
+  },
+  {
+    // A paid promotion (Vipps, default 24 h) that ran out loses «Sponset».
+    name: 'expirePromotedMarks',
+    fn: () => require('../promotion/promotion').expirePromotedMarks(),
+    everyMs: 5 * MINUTE,
+    delayMs: 2 * MINUTE,
+  },
+  {
+    // Vipps payments for a promotion nobody came back for, or a capture that stopped half-way.
+    name: 'sweepOpenPromotions',
+    fn: () => require('../promotion/promotion').sweepOpenPromotions(),
+    everyMs: 5 * MINUTE,
+    delayMs: 3 * MINUTE,
+  },
+  {
+    // Plans paid with Vipps: approvals nobody came back for, next month's charge (created three
+    // days ahead), charges taken or failed, stopped plans running out.
+    name: 'sweepVippsSubscriptions',
+    fn: () => require('../subscriptions/vippsSubscription').sweepVippsSubscriptions(),
+    everyMs: 15 * MINUTE,
+    delayMs: 4 * MINUTE,
+  },
+  {
+    // Client rule 2026-12-07: a dispute with no agreement within 30 days is refunded.
+    name: 'autoRefundStaleDisputes',
+    fn: () => require('../safepay/caseDeadlines').autoRefundStaleDisputes(),
+    everyMs: HOUR,
+    delayMs: 7 * MINUTE,
+  },
+  {
+    // Client rule 2026-12-07: money still held after 80 days → alert the super admins.
+    name: 'alertLongOpenCases',
+    fn: () => require('../safepay/caseDeadlines').alertLongOpenCases(),
+    everyMs: HOUR,
+    delayMs: 8 * MINUTE,
   },
   {
     // One 'add photos' reminder per open job posted without a photo, 24-48 h after posting.

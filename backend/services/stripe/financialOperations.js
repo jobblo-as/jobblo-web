@@ -110,17 +110,27 @@ function validateFinancialObject(object, operation, { expectedTransferId } = {})
   }
 }
 
-async function findExistingRefund(stripe, operation) {
+// Trailing request options: none for the platform (calls unchanged), the provider's account for
+// a direct-charge refund (point 2).
+const onAccount = (stripeAccount) => (stripeAccount ? [{ stripeAccount }] : []);
+
+async function findExistingRefund(stripe, operation, stripeAccount) {
   if (operation.stripeObjectId) {
-    return stripe.refunds.retrieve(operation.stripeObjectId);
+    return stripe.refunds.retrieve(
+      operation.stripeObjectId,
+      ...(stripeAccount ? [{}, { stripeAccount }] : [])
+    );
   }
   let startingAfter;
   do {
-    const page = await stripe.refunds.list({
-      payment_intent: operation.paymentIntentId,
-      limit: 100,
-      ...(startingAfter ? { starting_after: startingAfter } : {}),
-    });
+    const page = await stripe.refunds.list(
+      {
+        payment_intent: operation.paymentIntentId,
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      },
+      ...onAccount(stripeAccount)
+    );
     const match = (page.data || []).find(
       (refund) => refund.metadata?.jobbloOperationKey === operation.operationKey
     );
@@ -136,15 +146,18 @@ async function findExistingRefund(stripe, operation) {
   return null;
 }
 
-async function getCommittedRefundAmount(stripe, chargeId) {
+async function getCommittedRefundAmount(stripe, chargeId, stripeAccount) {
   let startingAfter;
   let total = 0;
   do {
-    const page = await stripe.refunds.list({
-      charge: chargeId,
-      limit: 100,
-      ...(startingAfter ? { starting_after: startingAfter } : {}),
-    });
+    const page = await stripe.refunds.list(
+      {
+        charge: chargeId,
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      },
+      ...onAccount(stripeAccount)
+    );
     for (const refund of page.data || []) {
       if (['succeeded', 'pending'].includes(refund.status)) {
         if (!Number.isSafeInteger(refund.amount) || refund.amount < 0) {
@@ -180,7 +193,12 @@ function refundStatus(status) {
   throw operationError('STRIPE_REFUND_STATUS_UNKNOWN', 'Stripe refund has an unsupported status.');
 }
 
-async function executeRefund(stripe, details) {
+/**
+ * `stripeAccount`: a direct-charge order's refund is made on the provider's own account (point
+ * 2). A full refund there also returns Jobblo's application fee, or the account would be short
+ * by exactly that fee; a partial refund (a split) comes out of the job price alone.
+ */
+async function executeRefund(stripe, details, { stripeAccount } = {}) {
   const operation = await getOperation({ ...details, type: 'refund' });
   if (operation.status === 'failed') {
     throw operationError(
@@ -189,7 +207,7 @@ async function executeRefund(stripe, details) {
     );
   }
   if (operation.status === 'succeeded') {
-    const refund = await findExistingRefund(stripe, operation);
+    const refund = await findExistingRefund(stripe, operation, stripeAccount);
     if (!refund || refund.status !== 'succeeded') {
       await updateOperation(operation, 'reconciliation_required');
       throw operationError(
@@ -201,7 +219,8 @@ async function executeRefund(stripe, details) {
     return { operation, refund, status: 'succeeded' };
   }
 
-  let refund = await findExistingRefund(stripe, operation);
+  let refund = await findExistingRefund(stripe, operation, stripeAccount);
+  let refundApplicationFee = false;
   if (!refund) {
     if (
       operation.attemptedAt &&
@@ -215,7 +234,10 @@ async function executeRefund(stripe, details) {
     }
     const attemptedAt = new Date();
     if (details.chargeId) {
-      const charge = await stripe.charges.retrieve(details.chargeId);
+      const charge = await stripe.charges.retrieve(
+        details.chargeId,
+        ...(stripeAccount ? [{}, { stripeAccount }] : [])
+      );
       if (
         charge.id !== details.chargeId ||
         idOf(charge.payment_intent) !== operation.paymentIntentId ||
@@ -233,8 +255,10 @@ async function executeRefund(stripe, details) {
       }
       const alreadyCommitted = Math.max(
         charge.amount_refunded,
-        await getCommittedRefundAmount(stripe, details.chargeId)
+        await getCommittedRefundAmount(stripe, details.chargeId, stripeAccount)
       );
+      refundApplicationFee =
+        Boolean(stripeAccount) && alreadyCommitted === 0 && operation.amount === charge.amount;
       if (alreadyCommitted + operation.amount > charge.amount) {
         await updateOperation(operation, 'failed', {
           lastErrorCode: 'refund_exceeds_unrefunded_charge',
@@ -254,13 +278,14 @@ async function executeRefund(stripe, details) {
         {
           payment_intent: operation.paymentIntentId,
           amount: operation.amount,
+          ...(refundApplicationFee ? { refund_application_fee: true } : {}),
           metadata: {
             jobbloOperationKey: operation.operationKey,
             ...(operation.disputeId ? { disputeId: String(operation.disputeId) } : {}),
             ...(operation.incidentId ? { incidentId: String(operation.incidentId) } : {}),
           },
         },
-        { idempotencyKey: operation.idempotencyKey }
+        { idempotencyKey: operation.idempotencyKey, ...(stripeAccount ? { stripeAccount } : {}) }
       );
     } catch (error) {
       await updateOperation(operation, 'reconciliation_required', {

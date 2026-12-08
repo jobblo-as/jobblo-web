@@ -5,8 +5,10 @@ const Payout = require('../../models/Payout');
 const StripeTransferRecord = require('../../models/StripeTransferRecord');
 const StripePaymentIncident = require('../../models/StripePaymentIncident');
 const StripeFinancialOperation = require('../../models/StripeFinancialOperation');
+const Dispute = require('../../models/Dispute');
 const { getStripeForMode } = require('../../config/stripe');
 const { logApplicationError } = require('../../utils/errorLogger');
+const { minorOf } = require('../../utils/minorUnits');
 
 function idOf(value) {
   return typeof value === 'string' ? value : value?.id || null;
@@ -79,15 +81,18 @@ async function recordStripePaymentLifecycle(event) {
   }
 
   const stripe = await getStripeForMode(event.livemode === false);
+  // An event from a provider's own account (a direct-charge order, point 2) is read back from
+  // that account; a platform event exactly as before.
+  const onAccount = event.account ? [{}, { stripeAccount: event.account }] : [];
   if (kind === 'charge_dispute') {
-    object = await stripe.disputes.retrieve(object.id);
+    object = await stripe.disputes.retrieve(object.id, ...onAccount);
   } else if (kind === 'charge_refund') {
-    object = await stripe.charges.retrieve(object.id);
+    object = await stripe.charges.retrieve(object.id, ...onAccount);
   } else {
-    object = await stripe.refunds.retrieve(object.id);
+    object = await stripe.refunds.retrieve(object.id, ...onAccount);
   }
   const chargeId = kind === 'charge_refund' ? object.id : idOf(object.charge);
-  const charge = chargeId ? await stripe.charges.retrieve(chargeId) : null;
+  const charge = chargeId ? await stripe.charges.retrieve(chargeId, ...onAccount) : null;
   const paymentIntentId = idOf(object.payment_intent) || idOf(charge?.payment_intent);
   const payment = paymentIntentId
     ? await Payment.findOne({ stripePaymentIntentId: paymentIntentId })
@@ -110,7 +115,7 @@ async function recordStripePaymentLifecycle(event) {
     String(transferRecord.currency).toLowerCase() === String(charge?.currency).toLowerCase() &&
     (!payout ||
       (transferRecord.stripeAccountId === payout.stripeConnectAccountId &&
-        transferRecord.amount === Math.round(Number(payout.netProviderAmount) * 100)))
+        transferRecord.amount === minorOf(payout, 'netProviderAmount')))
   );
   const transferMatches = Boolean(
     (payout?.stripeTransferId &&
@@ -119,10 +124,13 @@ async function recordStripePaymentLifecycle(event) {
         (transferRecord.stripeObjectId === payout.stripeTransferId && transferRecordMatches))) ||
     transferRecordMatches
   );
+  const { eventMatchesOrder } = require('../safepay/directCharges');
   const modeMatches =
     payment &&
     order &&
     charge &&
+    // From where the order's money sits: the platform, or its provider's account.
+    eventMatchesOrder(event.account || null, order) &&
     (payment.stripeLivemode === null ||
       payment.stripeLivemode === undefined ||
       payment.stripeLivemode === event.livemode) &&
@@ -137,7 +145,10 @@ async function recordStripePaymentLifecycle(event) {
 
   let verifiedSession;
   if (modeMatches) {
-    verifiedSession = await stripe.checkout.sessions.retrieve(payment.stripeSessionId);
+    verifiedSession = await stripe.checkout.sessions.retrieve(
+      payment.stripeSessionId,
+      ...onAccount
+    );
   }
   const checkoutMatches =
     modeMatches &&
@@ -238,7 +249,10 @@ async function recordStripePaymentLifecycle(event) {
       operation.paymentIntentId === paymentIntentId &&
       operation.stripeMode === (event.livemode ? 'live' : 'test')
     ) {
-      const refunds = await stripe.refunds.list({ charge: object.id, limit: 100 });
+      const refunds = await stripe.refunds.list(
+        { charge: object.id, limit: 100 },
+        ...onAccount.slice(1)
+      );
       const timeoutRefund = (refunds.data || []).find(
         (refund) =>
           refund.metadata?.jobbloOperationKey === operationKey &&
@@ -306,14 +320,23 @@ async function recordStripePaymentLifecycle(event) {
       { stripeDisputeId },
       { $set: { status: 'reconciled', disputeStatus: object.status } }
     );
-    await Payment.updateOne(
-      { _id: payment._id, status: 'disputed' },
-      { $set: { status: payout?.status === 'transferred' ? 'released' : 'completed' } }
-    );
-    await Order.updateOne(
-      { _id: order._id, status: 'disputed' },
-      { $set: { status: restoredStatus } }
-    );
+    // The bank chargeback and a Jobblo dispute share the order's `disputed` status (and
+    // the Payment's). Winning the chargeback must not unfreeze an order a Jobblo dispute
+    // still holds; that dispute's resolution moves both when an admin decides it.
+    const jobbloDisputeOpen = await Dispute.exists({
+      orderId: order._id,
+      status: { $nin: ['resolved', 'closed', 'cancelled'] },
+    });
+    if (!jobbloDisputeOpen) {
+      await Payment.updateOne(
+        { _id: payment._id, status: 'disputed' },
+        { $set: { status: payout?.status === 'transferred' ? 'released' : 'completed' } }
+      );
+      await Order.updateOne(
+        { _id: order._id, status: 'disputed' },
+        { $set: { status: restoredStatus } }
+      );
+    }
   }
 
   if (isConnectTimeoutRefund) {
@@ -486,8 +509,51 @@ async function recordRejectedSafePayPayment({ event, session, reason }) {
   return incident;
 }
 
+/**
+ * A chargeback can reach the webhook before the payment is confirmed (Stripe's chargeback
+ * test card does it within a second). It finds no Payment yet, is stored `unmatched`, and the
+ * order it belongs to stayed payable out. Once the payment is recorded, those incidents are
+ * replayed through the normal handler: it reads the dispute back from Stripe, verifies it
+ * against the order, and freezes the order and payment.
+ */
+async function rematchEarlyChargebacks(order, paymentIntentId) {
+  if (!order || !paymentIntentId) return 0;
+  const early = await StripePaymentIncident.find({
+    kind: 'unmatched',
+    status: 'manual_review',
+    paymentIntentId,
+    eventType: /^charge\.dispute\./,
+    eventId: { $not: /:rematch$/ },
+  }).lean();
+  const { isDirect } = require('../safepay/directCharges');
+  let rematched = 0;
+  for (const incident of early) {
+    const result = await recordStripePaymentLifecycle({
+      id: `${incident.eventId}:rematch`,
+      type: incident.eventType,
+      livemode: incident.livemode,
+      ...(isDirect(order) ? { account: order.chargeAccountId } : {}),
+      data: { object: { id: incident.stripeObjectId } },
+    });
+    if (result?.handled === 'unmatched_payment_event') continue;
+    await StripePaymentIncident.updateOne(
+      { _id: incident._id, status: 'manual_review' },
+      {
+        $set: {
+          status: 'reconciled',
+          orderId: order._id,
+          reason: 'Arrived before the payment was confirmed; replayed once it was.',
+        },
+      }
+    );
+    rematched += 1;
+  }
+  return rematched;
+}
+
 module.exports = {
   recordStripePaymentLifecycle,
+  rematchEarlyChargebacks,
   recordDuplicateSafePayPayment,
   recordRejectedSafePayPayment,
 };

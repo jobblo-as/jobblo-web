@@ -27,9 +27,10 @@ const { notify } = require('../../services/notifications');
 /** Business timings, configurable rather than scattered as literals. */
 function config() {
   return {
-    // How long a customer has to review before the money is released to the provider.
+    // Orders put into review BEFORE Order.autoReleaseAt existed: how long the customer has
+    // (the old rule). New orders carry their own moment (admin setting, services/safepay/autoRelease).
     autoReleaseDays: Number(process.env.SAFEPAY_AUTO_RELEASE_DAYS || 14),
-    // A warning goes out this many days before the auto-release.
+    // For those older orders: a warning this many days before.
     warnBeforeDays: Number(process.env.SAFEPAY_AUTO_RELEASE_WARN_DAYS || 3),
     // Checkout sessions Stripe will never complete.
     abandonedOrderHours: Number(process.env.SAFEPAY_ABANDONED_ORDER_HOURS || 72),
@@ -57,7 +58,17 @@ async function stampAutoAttempt(orders) {
  * Moves a paid-out order from `ready_for_review` to `completed` and tells both sides.
  * Compare-and-swap, so it is a no-op for any order a customer or a dispute already moved.
  */
+/** How long this order waited before release, in words («48 timer»; older orders: «14 dager»). */
+function waitedText(order, autoReleaseDays = config().autoReleaseDays) {
+  const { durationText, HOUR } = require('../safepay/autoRelease');
+  if (order?.autoReleaseAt && order?.readyForReviewAt) {
+    return durationText((new Date(order.autoReleaseAt) - new Date(order.readyForReviewAt)) / HOUR);
+  }
+  return `${autoReleaseDays} dager`;
+}
+
 async function completeAutoReleasedOrder(order, autoReleaseDays = config().autoReleaseDays) {
+  const waited = waitedText(order, autoReleaseDays);
   const moved = await Order.findOneAndUpdate(
     { _id: order._id, status: 'ready_for_review' },
     {
@@ -67,18 +78,22 @@ async function completeAutoReleasedOrder(order, autoReleaseDays = config().autoR
           action: 'auto_released',
           userId: null,
           timestamp: new Date(),
-          data: { reason: `Automatisk frigitt etter ${autoReleaseDays} dager uten svar` },
+          data: { reason: `Automatisk frigitt etter ${waited} uten svar` },
         },
       },
     },
     { new: true }
   );
   if (!moved) return false;
-  await Payment.updateOne({ orderId: order._id }, { $set: { status: 'released' } });
+  // Never over a refund or a dispute recorded meanwhile (same rule as the payout service).
+  await Payment.updateOne(
+    { orderId: order._id, status: { $in: ['completed', 'released'] } },
+    { $set: { status: 'released' } }
+  );
   await notify({
     userId: order.customerId,
     type: 'payment',
-    content: `Oppdraget ble automatisk godkjent etter ${autoReleaseDays} dager, og betalingen er utbetalt.`,
+    content: `Oppdraget ble automatisk godkjent etter ${waited}, og betalingen er utbetalt.`,
     orderId: order._id,
     event: 'order_completed',
     payload: { orderId: String(order._id), automatic: true },
@@ -111,10 +126,17 @@ async function autoReleaseStaleReviews() {
 
   const candidates = await Order.find({
     status: 'ready_for_review',
-    readyForReviewAt: { $lte: cutoff },
+    $or: [
+      // Its own moment (48 h by default, fixed when it went into review)…
+      { autoReleaseAt: { $lte: new Date() } },
+      // …or, put into review before that existed, the old window.
+      { autoReleaseAt: null, readyForReviewAt: { $lte: cutoff } },
+    ],
   })
     .sort({ lastAutoAttemptAt: 1, _id: 1 })
-    .select('_id customerId providerId serviceId agreedPrice chatId')
+    .select(
+      '_id customerId providerId serviceId agreedPrice checkoutAmountMinor safePayFeePercent safePayFeeMinNok chatId readyForReviewAt autoReleaseAt'
+    )
     .limit(50)
     .lean();
   await stampAutoAttempt(candidates);
@@ -142,7 +164,8 @@ async function autoReleaseStaleReviews() {
 
       const gross = order.agreedPrice || 0;
       if (gross <= 0) continue;
-      const fee = Math.round(gross * 0.03);
+      // Out of the payout only for orders charged the price alone (safePayAmounts).
+      const fee = require('../../utils/safePayAmounts').payoutFee(order);
 
       await releasePayoutToProvider({
         orderId: order._id,
@@ -179,13 +202,21 @@ async function autoReleaseStaleReviews() {
 async function warnBeforeAutoRelease() {
   const { autoReleaseDays, warnBeforeDays } = config();
   const warnAfter = daysAgo(Math.max(autoReleaseDays - warnBeforeDays, 0));
+  const { warnHours, durationText, HOUR } = require('../safepay/autoRelease');
+  const now = Date.now();
+  const lead = warnHours();
 
   const candidates = await Order.find({
     status: 'ready_for_review',
-    readyForReviewAt: { $lte: warnAfter },
     autoReleaseWarnedAt: null,
+    $or: [
+      // Its own release moment is within the warning lead time (admin setting)…
+      ...(lead > 0 ? [{ autoReleaseAt: { $lte: new Date(now + lead * HOUR) } }] : []),
+      // …or an older order, on the old days.
+      { autoReleaseAt: null, readyForReviewAt: { $lte: warnAfter } },
+    ],
   })
-    .select('_id customerId')
+    .select('_id customerId autoReleaseAt')
     .limit(100);
 
   let warned = 0;
@@ -200,7 +231,11 @@ async function warnBeforeAutoRelease() {
     await notify({
       userId: order.customerId,
       type: 'order',
-      content: `Du har ${warnBeforeDays} dager på deg til å godkjenne oppdraget. Etter det frigis betalingen automatisk.`,
+      content: `Du har ${
+        order.autoReleaseAt
+          ? durationText((new Date(order.autoReleaseAt) - now) / HOUR)
+          : `${warnBeforeDays} dager`
+      } på deg til å godkjenne oppdraget. Etter det frigis betalingen automatisk.`,
       orderId: order._id,
     });
     warned += 1;
@@ -277,6 +312,69 @@ async function retryFailedPayouts() {
   return { scanned: failed.length, retried };
 }
 
+// An approval still running is given this long before the sweep below touches its order.
+const APPROVAL_SETTLE_MS = 15 * 60 * 1000;
+// A refusal that never writes a Payout row (PAYOUT_MODE_UNKNOWN and friends) is retried,
+// and logged by releasePayoutToProvider, at most this often per order.
+const ORPHAN_RETRY_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Approved orders whose payout never got a Payout row. Customer approval completes the
+ * order first and then calls releasePayoutToProvider; a crash in between, or a refusal
+ * that throws before any row is written, left the order `completed` with the money held
+ * and nothing for retryFailedPayouts to find (it reads Payout rows only).
+ * Safe to run twice: releasePayoutToProvider is keyed on `payout_order_<orderId>`.
+ */
+async function payApprovedOrdersWithoutPayout(now = new Date()) {
+  const releasePayoutToProvider = require('../payout/releasePayoutToProvider');
+  const { payoutFee } = require('../../utils/safePayAmounts');
+
+  const candidates = await Order.find({
+    status: 'completed',
+    paymentStatus: 'paid',
+    paymentMethod: { $ne: 'direct' },
+    completedAt: { $lte: new Date(now.getTime() - APPROVAL_SETTLE_MS) },
+    $or: [
+      { lastAutoAttemptAt: null },
+      { lastAutoAttemptAt: { $lte: new Date(now.getTime() - ORPHAN_RETRY_MS) } },
+    ],
+  })
+    .sort({ lastAutoAttemptAt: 1, _id: 1 })
+    .select(
+      '_id customerId providerId serviceId agreedPrice checkoutAmountMinor safePayFeePercent safePayFeeMinNok'
+    )
+    .limit(25)
+    .lean();
+  await stampAutoAttempt(candidates);
+
+  let paid = 0;
+  for (const order of candidates) {
+    if (await Payout.exists({ orderId: order._id })) continue; // retryFailedPayouts owns it
+    const payment = await Payment.findOne({ orderId: order._id });
+    if (payment?.status !== 'completed' || !(order.agreedPrice > 0)) continue;
+    try {
+      await releasePayoutToProvider({
+        orderId: order._id,
+        providerId: order.providerId,
+        customerId: order.customerId,
+        serviceId: order.serviceId,
+        grossAmount: order.agreedPrice,
+        platformFee: payoutFee(order),
+        releaseSource: 'customer_approve',
+        releasedBy: order.customerId,
+        stripePaymentIntentId: payment.stripePaymentIntentId,
+        stripeCheckoutSessionId: payment.stripeSessionId,
+      });
+      paid += 1;
+    } catch (err) {
+      // Setup-required and source failures now have a `failed` Payout row, so
+      // retryFailedPayouts takes over; held-funds refusals are logged by the payout service.
+      console.error('payApprovedOrdersWithoutPayout: order %s: %s', order._id, err.message);
+    }
+  }
+  return { scanned: candidates.length, paid };
+}
+
 /**
  * Checkout sessions that were started and never paid. Frees the listing so the owner
  * can award it again — before this, an abandoned contract blocked the job.
@@ -293,7 +391,7 @@ async function cleanupAbandonedOrders() {
   })
     .sort({ lastAutoAttemptAt: 1, _id: 1 })
     .select(
-      '_id serviceId providerId chatId checkoutSessionId checkoutSessionStatus checkoutAttemptId checkoutMode'
+      '_id serviceId providerId chatId checkoutSessionId checkoutSessionStatus checkoutAttemptId checkoutMode chargeModel chargeAccountId'
     )
     .limit(100)
     .lean();
@@ -314,7 +412,11 @@ async function cleanupAbandonedOrders() {
         }
         try {
           const stripe = await getStripeForMode(order.checkoutMode === 'test');
-          const stripeSession = await stripe.checkout.sessions.retrieve(order.checkoutSessionId);
+          const { onAccountArgs } = require('../safepay/directCharges');
+          const stripeSession = await stripe.checkout.sessions.retrieve(
+            order.checkoutSessionId,
+            ...onAccountArgs(order)
+          );
           if (
             stripeSession.id !== order.checkoutSessionId ||
             stripeSession.livemode !== (order.checkoutMode === 'live')
@@ -584,6 +686,7 @@ module.exports = {
   autoReleaseStaleReviews,
   warnBeforeAutoRelease,
   retryFailedPayouts,
+  payApprovedOrdersWithoutPayout,
   cleanupAbandonedOrders,
   reconcileMoneyState,
   reconcileStripeFinancialHistory,
