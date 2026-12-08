@@ -192,7 +192,7 @@ describe('POST /api/chats/:chatId/payments SafePay integration', () => {
           expect.objectContaining({
             price_data: expect.objectContaining({
               currency: 'nok',
-              unit_amount: 100000,
+              unit_amount: 103000, // 1,000 kr + 3 % SafePay fee
             }),
           }),
         ],
@@ -202,7 +202,7 @@ describe('POST /api/chats/:chatId/payments SafePay integration', () => {
     expect(Order.findOneAndUpdate).toHaveBeenCalledTimes(2);
     expect(Order.findOneAndUpdate.mock.calls[0][1].$set).toMatchObject({
       checkoutSessionStatus: 'pending',
-      checkoutAmountMinor: 100000,
+      checkoutAmountMinor: 103000,
       checkoutCurrency: 'nok',
       checkoutMode: 'test',
       checkoutCustomerId: 'cus_test_customer',
@@ -211,6 +211,78 @@ describe('POST /api/chats/:chatId/payments SafePay integration', () => {
       checkoutSessionId: 'cs_test_chat_checkout',
       checkoutSessionStatus: 'open',
     });
+    // Without SAFEPAY_VIPPS_ENABLED: cards only, on the account's own API version.
+    expect(stripe.checkout.sessions.create.mock.calls[0][0].payment_method_types).toEqual(['card']);
+  });
+
+  it('with SAFEPAY_VIPPS_ENABLED: Vipps next to cards, on the Vipps preview API version', async () => {
+    process.env.SAFEPAY_VIPPS_ENABLED = 'true';
+    try {
+      const response = await request(app)
+        .post(`/api/chats/${CHAT_ID}/payments`)
+        .set('x-test-user', CUSTOMER)
+        .send({ orderId: '507f1f77bcf86cd799439099', platform: 'mobile' });
+      expect(response.status).toBe(200);
+      const [params, options] = stripeFixture.checkout.sessions.create.mock.calls[0];
+      expect(params.payment_method_types).toEqual(['card', 'vipps']);
+      // Same amount and capture as a card: captured at once, held until approval.
+      expect(params.line_items[0].price_data).toMatchObject({
+        currency: 'nok',
+        unit_amount: 103000,
+      });
+      expect(params.payment_intent_data.capture_method).toBeUndefined();
+      expect(options).toEqual({
+        idempotencyKey: expect.stringMatching(`^safepay:${ORDER_ID}:`),
+        apiVersion: '2026-11-18.preview; vipps_preview=v1',
+      });
+    } finally {
+      delete process.env.SAFEPAY_VIPPS_ENABLED;
+    }
+  });
+
+  it('Vipps switched on before Stripe enabled it: Stripe refuses, the checkout goes on with cards', async () => {
+    process.env.SAFEPAY_VIPPS_ENABLED = 'true';
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const create = stripeFixture.checkout.sessions.create;
+    create.mockRejectedValueOnce(
+      Object.assign(new Error('The payment method type "vipps" is invalid.'), {
+        type: 'StripeInvalidRequestError',
+        code: 'parameter_invalid',
+      })
+    );
+    try {
+      const response = await request(app)
+        .post(`/api/chats/${CHAT_ID}/payments`)
+        .set('x-test-user', CUSTOMER)
+        .send({ orderId: '507f1f77bcf86cd799439099', platform: 'mobile' });
+      expect(response.status).toBe(200);
+      expect(create).toHaveBeenCalledTimes(2);
+      const [params, options] = create.mock.calls[1];
+      expect(params.payment_method_types).toEqual(['card']);
+      expect(params.line_items[0].price_data.unit_amount).toBe(103000);
+      // Its own key (the refused request made nothing), on the account's API version.
+      expect(options).toEqual({ idempotencyKey: expect.stringMatching(/:card$/) });
+    } finally {
+      delete process.env.SAFEPAY_VIPPS_ENABLED;
+    }
+  });
+
+  it('any other Stripe failure is not retried: the outcome stays unknown (503)', async () => {
+    process.env.SAFEPAY_VIPPS_ENABLED = 'true';
+    const create = stripeFixture.checkout.sessions.create;
+    create.mockRejectedValueOnce(
+      Object.assign(new Error('socket hang up'), { type: 'StripeConnectionError' })
+    );
+    try {
+      const response = await request(app)
+        .post(`/api/chats/${CHAT_ID}/payments`)
+        .set('x-test-user', CUSTOMER)
+        .send({ orderId: '507f1f77bcf86cd799439099', platform: 'mobile' });
+      expect(response.status).toBe(503);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      delete process.env.SAFEPAY_VIPPS_ENABLED;
+    }
   });
 
   it('admits only one payable session for concurrent chat checkout requests', async () => {

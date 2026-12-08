@@ -1566,6 +1566,7 @@ describe('Chat Report System', () => {
       const reportId = new mongoose.Types.ObjectId();
       const orderId = new mongoose.Types.ObjectId();
       req.params = { reportId: String(reportId) };
+      const customerId = new mongoose.Types.ObjectId();
       const report = makeReport({
         _id: reportId,
         safePayOrderId: orderId,
@@ -1573,19 +1574,24 @@ describe('Chat Report System', () => {
         chatId: new mongoose.Types.ObjectId(),
         disputeId: null,
         timeline: [],
+        reportedBy: customerId, // the customer reported
       });
       ChatReport.findById.mockReturnValue(mockQuery(report));
       Order.findById.mockReturnValue(
         mockQuery({
           _id: orderId,
           status: 'paid',
-          customerId: new mongoose.Types.ObjectId(),
+          customerId,
           providerId: new mongoose.Types.ObjectId(),
         })
       );
       Dispute.findOne.mockReturnValue(mockQuery(null));
       openDispute.mockResolvedValue({ _id: new mongoose.Types.ObjectId(), status: 'open' });
       await reportAdmin.createDisputeFromReport(req, res);
+      // On the reporter's behalf, not the admin's as 'customer' (bug 26).
+      expect(openDispute).toHaveBeenCalledWith(
+        expect.objectContaining({ openedByUserId: customerId, openedByRole: 'customer' })
+      );
       expect(report.disputeId).toBeTruthy();
       expect(report.timeline.length).toBeGreaterThan(0);
     });

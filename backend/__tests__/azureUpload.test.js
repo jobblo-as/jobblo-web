@@ -29,6 +29,14 @@ jest.mock('@azure/storage-blob', () => {
     BlobServiceClient: {
       fromConnectionString: () => ({
         getContainerClient: () => ({
+          url: `https://${ACCOUNT}.blob.core.windows.net/${container}`,
+          getBlobClient: (blobName) => ({
+            getProperties: async () => {
+              if (!store.has(blobName)) throw new Error('BlobNotFound');
+              return { contentLength: store.get(blobName).data.length };
+            },
+            downloadToBuffer: async () => store.get(blobName).data,
+          }),
           getBlockBlobClient: (blobName) => ({
             url: `https://${ACCOUNT}.blob.core.windows.net/${container}/${blobName
               .split('/')
@@ -58,6 +66,7 @@ const {
   uploadToAzure,
   deleteFromAzure,
   blobNameFromUrl,
+  downloadOwnBlob,
   containerName,
 } = require('../utils/azureUpload');
 
@@ -177,5 +186,22 @@ describe('deleteFromAzure', () => {
     // A URL from some other host must not throw and must not touch our store.
     await deleteFromAzure('https://cdn.example.com/demo/image/v1/x.jpg');
     expect(store.has(blobName)).toBe(true);
+  });
+});
+
+describe('downloadOwnBlob (server-side read for the chargeback pack)', () => {
+  it('reads our own blob, and never another host, a missing blob or an oversized one', async () => {
+    store.set('evidence/a.jpg', { data: Buffer.from('jpeg-bytes') });
+    const own = 'https://acct.blob.core.windows.net/test-images/evidence/a.jpg';
+    expect(String(await downloadOwnBlob(own))).toBe('jpeg-bytes');
+    expect(await downloadOwnBlob(own, 4)).toBeNull(); // larger than maxBytes
+    expect(await downloadOwnBlob('https://evil.example/test-images/evidence/a.jpg')).toBeNull();
+    expect(
+      await downloadOwnBlob('https://acct.blob.core.windows.net/other/evidence/a.jpg')
+    ).toBeNull();
+    expect(
+      await downloadOwnBlob('https://acct.blob.core.windows.net/test-images/nope.jpg')
+    ).toBeNull();
+    expect(await downloadOwnBlob('not a url')).toBeNull();
   });
 });

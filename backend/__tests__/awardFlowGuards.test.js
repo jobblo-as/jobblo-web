@@ -172,6 +172,57 @@ describe('only a live application can be awarded', () => {
   });
 });
 
+describe('the SafePay limit (20 000 kr for launch, client decision 2026-12-07)', () => {
+  it('refuses a SafePay award above it, before the application is claimed', async () => {
+    JobRequest.findOne.mockResolvedValue({ _id: REQUEST, status: 'pending' });
+    Service.findById.mockResolvedValue({
+      _id: SERVICE,
+      userId: OWNER,
+      status: 'open',
+      price: 25000,
+      checklist: [],
+      title: 'Bad',
+    });
+    const res = makeRes();
+    await safepayController.createContract(req(), res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ code: 'safepay_limit_exceeded', limitNok: 20000 });
+    expect(JobRequest.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(Order).not.toHaveBeenCalled();
+  });
+
+  it('allows exactly the limit, and a direct hire of any price', async () => {
+    JobRequest.findOne.mockResolvedValue({ _id: REQUEST, status: 'pending' });
+    Service.findById.mockResolvedValue({
+      _id: SERVICE,
+      userId: OWNER,
+      status: 'open',
+      price: 20000,
+      checklist: [],
+      title: 'Bad',
+    });
+    await safepayController.createContract(req(), makeRes());
+    expect(Order).toHaveBeenCalledTimes(1);
+
+    Order.mockClear();
+    Service.findById.mockResolvedValue({
+      _id: SERVICE,
+      userId: OWNER,
+      status: 'open',
+      price: 90000,
+      checklist: [],
+      title: 'Tak',
+    });
+    const direct = req();
+    direct.body.direct = true;
+    const res = makeRes();
+    await safepayController.createContract(direct, res);
+    expect(res.body?.code).not.toBe('safepay_limit_exceeded');
+    expect(Order).toHaveBeenCalledTimes(1);
+    expect(Order.mock.calls[0][0].paymentMethod).toBe('direct');
+  });
+});
+
 describe('the award links the existing conversation, whichever way round it is stored', () => {
   it('matches the chat created by applying (owner in the providerId slot)', async () => {
     JobRequest.findOne.mockResolvedValue({ _id: REQUEST, status: 'pending' });

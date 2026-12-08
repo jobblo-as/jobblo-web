@@ -1,6 +1,7 @@
 jest.mock('../models/User', () => ({
   findById: jest.fn(),
   findByIdAndUpdate: jest.fn(),
+  findOneAndUpdate: jest.fn(),
   countDocuments: jest.fn(),
 }));
 jest.mock('../models/Session', () => ({ deleteMany: jest.fn() }));
@@ -73,7 +74,7 @@ test('admin deactivation preserves the user and revokes every session', async ()
 });
 
 test('reactivation clears lifecycle audit fields and still leaves old sessions revoked', async () => {
-  User.findByIdAndUpdate.mockReturnValue({
+  User.findOneAndUpdate.mockReturnValue({
     select: jest.fn().mockResolvedValue({ _id: TARGET_ID, accountStatus: 'active' }),
   });
   const res = response();
@@ -82,13 +83,18 @@ test('reactivation clears lifecycle audit fields and still leaves old sessions r
     res
   );
 
-  expect(String(User.findByIdAndUpdate.mock.calls[0][0])).toBe(TARGET_ID);
-  expect(User.findByIdAndUpdate.mock.calls[0][1]).toEqual({
+  // Never on an anonymised (self-deleted) account (rescan fix 7, 2026-12-03).
+  expect(User.findOneAndUpdate.mock.calls[0][0]).toEqual({
+    _id: expect.anything(),
+    accountStatus: { $ne: 'deactivated' },
+  });
+  expect(String(User.findOneAndUpdate.mock.calls[0][0]._id)).toBe(TARGET_ID);
+  expect(User.findOneAndUpdate.mock.calls[0][1]).toEqual({
     accountStatus: 'active',
     deactivatedAt: null,
     deactivatedBy: null,
   });
-  expect(User.findByIdAndUpdate.mock.calls[0][2]).toEqual({ new: true });
+  expect(User.findOneAndUpdate.mock.calls[0][2]).toEqual({ new: true });
   expect(String(Session.deleteMany.mock.calls[0][0].userId)).toBe(TARGET_ID);
   expect(res.body.data.user.accountStatus).toBe('active');
 });
@@ -96,7 +102,7 @@ test('reactivation clears lifecycle audit fields and still leaves old sessions r
 test('status endpoint also revokes sessions when an admin deactivates a user', async () => {
   const res = response();
   const { updateUserStatus } = require('../controllers/admin/usersAdminController');
-  User.findByIdAndUpdate.mockReturnValue({
+  User.findOneAndUpdate.mockReturnValue({
     select: jest.fn().mockResolvedValue({ _id: TARGET_ID, accountStatus: 'inactive' }),
   });
 

@@ -29,6 +29,7 @@ jest.mock('../models/User', () => ({ findById: jest.fn(), exists: jest.fn() }));
 jest.mock('../models/Service', () => ({
   findById: jest.fn(),
   findByIdAndUpdate: jest.fn(),
+  findOneAndUpdate: jest.fn(), // the contract lock
   updateOne: jest.fn(),
 }));
 jest.mock('../models/JobRequest', () => ({ findOne: jest.fn() }));
@@ -258,6 +259,27 @@ describe('updateAgreedPrice', () => {
 
     expect(res.statusCode).toBe(403);
     expect(res.body.code).toBe('user_blocked');
+    expect(require('../models/Order')).not.toHaveBeenCalled();
+  });
+
+  it('createContract refuses a SafePay price above the limit (20 000 kr for launch)', async () => {
+    const chat = chatDoc({
+      agreedPrice: 25000,
+      serviceId: { _id: SERVICE, userId: OWNER, price: 25000, checklist: [] },
+    });
+    Chat.findById.mockReturnValue(populateChain(chat));
+    Service.findOneAndUpdate.mockResolvedValue({ _id: SERVICE }); // lock taken
+    Service.updateOne.mockResolvedValue({});
+    require('../models/Order').findOne.mockResolvedValue(null);
+
+    const res = makeRes();
+    await chatController.createContract(
+      { user: { id: String(OWNER) }, params: { chatId: String(CHAT) }, body: {} },
+      res
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ code: 'safepay_limit_exceeded', limitNok: 20000 });
     expect(require('../models/Order')).not.toHaveBeenCalled();
   });
 });
