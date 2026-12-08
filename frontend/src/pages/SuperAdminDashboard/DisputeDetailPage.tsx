@@ -15,6 +15,8 @@ import {
   AdminPageHeader,
 } from '../../components/admin';
 import type { Dispute, DisputeOutcome } from '../../types/admin/safepay';
+import { canReopenDispute } from '../../types/admin/safepay';
+import { disputeOutcomeLabel, disputeReasonLabel } from '../../constants/disputes';
 import { toast } from 'react-hot-toast';
 import { KeyValue, Section, StatusBadge } from '../../components/developer/kit';
 import { Button } from '../../components/developer/ui/button';
@@ -93,7 +95,7 @@ export default function DisputeDetailPage() {
     'waiting_for_provider',
     'evidence_submitted',
   ].includes(d.status);
-  const isResolved = ['resolved', 'closed', 'cancelled'].includes(d.status);
+  const canReopen = canReopenDispute(d);
 
   const party = (p: unknown, role?: string) =>
     p && typeof p === 'object' ? (
@@ -120,7 +122,7 @@ export default function DisputeDetailPage() {
 
       <AdminPageHeader
         title={d.title}
-        description={`${d.reasonCategory?.replace(/_/g, ' ')} · Opprettet ${new Date(d.openedAt ?? d.createdAt).toLocaleDateString('nb-NO')}`}
+        description={`${disputeReasonLabel(d.reasonCategory)} · Opprettet ${new Date(d.openedAt ?? d.createdAt).toLocaleDateString('nb-NO')}`}
         actions={
           orderId ? (
             <Button variant="outline" size="sm" className="bg-card" asChild>
@@ -172,7 +174,7 @@ export default function DisputeDetailPage() {
             <KeyValue
               items={rows([
                 ['Tvist-ID', <span className="font-mono text-xs">{d._id}</span>],
-                ['Årsak', d.reasonCategory?.replace(/_/g, ' ')],
+                ['Årsak', disputeReasonLabel(d.reasonCategory)],
                 [
                   'Beskrivelse',
                   <span className="whitespace-pre-wrap leading-relaxed">{d.description}</span>,
@@ -305,11 +307,26 @@ export default function DisputeDetailPage() {
             />
           </Section>
 
+          {/* A decision whose money did not move is not a resolution yet (it read like one). */}
+          {d.resolution?.outcome &&
+            d.resolution.moneyState &&
+            d.resolution.moneyState !== 'settled' && (
+              <div
+                role="alert"
+                data-testid="dispute-money-unsettled"
+                className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+              >
+                {d.resolution.moneyState === 'pending'
+                  ? 'Pengene er ikke flyttet ennå: Stripe behandler fortsatt. Tvisten er ikke løst.'
+                  : 'Pengeoverføringen mislyktes. Tvisten er ikke løst; løs den på nytt.'}
+                {d.resolution.moneyError ? ` (${d.resolution.moneyError})` : ''}
+              </div>
+            )}
           {d.resolution?.outcome && (
             <Section title="Løsning">
               <KeyValue
                 items={rows([
-                  ['Utfall', d.resolution.outcome.replace(/_/g, ' ')],
+                  ['Utfall', disputeOutcomeLabel(d.resolution.outcome)],
                   ['Begrunnelse', d.resolution.reason],
                   d.resolution.resolvedBy &&
                     typeof d.resolution.resolvedBy === 'object' && [
@@ -336,7 +353,7 @@ export default function DisputeDetailPage() {
                   Løs tvist
                 </Button>
               )}
-              {isResolved && (
+              {canReopen && (
                 <Button
                   variant="outline"
                   size="sm"

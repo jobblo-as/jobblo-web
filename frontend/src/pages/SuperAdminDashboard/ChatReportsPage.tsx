@@ -33,13 +33,7 @@ const STATUS_TABS = [
   { label: 'Alle', value: '', count: 'total' },
   { label: 'Åpne', value: 'open', count: 'open' },
   { label: 'Under behandling', value: 'under_review', count: 'under_review' },
-  { label: 'Handling kreves', value: 'action_required', count: 'action_required' },
-  { label: 'Venter på rapportør', value: 'waiting_for_reporter', count: 'waiting_for_reporter' },
-  {
-    label: 'Venter på rapportert',
-    value: 'waiting_for_reported_user',
-    count: 'waiting_for_reported_user',
-  },
+  // action_required / waiting_for_* had tabs, but no screen ever sets them; they stayed empty.
   { label: 'Løst', value: 'resolved', count: 'resolved' },
   { label: 'Avvist', value: 'dismissed', count: 'dismissed' },
 ] as const;

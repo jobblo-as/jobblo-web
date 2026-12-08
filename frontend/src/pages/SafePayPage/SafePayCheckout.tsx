@@ -7,7 +7,6 @@ import {
   ShieldCheck,
   Lock,
   CreditCard,
-  AlertCircle,
   Loader2,
 } from 'lucide-react';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -21,9 +20,11 @@ import { dateFormatter } from '../../utils/dateFormatter';
 import { timeFormatter } from '../../utils/timeFormatter';
 import { BackLink } from '../../components/Ui/BackLink';
 import { CARD, MICRO_LABEL } from '../../theme/brand';
-import { customerOrderPath, isApprovable } from '../../constants/statuses';
+import { customerOrderPath, isApprovable, isPaidOrder } from '../../constants/statuses';
 import { errorBody } from '../../utils/getErrorMessage';
 import { isAxiosError } from 'axios';
+import { nok } from '../../utils/money';
+import { DIRECT_PAYMENT_METHODS, DIRECT_PAYMENT_WARNING } from '../../constants/directPayment';
 
 /**
  * Step 2 of SafePay: the contract, and the payment that commits to it.
@@ -31,26 +32,6 @@ import { isAxiosError } from 'axios';
  * Everything on this page is presented to the customer as a binding agreement, so nothing
  * here may be invented — the rows below render real order data or are omitted entirely.
  */
-
-/**
- * Order states in which money has already been taken.
- *
- * This list used to be `['paid', 'in_progress', 'completed']`, missing `ready_for_review`,
- * `disputed` and `refunded`. On an order sitting at ready-for-review the page therefore
- * re-armed "Bekreft og betal 2 575 kr" as a live button on an order that was paid weeks
- * ago. The server does refuse the second session with a 409, so no one was charged twice
- * — but the customer was shown a payment button for a bill they had already settled and
- * got an error for pressing it. `paymentStatus` is checked alongside, since that is the
- * field the backend guards on first.
- */
-const SETTLED_STATUSES = [
-  'paid',
-  'in_progress',
-  'ready_for_review',
-  'completed',
-  'disputed',
-  'refunded',
-];
 
 const kr = (value?: number) =>
   typeof value === 'number' ? `${value.toLocaleString('nb-NO')} kr` : '—';
@@ -202,6 +183,8 @@ const SafePayCheckout: React.FC = () => {
   }
 
   const { order, calculation, startDeadline } = data;
+  // Vipps only when the server offers it (SAFEPAY_VIPPS_ENABLED): never name a method that is not there.
+  const withVipps = Array.isArray(data.paymentMethods) && data.paymentMethods.includes('vipps');
   const service = order.serviceId;
   const startDeadlineText = startDeadline
     ? startDeadline.testMinutes
@@ -251,19 +234,41 @@ const SafePayCheckout: React.FC = () => {
     return <Centered title="Ikke tilgang" body="Denne kontrakten tilhører andre parter." />;
   }
 
-  const isPaid = order.paymentStatus === 'paid' || SETTLED_STATUSES.includes(order.status);
+  // Hired without SafePay ("Velg uten SafePay"): nothing to pay here; the parties pay directly.
+  if (order.paymentMethod === 'direct') {
+    return (
+      <Centered
+        title="Avtalt uten SafePay"
+        body={`Dere avtaler og betaler direkte. ${DIRECT_PAYMENT_METHODS} ${DIRECT_PAYMENT_WARNING}`}
+      >
+        <button
+          onClick={() => navigate(`/job-applicants/${order.serviceId?._id ?? order.serviceId}`)}
+          className="mt-6 inline-flex h-11 w-full items-center justify-center rounded-full bg-[#2E6641] px-6 text-[0.9375rem] font-semibold text-white transition-colors hover:bg-[#255335]"
+        >
+          Gå til oppdraget
+        </button>
+      </Centered>
+    );
+  }
+
+  const isPaid = order.paymentStatus === 'paid' || isPaidOrder(order.status);
   // A cancelled order (e.g. the worker never started, refunded) is neither payable nor paid:
   // `cancelled` + `refunded` matched neither check above, so the page offered "Bekreft og
   // betal" on it. It shows why it ended and the refund instead, as the app does.
-  const isCancelled = order.status === 'cancelled';
-  const cancelReason = ['provider_stripe_connect_timeout', 'provider_no_start_deadline'].includes(
-    order.cancellationReason
-  )
-    ? 'Oppdragstakeren startet ikke oppdraget innen fristen.'
-    : order.cancellationReason || 'Oppdraget er kansellert.';
+  // A declined contract ended the same way: the server reserves a checkout only for
+  // awaiting_payment / pending / accepted, so "Bekreft og betal" on it always got a 409.
+  const isDeclined = order.status === 'declined';
+  const isCancelled = order.status === 'cancelled' || isDeclined;
+  const cancelReason = isDeclined
+    ? 'Avtalen ble avslått og kan ikke betales.'
+    : ['provider_stripe_connect_timeout', 'provider_no_start_deadline'].includes(
+          order.cancellationReason
+        )
+      ? 'Oppdragstakeren startet ikke oppdraget innen fristen.'
+      : order.cancellationReason || 'Oppdraget er kansellert.';
   const refundText =
     order.paymentStatus === 'refunded'
-      ? `Full refusjon (${kr(calculation.total)}) er bekreftet. Det kan ta 1–2 virkedager før pengene vises på kontoen din.`
+      ? `Full refusjon (${kr(nok(calculation, 'total'))}) er bekreftet. Det kan ta 1–2 virkedager før pengene vises på kontoen din.`
       : ['failed', 'manual_review'].includes(order.providerConnectTimeout?.status)
         ? 'Refusjonen kunne ikke bekreftes automatisk og følges opp manuelt.'
         : order.paymentStatus === 'paid' || order.providerConnectTimeout?.status
@@ -348,7 +353,7 @@ const SafePayCheckout: React.FC = () => {
             {contractDate && <Row label="Dato">{contractDate}</Row>}
             {contractDuration && <Row label="Estimert tid">{contractDuration}</Row>}
             <Row label="Oppdragsbeløp" strong>
-              {kr(calculation.basePrice)}
+              {kr(nok(calculation, 'basePrice'))}
             </Row>
             <Row label="Betalingsmetode">SafePay — holdes til godkjenning</Row>
             <Row label="Kontrakt-ID">
@@ -371,7 +376,7 @@ const SafePayCheckout: React.FC = () => {
             className="rounded-3xl border border-[#F1D9D5] bg-[#FBF0EE] p-5 sm:p-6"
           >
             <p className="text-[0.75rem] font-semibold uppercase tracking-[0.12em] text-[#B4453A]">
-              Kansellert
+              {isDeclined ? 'Avslått' : 'Kansellert'}
             </p>
             <p className="mt-2 text-[0.9375rem] font-semibold text-[#0B0B0B]">{cancelReason}</p>
             {refundText && (
@@ -394,26 +399,42 @@ const SafePayCheckout: React.FC = () => {
             </h2>
 
             <div className="mb-5">
-              <Row label="Oppdragsbeløp">{kr(calculation.basePrice)}</Row>
-              {/* The 3 % comes out of the provider's payout; only an order charged under the
-                  old rule (fee on top, kept in its checkout snapshot) still shows it here. */}
-              {calculation.total > calculation.basePrice && (
-                <Row label="SafePay-gebyr (3 %)">
-                  {kr(calculation.total - calculation.basePrice)}
-                </Row>
+              <Row label="Oppdragsbeløp">{kr(nok(calculation, 'basePrice'))}</Row>
+              {/* The customer pays the fee on top (from the server's checkout total): a percent
+                  with a floor, VAT included. Orders charged before 2026-11-24 paid the price only
+                  and had it taken from the payout (note below). */}
+              {nok(calculation, 'total') > nok(calculation, 'basePrice') && (
+                <>
+                  <Row label="SafePay-gebyr (inkl. mva)">
+                    {kr(nok(calculation, 'total') - nok(calculation, 'basePrice'))}
+                  </Row>
+                  {nok(calculation, 'feeVat') > 0 && (
+                    <p
+                      data-testid="safepay-fee-vat"
+                      className="-mt-1 text-right text-[0.75rem] text-[#63665F]"
+                    >
+                      herav mva{' '}
+                      {nok(calculation, 'feeVat').toLocaleString('nb-NO', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      kr
+                    </p>
+                  )}
+                </>
               )}
               <div className="flex items-baseline justify-between gap-4 pt-3">
                 <span className="text-[0.9375rem] font-semibold text-[#0B0B0B]">
                   {isPaid ? 'Betalt' : 'Totalt å betale nå'}
                 </span>
                 <span className="text-[1.25rem] font-bold tabular-nums tracking-[-0.03em] text-[#0B0B0B]">
-                  {kr(calculation.total)}
+                  {kr(nok(calculation, 'total'))}
                 </span>
               </div>
-              {calculation.total <= calculation.basePrice && (
+              {nok(calculation, 'total') <= nok(calculation, 'basePrice') && (
                 <p data-testid="safepay-fee-note" className="mt-2 text-[0.75rem] text-[#63665F]">
-                  Du betaler ikke noe ekstra. SafePay-gebyret på 3 % ({kr(calculation.fee)}) trekkes
-                  fra utbetalingen til {order.providerId?.name || 'oppdragstakeren'}.
+                  Du betaler ikke noe ekstra. SafePay-gebyret på 3 % ({kr(nok(calculation, 'fee'))})
+                  trekkes fra utbetalingen til {order.providerId?.name || 'oppdragstakeren'}.
                 </p>
               )}
             </div>
@@ -431,7 +452,16 @@ const SafePayCheckout: React.FC = () => {
                     <CreditCard size={16} strokeWidth={2} />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[0.875rem] font-semibold text-[#0B0B0B]">Kort</p>
+                    <p className="text-[0.875rem] font-semibold text-[#0B0B0B]">
+                      {withVipps ? 'Kort eller Vipps' : 'Kort'}
+                    </p>
+                    {/* Who needs what (Abdi's payments task 1): the customer needs no Stripe
+                        account. Cards only (no Vipps in SafePay); Apple Pay and Google Pay show
+                        in Stripe's checkout where they are switched on. */}
+                    <p data-testid="safepay-no-stripe" className="text-[0.8125rem] text-[#0B0B0B]">
+                      Du trenger ikke Stripe-konto. Betal med kort{withVipps ? ' eller Vipps' : ''},
+                      eller Apple Pay og Google Pay der det er tilgjengelig.
+                    </p>
                     <p className="text-[0.75rem] text-[#63665F]">
                       Du fullfører betalingen sikkert hos Stripe i neste steg.
                     </p>
@@ -442,15 +472,15 @@ const SafePayCheckout: React.FC = () => {
                   <Lock size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-[#2E6641]" />
                   <p className="text-[0.8125rem] leading-relaxed text-[#2E6641]">
                     <strong className="mb-0.5 block font-semibold">Pengene holdes av Jobblo</strong>
-                    {kr(calculation.total)} trekkes nå, men{' '}
+                    {kr(nok(calculation, 'total'))} trekkes nå, men{' '}
                     {order.providerId?.name || 'oppdragstakeren'} mottar{' '}
-                    {kr(calculation.providerNet)} først når du har godkjent jobben. Er du ikke
-                    fornøyd, kan du opprette en tvist.
+                    {kr(nok(calculation, 'providerNet'))} først når du har godkjent jobben. Er du
+                    ikke fornøyd, kan du opprette en tvist.
                     {startDeadlineText && (
                       <span data-testid="safepay-refund-promise" className="mt-2 block">
                         Starter ikke {order.providerId?.name || 'oppdragstakeren'} oppdraget innen{' '}
                         {startDeadlineText} etter betaling, kanselleres det automatisk og du får
-                        hele beløpet ({kr(calculation.total)}) refundert.
+                        hele beløpet ({kr(nok(calculation, 'total'))}) refundert.
                       </span>
                     )}
                   </p>
@@ -493,7 +523,7 @@ const SafePayCheckout: React.FC = () => {
                 ) : (
                   <>
                     <ShieldCheck size={16} strokeWidth={2.2} /> Bekreft og betal{' '}
-                    {kr(calculation.total)}
+                    {kr(nok(calculation, 'total'))}
                   </>
                 )}
               </button>
@@ -516,12 +546,6 @@ const SafePayCheckout: React.FC = () => {
               .
             </p>
           </section>
-        )}
-
-        {!isCancelled && order.paymentStatus === 'failed' && (
-          <p className="mt-4 flex items-center justify-center gap-2 text-[0.8125rem] font-medium text-[#B4453A]">
-            <AlertCircle size={14} /> Forrige betalingsforsøk mislyktes. Du kan prøve igjen over.
-          </p>
         )}
 
         <footer className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-[#E6E7E1] pt-6 text-[0.75rem] text-[#9B9E96]">

@@ -25,6 +25,7 @@ const STATUS_OPTIONS = [
   { label: 'Fullført', value: 'completed' },
   { label: 'Tvist', value: 'disputed' },
   { label: 'Avbrutt', value: 'cancelled' },
+  { label: 'Begrenset', value: 'restricted' },
 ];
 
 const REPORTED_OPTIONS = [
@@ -156,7 +157,8 @@ export default function AdminChatsPage() {
     {
       key: 'status',
       header: 'Chat-status',
-      render: (c) => <AdminStatusBadge status={c.status} />,
+      // Restriction is its own field; the stage underneath still reads in the detail.
+      render: (c) => <AdminStatusBadge status={c.restrictedAt ? 'restricted' : c.status} />,
     },
     {
       key: 'reportCount',

@@ -25,6 +25,7 @@ import {
   sendChatReportOfficialMessage,
   resolveChatReport,
   dismissChatReport,
+  createDisputeFromChatReport,
   reopenChatReport,
   updateChatReportPriority,
   CHAT_REPORT_OUTCOME_LABELS,
@@ -57,6 +58,7 @@ import { dateTime } from '@/lib/devFormat';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '../../utils/getErrorMessage';
 import { Priority, ReportStatus, ReportType } from './reportBadges';
+import { disputeStatusLabel } from '../../constants/disputes';
 
 const CLOSED = ['resolved', 'dismissed', 'closed'];
 
@@ -166,9 +168,22 @@ export default function AdminChatReportDetailPage() {
     staleTime: 30_000,
   });
 
+  // A decision reaches past the report (a dispute and frozen payout, a suspended user, a
+  // restricted chat), so the lists of those refresh too; they kept the old status.
   const inv = () => {
-    qc.invalidateQueries({ queryKey: ['admin-chat-report-detail', reportId] });
-    qc.invalidateQueries({ queryKey: ['admin-chat-reports'] });
+    for (const key of [
+      ['admin-chat-report-detail', reportId],
+      ['admin-chat-reports'],
+      ['admin', 'disputes'],
+      ['admin', 'safepay'],
+      ['admin', 'orders'],
+      ['admin', 'order-detail'],
+      ['admin', 'users'],
+      ['admin', 'user-overview'],
+      ['admin-chats'],
+      ['admin-chat-detail'],
+    ])
+      qc.invalidateQueries({ queryKey: key });
   };
   const fail = (fallback: string) => (e: unknown) => toast.error(getErrorMessage(e, fallback));
 
@@ -205,6 +220,14 @@ export default function AdminChatReportDetailPage() {
       inv();
     },
     onError: fail('Kunne ikke sende meldingen.'),
+  });
+  const disputeMut = useMutation({
+    mutationFn: () => createDisputeFromChatReport(reportId!),
+    onSuccess: () => {
+      toast.success('SafePay-tvist opprettet.');
+      inv();
+    },
+    onError: fail('Kunne ikke opprette tvist.'),
   });
   const decideMut = useMutation({
     mutationFn: () =>
@@ -629,6 +652,28 @@ export default function AdminChatReportDetailPage() {
                   </Link>
                 </li>
               )}
+              {/* Not from a closed report (the server refuses too). */}
+              {orderId && !r.disputeId && !isClosed && (
+                <li className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Tvist</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="report-open-dispute"
+                    disabled={disputeMut.isPending}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Åpne en SafePay-tvist på ordren for den som rapporterte? Utbetalingen fryses.'
+                        )
+                      )
+                        disputeMut.mutate();
+                    }}
+                  >
+                    Opprett SafePay-tvist
+                  </Button>
+                </li>
+              )}
               {r.disputeId && (
                 <li className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">Tvist</span>
@@ -636,7 +681,8 @@ export default function AdminChatReportDetailPage() {
                     to={`/dashboard/disputes/${r.disputeId._id}`}
                     className="text-primary hover:underline"
                   >
-                    <ReportStatus s={r.disputeId.status} />
+                    {/* A dispute status, not a report status (it went through the report map). */}
+                    {disputeStatusLabel(r.disputeId.status)}
                   </Link>
                 </li>
               )}
@@ -704,11 +750,14 @@ export default function AdminChatReportDetailPage() {
                     <SelectValue placeholder="Velg utfall" />
                   </SelectTrigger>
                   <SelectContent>
-                    {Object.entries(CHAT_REPORT_OUTCOME_LABELS).map(([v, l]) => (
-                      <SelectItem key={v} value={v}>
-                        {l}
-                      </SelectItem>
-                    ))}
+                    {/* 'user_restricted' stays a label for old reports; nothing could apply it. */}
+                    {Object.entries(CHAT_REPORT_OUTCOME_LABELS)
+                      .filter(([v]) => v !== 'user_restricted')
+                      .map(([v, l]) => (
+                        <SelectItem key={v} value={v}>
+                          {l}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>

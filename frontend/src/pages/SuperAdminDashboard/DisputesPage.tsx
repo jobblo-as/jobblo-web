@@ -9,6 +9,8 @@ import {
   useReopenDispute,
 } from '../../hooks/admin/safepay';
 import type { Dispute, DisputeStatus, DisputeOutcome } from '../../types/admin/safepay';
+import { canReopenDispute } from '../../types/admin/safepay';
+import { disputeReasonLabel } from '../../constants/disputes';
 import {
   AdminDataTable,
   AdminFilterSelect,
@@ -48,6 +50,7 @@ const STATUS_OPTIONS: { label: string; value: DisputeStatus }[] = [
   { label: 'Bevis innlevert', value: 'evidence_submitted' },
   { label: 'Løst', value: 'resolved' },
   { label: 'Lukket', value: 'closed' },
+  { label: 'Avbrutt', value: 'cancelled' },
 ];
 
 const PRIORITY_OPTIONS = [
@@ -169,7 +172,9 @@ export default function DisputesPage() {
       key: 'reason',
       header: 'Årsak',
       render: (d) => (
-        <span className="text-xs text-muted-foreground">{d.reasonCategory.replace(/_/g, ' ')}</span>
+        <span className="text-xs text-muted-foreground">
+          {disputeReasonLabel(d.reasonCategory)}
+        </span>
       ),
     },
     {
@@ -228,7 +233,8 @@ export default function DisputesPage() {
           'waiting_for_provider',
           'evidence_submitted',
         ].includes(d.status);
-        const isResolved = ['resolved', 'closed'].includes(d.status);
+        // As the server: closed (also cancelled) and no money moved by the resolution.
+        const canReopen = canReopenDispute(d);
         return (
           <div className="flex items-center gap-1.5">
             <Button variant="outline" size="xs" className="bg-card" asChild>
@@ -250,7 +256,7 @@ export default function DisputesPage() {
                 Løs
               </Button>
             )}
-            {isResolved && (
+            {canReopen && (
               <Button
                 variant="outline"
                 size="xs"
@@ -276,7 +282,7 @@ export default function DisputesPage() {
       {/* Summary */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         {summaryLoading
-          ? Array.from({ length: 6 }).map((_, i) => <AdminStatCardSkeleton key={i} />)
+          ? Array.from({ length: 8 }).map((_, i) => <AdminStatCardSkeleton key={i} />)
           : summary &&
             [
               { title: 'Åpne', value: summary.open, icon: <AlertTriangle size={16} /> },
@@ -294,6 +300,11 @@ export default function DisputesPage() {
                 title: 'Venter tilbyder',
                 value: summary.waiting_for_provider,
                 icon: <Clock size={16} />,
+              },
+              {
+                title: 'Bevis innlevert',
+                value: summary.evidence_submitted ?? 0,
+                icon: <Shield size={16} />,
               },
               { title: 'Ikke tildelt', value: summary.unassigned, icon: <Users size={16} /> },
               {
