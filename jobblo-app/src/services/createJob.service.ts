@@ -24,6 +24,8 @@ export interface CreateJobFormValues {
   customerType: '' | 'private' | 'business';
   maxApplicants: string;
   urgent: boolean;
+  /** "Betal trygt med SafePay": on by default; the final choice is made when hiring. */
+  safePayPreferred: boolean;
   address: string;
   /** 4-digit postnummer; '' when unknown. */
   postalCode: string;
@@ -61,6 +63,7 @@ export function emptyJobValues(): CreateJobFormValues {
     customerType: '',
     maxApplicants: '0',
     urgent: false,
+    safePayPreferred: true,
     address: '',
     postalCode: '',
     city: '',
@@ -119,6 +122,7 @@ export function buildJobFormData(
     append('hourlyRate', values.hourlyRate.trim());
   append('paymentType', values.paymentType);
   append('urgent', String(values.urgent));
+  append('safePayPreferred', String(values.safePayPreferred !== false));
   if (values.urgentPurchaseId) append('urgentPurchaseId', values.urgentPurchaseId);
   if (values.jobType) append('jobType', values.jobType);
   append('maxApplicants', values.maxApplicants.trim() || '0');

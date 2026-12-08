@@ -55,7 +55,7 @@ const tabs: TabConfig[] = [
     statuses: ['awaiting_payment'],
   },
   { id: 'paid', label: 'Betalt – venter på start', statuses: ['paid'] },
-  { id: 'in_progress', label: 'Pågående', statuses: ['in_progress', 'ready_for_review'] },
+  { id: 'in_progress', label: 'Pågående', statuses: ['in_progress'] },
   {
     id: 'waiting_for_approval',
     label: 'Venter på godkjenning',
@@ -125,12 +125,16 @@ export default function MineAnnonser() {
   /** A completed job's card opens its order, which is where the receipt and review are. */
   const openListing = (job: Service) => {
     if (job.status === 'completed') {
-      const matchingOrder = orders.find((o: { serviceId?: unknown; _id: string }) => {
+      // The completed order, not just the first for the job (an earlier cancelled award
+      // opened as "Fullført").
+      const forJob = orders.filter((o: { serviceId?: unknown; _id: string }) => {
         const raw = o.serviceId as { _id?: string } | string | null | undefined;
         const orderServiceId =
           raw && typeof raw === 'object' ? (raw._id ?? '') : raw ? String(raw) : '';
         return String(orderServiceId) === String(job._id);
       });
+      const matchingOrder =
+        forJob.find((o: { status?: string }) => o.status === 'completed') ?? forJob[0];
 
       navigate(
         matchingOrder

@@ -73,7 +73,7 @@ describe('favourites and lists only hold public listings (or your own)', () => {
     const r = res();
     await favoriteController.getFavorites({ userId: ME, query: {} }, r);
     expect(fq.args.populate[0].match).toEqual({
-      $or: [{ status: { $in: ['open', 'active'] } }, { userId: ME }],
+      $or: [{ status: { $in: ['open'] } }, { userId: ME }],
     });
     expect(r.json.mock.calls[0][0].data).toEqual([{ service: { _id: SID } }]);
 
@@ -85,7 +85,7 @@ describe('favourites and lists only hold public listings (or your own)', () => {
     const oq = q(null);
     List.findOne.mockReturnValue(oq);
     await listController.getListById({ userId: ME, params: { listId: LID } }, res());
-    expect(oq.args.populate[0].match.$or[0]).toEqual({ status: { $in: ['open', 'active'] } });
+    expect(oq.args.populate[0].match.$or[0]).toEqual({ status: { $in: ['open'] } });
   });
 });
 

@@ -74,3 +74,76 @@ export const photosForArea = <T extends { area: string }>(photos: T[], area: str
     0,
     MAX_JOB_PHOTOS
   );
+
+const DESCRIPTION_MAX = 5000; // JOB_LIMITS.DESCRIPTION_MAX
+const TITLE_MAX = 70; // the job form's title field
+
+/**
+ * "Legg ut og få tilbud" (spec section 6): the whole plan as ONE renovation project, a quote
+ * request ("Anbud") in Oppussing, so a business can offer on all of it. The description
+ * carries what the spec's project shows: areas with scope and quality, the home's facts, the
+ * budget and Jobblo's estimate. The expected budget is the user's budget, else the low end
+ * of the estimate. `toJobDrafts` above stays as the "one job per area" alternative.
+ */
+export function toProjectDraft(
+  estimate: Estimate,
+  home: { yearBuilt?: string; homeType?: string; notes?: HomeFacts['standardNotes'] } = {}
+): RenovationJobDraft {
+  const labels = estimate.areas.map((line) => line.label.toLowerCase());
+  const named =
+    labels.length > 1
+      ? `${labels.slice(0, -1).join(', ')} og ${labels[labels.length - 1]}`
+      : labels[0];
+  // The job form allows 70 characters: a long list of areas becomes a count instead.
+  const full = `Oppussing: ${named}`;
+  const title =
+    full.length <= TITLE_MAX
+      ? full
+      : labels.length >= 6
+        ? 'Oppussing av hele boligen'
+        : `Oppussing: ${labels.length} områder`;
+
+  const { sizeM2, rooms, bathrooms } = estimate.facts;
+  const facts = [
+    home.homeType ? home.homeType.charAt(0).toUpperCase() + home.homeType.slice(1) : '',
+    `${sizeM2} m²`,
+    `${rooms} rom`,
+    `${bathrooms} bad`,
+    home.yearBuilt ? `bygget ${home.yearBuilt}` : '',
+  ].filter(Boolean);
+
+  const areaLines = estimate.areas.map((line) => {
+    const scope = line.scope === 'full' ? 'total' : 'overflate';
+    const certified = line.certified.length ? ` Krever ${line.certified.join(', ')}.` : '';
+    const notes = (home.notes ?? []).filter((n) => n.area === line.key).map((n) => n.text);
+    return (
+      `- ${line.label}: ${scope}, ${QUALITY_NO[line.quality]} kvalitet ` +
+      `(anslag ${kr(line.low)}–${kr(line.high)} kr).${certified}` +
+      (notes.length ? ` I dag: ${notes.join('; ')}.` : '')
+    );
+  });
+
+  const budget = estimate.budget?.amount;
+  const [wLow, wHigh] = estimate.total.weeks;
+  const description = [
+    'Jeg planlegger et oppussingsprosjekt og ønsker tilbud på hele jobben.',
+    `Boligen: ${facts.join(', ')}.`,
+    `Dette skal gjøres:\n${areaLines.join('\n')}`,
+    budget ? `Mitt budsjett: ${kr(budget)} kr.` : '',
+    `Anslag fra Jobblos oppussingskalkulator: ${kr(estimate.total.low)}–${kr(estimate.total.high)} kr ` +
+      `totalt, ca. ${wLow}–${wHigh} uker. ${estimate.disclaimer}`,
+    'Skriv gjerne i tilbudet hva som er inkludert, når dere kan starte og hvor lenge det tar.',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, DESCRIPTION_MAX);
+
+  return {
+    title,
+    description,
+    categories: CATEGORY,
+    paymentType: 'Anbud',
+    price: String(Math.min(PRICE_MAX, budget ?? estimate.total.low)),
+    currentStep: 1,
+  };
+}

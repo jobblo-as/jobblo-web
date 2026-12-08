@@ -17,7 +17,7 @@ const GlobalConfig = require('../models/GlobalConfig');
 const {
   parseBool,
   isTestMode,
-  getStripeWebhookSecret,
+  getStripeConfiguration,
   getStripeModeReport,
   getStripe,
   STRIPE_API_VERSION,
@@ -86,14 +86,14 @@ describe('webhook secret selection', () => {
     process.env.STRIPE_WEBHOOK_SECRET = 'whsec_LIVE';
     // STRIPE_TEST_WEBHOOK_SECRET deliberately unset.
 
-    expect(await getStripeWebhookSecret()).toBeNull();
+    expect((await getStripeConfiguration()).webhookSecret).toBeNull();
   });
 
   it('never verifies a live event with the test secret', async () => {
     GlobalConfig.findOne.mockResolvedValue({ value: false });
     process.env.STRIPE_TEST_WEBHOOK_SECRET = 'whsec_TEST';
 
-    expect(await getStripeWebhookSecret()).toBeNull();
+    expect((await getStripeConfiguration()).webhookSecret).toBeNull();
   });
 
   it('returns each mode its own secret', async () => {
@@ -101,10 +101,10 @@ describe('webhook secret selection', () => {
     process.env.STRIPE_TEST_WEBHOOK_SECRET = 'whsec_TEST';
 
     GlobalConfig.findOne.mockResolvedValue({ value: true });
-    expect(await getStripeWebhookSecret()).toBe('whsec_TEST');
+    expect((await getStripeConfiguration()).webhookSecret).toBe('whsec_TEST');
 
     GlobalConfig.findOne.mockResolvedValue({ value: false });
-    expect(await getStripeWebhookSecret()).toBe('whsec_LIVE');
+    expect((await getStripeConfiguration()).webhookSecret).toBe('whsec_LIVE');
   });
 });
 

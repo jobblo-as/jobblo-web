@@ -100,6 +100,8 @@ exports.getMyApplications = async (req, res) => {
         return {
           _id: jobReq._id,
           status: jobReq.status,
+          // `declined` + withdrawnAt is the applicant's own withdrawal, not a refusal.
+          withdrawnAt: jobReq.withdrawnAt || null,
           message: jobReq.message || '',
           appliedAt: jobReq.createdAt,
           service: jobReq.serviceId
@@ -203,10 +205,18 @@ exports.withdrawApplication = async (req, res) => {
     // left the owner's applicant list one row shorter with no explanation. Keeping the
     // row preserves the history; the partial unique index only covers `pending`, so the
     // applicant can still re-apply later.
-    jobRequest.status = 'declined';
-    jobRequest.archived = true;
-    jobRequest.withdrawnAt = new Date();
-    await jobRequest.save();
+    // Compare-and-swap out of `pending`: an award that accepted the request since the read
+    // above wins, and the applicant is told rather than declining a live contract.
+    const withdrawn = await JobRequest.findOneAndUpdate(
+      { _id: jobRequest._id, status: 'pending' },
+      { $set: { status: 'declined', archived: true, withdrawnAt: new Date() } }
+    );
+    if (!withdrawn) {
+      return res.status(409).json({
+        error: 'Søknaden er endret i mellomtiden (kanskje du ble valgt). Last siden på nytt.',
+        code: 'application_changed',
+      });
+    }
 
     // The owner was never told. Their applicant list simply lost a row.
     if (service?.userId) {

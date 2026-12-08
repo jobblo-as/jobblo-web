@@ -47,6 +47,9 @@ export const useNotifications = (type?: string) => {
  *      `['dispute', id]` and `['order-reviews', id]`.
  *
  * Both lists now come from `./orderEvents`, which mirrors `backend/constants/orderEvents.js`.
+ * The list keys drifted the same way afterwards (`['orders']`, `['myApplicants']`,
+ * `['services']` again; 2026-12-02), so they are now one exported list that
+ * `orderQueryKeys.check.mjs` checks against the queries that really exist.
  *
  * Invalidation is scoped to the order in the payload wherever one is present, so a
  * dispute update on order A does not refetch order B. Only when a payload arrives
@@ -54,6 +57,28 @@ export const useNotifications = (type?: string) => {
  * never clears the cache — `queryClient.clear()` here would drop the user's profile,
  * chat list and everything else along with it.
  */
+/** Lists that can change shape on any order lifecycle event, whichever order it was. */
+export const ORDER_LIST_QUERY_KEYS = [
+  ['applicants'], // Mine søkere for one job
+  ['applicants-overview'], // Mine søkere overview
+  ['my-applications-overview'], // Mine søknader (provider)
+  ['my-orders'], // Mine annonser: orders per listing
+  ['my-services'], // Mine annonser: listing status
+  ['jobRequests'], // job page: my application
+  ['safePayHistory'], // profile: SafePay history
+  ['chats'], // chat list: contract status
+] as const;
+
+/** Screens for one order, keyed `[prefix, orderId, ...]`. */
+export const ORDER_SCREEN_QUERY_PREFIXES = [
+  'safepay-checkout',
+  'provider-order',
+  'dispute',
+  'order-reviews',
+  'contract-view',
+  'completed-job',
+] as const;
+
 export const useOrderApprovalSocket = (userId: string | undefined) => {
   const queryClient = useQueryClient();
 
@@ -64,15 +89,14 @@ export const useOrderApprovalSocket = (userId: string | undefined) => {
 
     /** Lists that can change shape on any lifecycle event, regardless of which order. */
     const invalidateLists = () => {
-      for (const key of [['orders'], ['order'], ['myApplicants'], ['jobRequests'], ['services']]) {
-        queryClient.invalidateQueries({ queryKey: key });
+      for (const key of ORDER_LIST_QUERY_KEYS) {
+        queryClient.invalidateQueries({ queryKey: [...key] });
       }
     };
 
     /** The per-order screens. Scoped when we know the id, broad only when we do not. */
     const invalidateOrder = (orderId?: string) => {
-      const perOrder = ['safepay-checkout', 'provider-order', 'dispute', 'order-reviews'];
-      for (const prefix of perOrder) {
+      for (const prefix of ORDER_SCREEN_QUERY_PREFIXES) {
         queryClient.invalidateQueries({
           queryKey: orderId ? [prefix, orderId] : [prefix],
         });

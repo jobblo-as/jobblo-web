@@ -9,11 +9,18 @@ export const listJobDrafts = async (): Promise<JobDraftSummary[]> =>
 export const getJobDraft = async <T>(id: string): Promise<T> =>
   (await mainLink.get(`/api/job-drafts/${encodeURIComponent(id)}`)).data.draft.data;
 
-/** Creates when `id` is null; returns the draft's id. */
-export const saveJobDraft = async (id: string | null, data: object): Promise<string> =>
+/**
+ * Creates when `id` is null; returns the draft's id. `renovation` (the planner's plan) is only
+ * sent on create: the server keeps it on the draft and puts it on the published job.
+ */
+export const saveJobDraft = async (
+  id: string | null,
+  data: object,
+  renovation?: object
+): Promise<string> =>
   id
     ? (await mainLink.put(`/api/job-drafts/${encodeURIComponent(id)}`, { data })).data.draft._id
-    : (await mainLink.post('/api/job-drafts', { data })).data.draft._id;
+    : (await mainLink.post('/api/job-drafts', { data, renovation })).data.draft._id;
 
 /** One photo for the draft, stored on the server; returns its URL. */
 export const uploadJobDraftImage = async (id: string, file: File): Promise<string> => {

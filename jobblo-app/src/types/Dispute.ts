@@ -57,8 +57,15 @@ export const DISPUTE_ELIGIBLE_ORDER_STATUSES: readonly string[] = [
   'completed',
 ];
 
-export function isDisputeEligibleOrderStatus(status?: string | null): boolean {
-  return !!status && DISPUTE_ELIGIBLE_ORDER_STATUSES.includes(status);
+/**
+ * Can a dispute be opened on this order? Never on a direct hire: Jobblo holds no money there and
+ * the server refuses («Tvist kan bare åpnes for oppdrag betalt med SafePay»).
+ */
+export function isDisputeEligibleOrderStatus(
+  status?: string | null,
+  paymentMethod?: string | null
+): boolean {
+  return paymentMethod !== 'direct' && !!status && DISPUTE_ELIGIBLE_ORDER_STATUSES.includes(status);
 }
 
 export const DISPUTE_TITLE_MAX_LENGTH = 200;
@@ -97,6 +104,9 @@ export interface DisputeResolution {
   resolvedAt?: string;
 }
 
+export type DisputeAgreementOutcome =
+  'release_to_provider' | 'full_refund_to_customer' | 'split_payment';
+
 export interface Dispute {
   _id: string;
   orderId: string | { _id: string; customerId?: string; providerId?: string };
@@ -105,6 +115,17 @@ export interface Dispute {
   description: string;
   status: DisputeStatus;
   openedByRole?: 'customer' | 'provider';
+  openedBy?: string;
+  /** The job price (sent with the dispute), for a split the parties agree on themselves. */
+  jobPrice?: number | null;
+  /** The parties' own proposal (client rule 2026-12-07). */
+  agreement?: {
+    status: 'proposed' | 'accepted' | 'declined';
+    outcome: DisputeAgreementOutcome;
+    providerAmount?: number;
+    customerAmount?: number;
+    proposedByRole: 'customer' | 'provider';
+  } | null;
   priority?: 'low' | 'medium' | 'high' | 'critical';
   messages?: DisputeMessage[];
   resolution?: DisputeResolution | null;

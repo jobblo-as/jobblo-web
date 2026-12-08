@@ -30,10 +30,20 @@ export const createSafePayContract = async (data: {
   serviceId: string;
   applicantId: string;
   requestId: string;
+  /** "Velg uten SafePay": hire without SafePay; the parties pay each other directly. */
+  direct?: boolean;
 }) => {
   const res = await mainLink.post('/api/safepay/create-contract', data);
-  return res.data;
+  return res.data as { orderId: string; paymentMethod?: 'safepay' | 'direct' };
 };
+
+/** A hire without SafePay: the customer marks it done. */
+export const completeDirectOrder = async (orderId: string) =>
+  (await mainLink.post(`/api/safepay/orders/${orderId}/complete-direct`)).data;
+
+/** A hire without SafePay: either side calls it off; the job opens again. */
+export const cancelDirectOrder = async (orderId: string) =>
+  (await mainLink.post(`/api/safepay/orders/${orderId}/cancel-direct`)).data;
 
 export const toggleApplicantFavorite = async (requestId: string) => {
   const res = await mainLink.patch(`/api/applicants/${requestId}/favorite`);

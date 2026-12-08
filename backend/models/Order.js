@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { dualWriteMinor } = require('../utils/minorUnits');
 const orderSchema = new mongoose.Schema(
   {
     chatId: {
@@ -67,6 +68,9 @@ const orderSchema = new mongoose.Schema(
     lastMessageAt: Date,
 
     // Betaling
+    // 'direct': hired without SafePay ("Velg uten SafePay"). Jobblo moves no money for it:
+    // no checkout, no payout, no SafePay dispute. 'safepay' for every other order.
+    paymentMethod: { type: String, enum: ['safepay', 'direct'], default: 'safepay' },
     paymentStatus: {
       type: String,
       enum: ['unpaid', 'pending', 'paid', 'partially_refunded', 'refunded'],
@@ -84,6 +88,20 @@ const orderSchema = new mongoose.Schema(
     checkoutSessionCreatedAt: Date,
     checkoutAttemptId: String,
     checkoutAmountMinor: Number,
+    // SafePay fee percent this order is charged under, fixed at checkout (admin setting).
+    safePayFeePercent: { type: Number, min: 0, max: 100 },
+    // The fee's floor in kroner, fixed at checkout with the percent. Missing on orders checked
+    // out before the floor existed: they were charged without one (utils/safePayAmounts).
+    safePayFeeMinNok: { type: Number, min: 0 },
+    // Where the money sits, fixed at checkout (services/safepay/directCharges.js). Missing means
+    // 'platform': charged on Jobblo's account and paid out with a transfer. 'direct': charged on
+    // the provider's own account (chargeAccountId), Jobblo's fee taken as an application fee,
+    // paid out with a payout from that account.
+    chargeModel: { type: String, enum: ['platform', 'direct'] },
+    chargeAccountId: { type: String, trim: true },
+    // Øre twins of agreedPrice / price (written by the model, see the plugin below).
+    agreedPriceMinor: { type: Number, min: 0 },
+    priceMinor: { type: Number, min: 0 },
     checkoutCurrency: String,
     checkoutMode: String,
     checkoutCustomerId: String,
@@ -109,6 +127,8 @@ const orderSchema = new mongoose.Schema(
         ],
       },
       operationKey: String,
+      // Admin-authorized refund retries after Stripe failed one; each gets its own key.
+      refundAttempt: { type: Number, default: 0 },
       stripeRefundId: String,
       originalPaymentAmountMinor: Number,
       refundAmountMinor: Number,
@@ -129,6 +149,9 @@ const orderSchema = new mongoose.Schema(
     startedAt: Date,
     readyForReviewAt: Date,
     completedAt: Date,
+    // A direct hire (paymentMethod 'direct'): when the customer marked it paid and done. Their
+    // word only; Jobblo moved no money (payments spec section 3).
+    directPaidAt: Date,
     completionNote: String,
 
     // Set once, by the scheduler, when the customer has been told the review window
@@ -136,6 +159,11 @@ const orderSchema = new mongoose.Schema(
     // sending a second warning. `readyForReviewAt` was already recorded but nothing
     // ever read it — this is what makes the auto-release window observable.
     autoReleaseWarnedAt: { type: Date, default: null },
+    // When this order is paid out if the customer does not answer, fixed when it went into
+    // review (services/safepay/autoRelease). Missing on orders from before: the old 14 days.
+    autoReleaseAt: { type: Date, default: null },
+    // The super admins were told this case's money is still held after 80 days (caseDeadlines).
+    longOpenAlertedAt: { type: Date, default: null },
     // Last time a scheduler sweep (auto-release, abandoned cleanup) looked at this order.
     // Sweeps take the least-recently-tried first, so orders skipped every run rotate out.
     lastAutoAttemptAt: { type: Date, default: null },
@@ -200,5 +228,13 @@ orderSchema.index({ status: 1, paymentStatus: 1, providerConnectDeadlineAt: 1 })
 orderSchema.index({ serviceId: 1, status: 1 });
 orderSchema.index({ customerId: 1, createdAt: -1 });
 orderSchema.index({ providerId: 1, createdAt: -1 });
+
+// Øre twins of the kroner amounts, kept in step by the model (utils/minorUnits.js).
+orderSchema.plugin(dualWriteMinor, {
+  pairs: [
+    ['agreedPrice', 'agreedPriceMinor'],
+    ['price', 'priceMinor'],
+  ],
+});
 
 module.exports = mongoose.model('Order', orderSchema);

@@ -18,12 +18,7 @@
 import { LIGHT } from './tokens';
 
 // ── Colour ───────────────────────────────────────────────────────────────────
-export const INK = LIGHT.ink;
-export const INK_MUTED = LIGHT.inkMuted;
-export const INK_FAINT = LIGHT.inkFaint;
 export const GREEN = LIGHT.brand;
-export const GREEN_DARK = LIGHT.brandHover;
-export const LEAF = LIGHT.leaf;
 /**
  * The stem green taken down to near-black — the darkest surface on the site.
  *
@@ -32,18 +27,10 @@ export const LEAF = LIGHT.leaf;
  * on a Jobblo screen is neutral. This is the same hue and saturation as GREEN (141°, 38 %)
  * pulled to 11 % lightness, so it belongs to the logo rather than sitting beside it, and
  * it is dark enough to keep every foreground token well clear of AA — #EFF0EA lands at
- * 13.3:1, GREEN_ON_INK at 7.4:1 and INK_FAINT at 5.6:1.
+ * 13.3:1, the lifted stem green (brandOnDeep) at 7.4:1 and the faint ink at 5.6:1.
  */
 export const GREEN_DEEP = LIGHT.brandDeep;
-
-/** The stem green lifted for legibility on the GREEN_DEEP section. */
-export const GREEN_ON_INK = LIGHT.brandOnDeep;
-/** The stem green at 12 % — the tint behind icon plates and SafePay badges. */
-export const GREEN_MIST = LIGHT.tint;
 export const LINE = LIGHT.line;
-export const SURFACE = LIGHT.surfaceAlt;
-export const PANEL = LIGHT.surface2;
-export const PAGE = LIGHT.page;
 
 // ── Layout ───────────────────────────────────────────────────────────────────
 /**

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { dualWriteMinor } = require('../utils/minorUnits');
 
 const TransactionSchema = new mongoose.Schema(
   {
@@ -47,6 +48,8 @@ const TransactionSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    // Øre twin (utils/minorUnits.js), written by the model.
+    amountMinor: Number,
     currency: {
       type: String,
       default: 'nok',
@@ -81,5 +84,7 @@ const TransactionSchema = new mongoose.Schema(
 );
 
 TransactionSchema.index({ userId: 1, serviceId: 1, type: 1, status: 1, consumedAt: 1 });
+
+TransactionSchema.plugin(dualWriteMinor, { pairs: [['amount', 'amountMinor']] });
 
 module.exports = mongoose.model('Transaction', TransactionSchema);

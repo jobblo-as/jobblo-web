@@ -169,7 +169,7 @@ export function AddressSearchField({
         <View className="overflow-hidden rounded-lg border border-line bg-surface">
           {showSaved ? (
             <View className="bg-surface-2">
-              <Text className="px-3 pt-2.5 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted">
+              <Text className="px-3 pt-2.5 text-[0.8125rem] font-semibold uppercase tracking-wide text-muted">
                 Mine adresser
               </Text>
               <Pressable

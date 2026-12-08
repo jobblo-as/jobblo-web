@@ -84,6 +84,10 @@ export default function ForgotPasswordScreen() {
     setServerError('');
     sendOtpMutation.mutate(email.trim().toLowerCase(), {
       onSuccess: () => {
+        // A code for a new address: the digits typed for the old one auto-submitted.
+        setOtp(Array(6).fill(''));
+        setOtpError('');
+        lastSubmittedOtpRef.current = null;
         setStep('otp');
       },
     });
@@ -131,6 +135,8 @@ export default function ForgotPasswordScreen() {
         lastSubmittedOtpRef.current = null;
         setStep('otp');
       },
+      // The error banner lives on the e-mail step; here it showed nothing.
+      onError: () => setOtpError('Kunne ikke sende en ny kode. Prøv igjen om litt.'),
     });
   };
 

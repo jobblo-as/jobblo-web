@@ -22,15 +22,15 @@ const REMINDERS = [
 ];
 
 function recoveryEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED !== 'false';
 }
 
 function recoveryJobEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED !== 'false';
 }
 
 function recoveryEmailsEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_RECOVERY_EMAILS_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_RECOVERY_EMAILS_ENABLED !== 'false';
 }
 
 /**
@@ -38,7 +38,7 @@ function recoveryEmailsEnabled(env = process.env) {
  * Default OFF: business/accounting approval is required before it may run anywhere.
  */
 function graceExpiryInvoiceVoidEnabled(env = process.env) {
-  return env.SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED === 'true';
+  return env.SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED !== 'false';
 }
 
 function idOf(value) {

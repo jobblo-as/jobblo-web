@@ -50,8 +50,6 @@ export default function LeggUtOppdrag() {
   const userId = user._id;
 
   const handleFormSubmit = async (formData: FormData) => {
-    console.log('Sending job data (FormData)');
-
     try {
       const response = await saveMutation.mutateAsync(formData);
 
@@ -70,8 +68,12 @@ export default function LeggUtOppdrag() {
             duration: 8000,
           }
         );
-      // A job published with Hast opens on its own page, with the «Haster» mark showing.
-      navigate(response.data.urgent && response.data._id ? `/jobs/${response.data._id}` : '/');
+      // A job published with Hast or a promotion opens on its own page, with its mark showing.
+      navigate(
+        (response.data.urgent || response.data.promoted) && response.data._id
+          ? `/jobs/${response.data._id}`
+          : '/'
+      );
     } catch (error) {
       // Re-thrown on purpose: useCreateJobForm only preserves the IndexedDB
       // draft if this promise rejects. Swallowing the error here made every
@@ -100,6 +102,9 @@ export default function LeggUtOppdrag() {
         longitude: coordinates?.[0],
         categories: job.categories,
         urgent: job.urgent,
+        promoted:
+          !!job.promoted && (!job.promotedUntil || new Date(job.promotedUntil) > new Date()),
+        safePayPreferred: (job as { safePayPreferred?: boolean }).safePayPreferred,
         equipment: job.equipment,
         fromDate: job.fromDate,
         toDate: job.toDate,
@@ -164,6 +169,7 @@ export default function LeggUtOppdrag() {
         userId={userId}
         initialData={initialData}
         isEditMode={isEditMode}
+        jobId={id}
       />
     </div>
   );

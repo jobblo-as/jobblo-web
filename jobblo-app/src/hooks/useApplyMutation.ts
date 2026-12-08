@@ -20,11 +20,10 @@ export function useApplyMutation(options?: UseApplyMutationOptions) {
     mutationFn: (payload: CreateJobRequestPayload) => applyToJob(payload),
     onSuccess: (data) => {
       // Invalidate job requests list to refetch
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.applications.all,
-      });
-      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications.root });
       queryClient.invalidateQueries({ queryKey: queryKeys.subscription.current });
+      // An application uses a contact: "Kontakter denne perioden" stayed at the old count.
+      queryClient.invalidateQueries({ queryKey: queryKeys.subscription.entitlementsRoot });
 
       // Invalidate the specific job's detail query so the button state updates
       if (typeof data.serviceId === 'object' && data.serviceId._id) {

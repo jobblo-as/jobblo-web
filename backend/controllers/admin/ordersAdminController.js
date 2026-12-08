@@ -37,11 +37,13 @@ const getOrders = asyncHandler(async (req, res) => {
       'cancelled',
       'awaiting_payment',
       'paid',
+      'ready_for_review',
+      'disputed',
     ];
     if (valid.includes(req.query.status)) query.status = req.query.status;
   }
   if (req.query.paymentStatus) {
-    const valid = ['unpaid', 'pending', 'paid', 'refunded'];
+    const valid = ['unpaid', 'pending', 'paid', 'partially_refunded', 'refunded'];
     if (valid.includes(req.query.paymentStatus)) query.paymentStatus = req.query.paymentStatus;
   }
 

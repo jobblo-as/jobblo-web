@@ -28,6 +28,9 @@ const subscriptionBillingOperationV2Schema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     subscriptionId: { type: mongoose.Schema.Types.ObjectId, ref: 'SubscriptionV2' },
     targetPlanId: { type: mongoose.Schema.Types.ObjectId, ref: 'SubscriptionPlan' },
+    // When the buyer ticked «starts immediately» (angrerett) at checkout. Missing for app
+    // builds released before the checkbox, which do not send it.
+    immediateStartConsentAt: Date,
     stripePriceId: String,
     stripeCustomerId: String,
     stripeCheckoutSessionId: String,

@@ -49,6 +49,8 @@ function subscriptionSnapshot(subscription) {
   return { item, start, end };
 }
 
+const TERMINAL_LOCAL_STATUSES = ['canceled', 'expired'];
+
 function localStatus(subscription) {
   switch (subscription.status) {
     case 'active':
@@ -463,7 +465,13 @@ async function updateSubscriptionState({
     updates.paymentRecoveryStatus = 'recovered';
     updates.firstPaymentFailureAt = null;
   }
-  await SubscriptionModel.updateOne({ _id: record._id }, { $set: updates });
+  // `canceled` and `expired` are final at Stripe (that subscription id never comes back).
+  // Two events processed at once could each read Stripe and the older read land last,
+  // writing `active` over `canceled`; the filter keeps a finished record finished.
+  await SubscriptionModel.updateOne(
+    { _id: record._id, status: { $nin: TERMINAL_LOCAL_STATUSES } },
+    { $set: updates }
+  );
 
   if (invoice?.status === 'paid') {
     const plan = await PlanModel.findById(record.planId).lean();
@@ -1007,6 +1015,18 @@ async function processSubscriptionScheduleEvent(event, mode, stripe, deps) {
   return { handled: 'subscription_schedule_state_ignored' };
 }
 
+/** The in-app + push notice for a failed renewal. 'alert' is always pushed (an account notice). */
+function paymentFailedNotice(userId) {
+  return {
+    userId,
+    type: 'alert',
+    title: 'Betalingen for abonnementet feilet',
+    content:
+      'Vi fikk ikke trukket betalingen for abonnementet ditt. Oppdater betalingsmåten for å beholde fordelene dine.',
+    data: { type: 'subscription_payment_failed' },
+  };
+}
+
 async function processVerifiedEvent(event, mode, stripe, overrides = {}) {
   const deps = {
     EventModel: SubscriptionWebhookEventV2,
@@ -1015,6 +1035,7 @@ async function processVerifiedEvent(event, mode, stripe, overrides = {}) {
     OperationModel: SubscriptionBillingOperationV2,
     UsageModel: SubscriptionUsagePeriod,
     RecoveryEmailModel: require('../../models/SubscriptionRecoveryEmailV2'),
+    notify: (input) => require('../notifications').notify(input),
     ...overrides,
   };
   const claim = await claimEvent(event, mode, deps.EventModel);
@@ -1520,7 +1541,7 @@ async function processVerifiedEvent(event, mode, stripe, overrides = {}) {
             });
           }
           if (paymentFailed) {
-            await deps.OperationModel.findOneAndUpdate(
+            const failure = await deps.OperationModel.findOneAndUpdate(
               { stripeMode: mode, operationId: `invoice:${invoice.id}` },
               {
                 $setOnInsert: {
@@ -1541,6 +1562,10 @@ async function processVerifiedEvent(event, mode, stripe, overrides = {}) {
               },
               { upsert: true, new: true }
             );
+            // Tell the user once per failed invoice (in-app, socket and push), on the first
+            // failure event only: Stripe sends one per retry, and a replayed event finds
+            // attempts above 1. notify() never throws; the push itself goes through the queue.
+            if (failure?.attempts === 1) await deps.notify(paymentFailedNotice(existing.userId));
           }
         }
       }

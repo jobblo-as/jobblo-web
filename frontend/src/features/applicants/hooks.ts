@@ -47,8 +47,14 @@ export const useCreateSafePayContractMutation = () => {
   return useMutation({
     mutationFn: createSafePayContract,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      // ['orders'] matched no query: the hire shows on these lists.
+      queryClient.invalidateQueries({ queryKey: ['applicants'] });
+      queryClient.invalidateQueries({ queryKey: ['applicants-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['my-orders'] });
       queryClient.invalidateQueries({ queryKey: ['jobRequests'] });
+      // The listing's status moves too (awaiting_payment / accepted): MineAnnonser and the job page.
+      queryClient.invalidateQueries({ queryKey: ['my-services'] });
+      queryClient.invalidateQueries({ queryKey: ['jobDetail'] });
     },
   });
 };

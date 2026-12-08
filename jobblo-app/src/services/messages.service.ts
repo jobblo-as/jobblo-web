@@ -27,6 +27,7 @@ export interface MessageConversation {
         _id: string;
         status?: string;
         paymentStatus?: string;
+        paymentMethod?: 'safepay' | 'direct';
       }
     | string
     | null;
@@ -40,6 +41,8 @@ export interface MessageConversation {
   lastMessage?: string;
   updatedAt?: string;
   status?: string;
+  /** Set when an admin restricted the chat (its own field, the stage cannot lift it). */
+  restrictedAt?: string | null;
   agreedPrice?: number | null;
 }
 

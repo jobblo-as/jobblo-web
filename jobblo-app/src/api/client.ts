@@ -215,10 +215,18 @@ async function handleAuthFailure() {
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retriedAfterRefresh?: boolean };
 
-// Vedlikeholdsmodus (backend services/maintenance.js): say why, at most once a minute per area.
+// Vedlikeholdsmodus (backend services/maintenance.js). The 503 refreshes the status at once, so
+// the full-screen overlay (site) or the area's notice shows now instead of at the next 60 s poll.
+// The whole site gets no alert on top of its overlay; an area says why at most once a minute.
 const maintenanceShownAt = new Map<string, number>();
 function showMaintenance(data: { area?: string; message?: string }) {
+  // Lazy require, like the MFA branch below: providers/queryClient must not load at import time.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { queryClient } =
+    require('../providers/queryClient') as typeof import('../providers/queryClient');
+  void queryClient.invalidateQueries({ queryKey: ['maintenance-status'] });
   const area = data.area ?? 'site';
+  if (area === 'site') return;
   if (Date.now() - (maintenanceShownAt.get(area) ?? 0) < 60_000) return;
   maintenanceShownAt.set(area, Date.now());
   Alert.alert('Vedlikehold', data.message || 'Vi utfører vedlikehold. Prøv igjen om litt.');
@@ -229,6 +237,18 @@ apiClient.interceptors.response.use(
   async (error) => {
     if (error?.response?.status === 503 && error.response.data?.code === 'MAINTENANCE')
       showMaintenance(error.response.data);
+    // The MFA gate caches its status forever; a new server session needs the code again.
+    if (
+      error?.response?.status === 403 &&
+      error.response.data?.code === 'MFA_REQUIRED' &&
+      !String(error.config?.url ?? '').includes('/auth/mfa')
+    ) {
+      // Lazy require, like authStore above: providers/queryClient must not load at import time.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { queryClient } =
+        require('../providers/queryClient') as typeof import('../providers/queryClient');
+      void queryClient.invalidateQueries({ queryKey: ['mfa-status'] });
+    }
     if (error?.response?.status !== 401) return Promise.reject(error);
 
     const config = error.config as RetriableConfig | undefined;

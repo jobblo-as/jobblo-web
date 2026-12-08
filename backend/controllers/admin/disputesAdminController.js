@@ -3,6 +3,7 @@ const Order = require('../../models/Order');
 const Payment = require('../../models/Payment');
 const Payout = require('../../models/Payout');
 const StripeFinancialOperation = require('../../models/StripeFinancialOperation');
+const StripePaymentIncident = require('../../models/StripePaymentIncident');
 const SafePayHistory = require('../../models/SafePayHistory');
 const Chat = require('../../models/ChatMessage');
 const Notification = require('../../models/Notification');
@@ -17,11 +18,15 @@ const {
 const { parsePagination, parseObjectId, parseSort, parseDate } = require('../../utils/pagination');
 const { logActivity } = require('../../services/admin/activityService');
 const { notify } = require('../../services/notifications');
+const { safePayFee, feeRuleOf, feeSplit } = require('../../utils/safePayAmounts');
+const { transitionOrder } = require('../../services/order/orderState');
 const { getStripeForMode } = require('../../config/stripe');
+const { isDirect, onAccountArgs } = require('../../services/safepay/directCharges');
 const {
   executeRefund,
   executeTransferReversal,
 } = require('../../services/stripe/financialOperations');
+const { minorOf } = require('../../utils/minorUnits');
 const {
   DISPUTE_ELIGIBLE_STATUSES,
   hasUnresolvedPayout,
@@ -48,16 +53,27 @@ function stripeId(value) {
 }
 
 async function verifyDisputePayment(stripe, order, payment) {
-  const session = await stripe.checkout.sessions.retrieve(payment.stripeSessionId);
-  const intent = await stripe.paymentIntents.retrieve(payment.stripePaymentIntentId);
+  // A direct order's payment lives on the provider's account, without a platform customer.
+  const direct = isDirect(order);
+  const session = await stripe.checkout.sessions.retrieve(
+    payment.stripeSessionId,
+    ...onAccountArgs(order)
+  );
+  const intent = await stripe.paymentIntents.retrieve(
+    payment.stripePaymentIntentId,
+    ...onAccountArgs(order)
+  );
   const chargeId = stripeId(intent.latest_charge);
   if (!chargeId) throw new Error('Verified SafePay charge is unavailable for this dispute.');
-  const charge = await stripe.charges.retrieve(chargeId, { expand: ['dispute'] });
+  const charge = await stripe.charges.retrieve(
+    chargeId,
+    ...onAccountArgs(order, { expand: ['dispute'] })
+  );
   const expectedAmount = order.checkoutAmountMinor;
-  const customerId = order.checkoutCustomerId;
+  const customerId = direct ? null : order.checkoutCustomerId;
   if (
     !expectedAmount ||
-    !customerId ||
+    (!direct && !customerId) ||
     session.id !== order.checkoutSessionId ||
     session.id !== payment.stripeSessionId ||
     session.livemode !== (order.checkoutMode === 'live') ||
@@ -65,7 +81,7 @@ async function verifyDisputePayment(stripe, order, payment) {
     session.payment_status !== 'paid' ||
     session.mode !== 'payment' ||
     stripeId(session.payment_intent) !== payment.stripePaymentIntentId ||
-    stripeId(session.customer) !== customerId ||
+    (!direct && stripeId(session.customer) !== customerId) ||
     String(session.metadata?.orderId) !== String(order._id) ||
     String(session.metadata?.userId) !== String(order.customerId) ||
     session.amount_total !== expectedAmount ||
@@ -74,14 +90,14 @@ async function verifyDisputePayment(stripe, order, payment) {
     intent.id !== payment.stripePaymentIntentId ||
     intent.status !== 'succeeded' ||
     intent.amount_received !== expectedAmount ||
-    stripeId(intent.customer) !== customerId ||
+    (!direct && stripeId(intent.customer) !== customerId) ||
     charge.id !== chargeId ||
     charge.paid !== true ||
     charge.captured !== true ||
     charge.amount !== expectedAmount ||
     charge.currency !== session.currency ||
     stripeId(charge.payment_intent) !== payment.stripePaymentIntentId ||
-    stripeId(charge.customer) !== customerId ||
+    (!direct && stripeId(charge.customer) !== customerId) ||
     // `disputed` stays true after a chargeback is WON; only an open or lost one blocks.
     (charge.disputed === true && !['won', 'warning_closed'].includes(charge.dispute?.status))
   ) {
@@ -141,9 +157,21 @@ const getDisputesSummary = asyncHandler(async (req, res) => {
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
+  // The cards count what the list acts on: «Ta sak» is offered on every active status, and a
+  // closed dispute is no longer a priority. Both used to count other sets.
+  const ACTIVE = [
+    'open',
+    'under_review',
+    'waiting_for_customer',
+    'waiting_for_provider',
+    'evidence_submitted',
+  ];
   const [statusCounts, priorityCounts] = await Promise.all([
     Dispute.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-    Dispute.aggregate([{ $group: { _id: '$priority', count: { $sum: 1 } } }]),
+    Dispute.aggregate([
+      { $match: { status: { $in: ACTIVE } } },
+      { $group: { _id: '$priority', count: { $sum: 1 } } },
+    ]),
   ]);
 
   const byStatus = {};
@@ -161,7 +189,7 @@ const getDisputesSummary = asyncHandler(async (req, res) => {
   });
   const unassigned = await Dispute.countDocuments({
     assignedAdminId: null,
-    status: { $in: ['open', 'under_review'] },
+    status: { $in: ACTIVE },
   });
 
   return sendSuccess(res, {
@@ -169,6 +197,7 @@ const getDisputesSummary = asyncHandler(async (req, res) => {
     under_review: byStatus['under_review'] ?? 0,
     waiting_for_customer: byStatus['waiting_for_customer'] ?? 0,
     waiting_for_provider: byStatus['waiting_for_provider'] ?? 0,
+    evidence_submitted: byStatus['evidence_submitted'] ?? 0,
     resolved: byStatus['resolved'] ?? 0,
     closed: byStatus['closed'] ?? 0,
     resolvedThisMonth,
@@ -467,14 +496,31 @@ const resolveDispute = asyncHandler(async (req, res) => {
   const order = dispute.orderId;
   if (!order) return sendError(res, 'Ordre ikke funnet.', 404);
 
+  // A bank chargeback shares the order's `disputed` status. Resolving the Jobblo dispute
+  // under it would unfreeze the order (or refund a charge Stripe has frozen); the
+  // chargeback is settled first, under Stripe-hendelser.
+  if (
+    await StripePaymentIncident.exists({
+      orderId: order._id,
+      kind: 'charge_dispute',
+      status: 'manual_review',
+    })
+  ) {
+    return sendError(
+      res,
+      'Ordren har en åpen Stripe-chargeback. Avgjør den under Stripe-hendelser før tvisten løses.',
+      409
+    );
+  }
+
   const payment = await Payment.findOne({ orderId: order._id });
   if (!payment && outcome !== 'cancel_without_payment') {
     return sendError(res, 'Betaling ikke funnet. Kan ikke behandle utbetaling.', 400);
   }
 
   const securedAmount = order.agreedPrice ?? 0;
-  const fee = Math.round(securedAmount * 0.03);
-  // A full refund returns what the customer actually paid, the 3 % fee included — the
+  const fee = safePayFee(securedAmount, feeRuleOf(order));
+  // A full refund returns what the customer actually paid, the fee included — the
   // same as the start-deadline refund. It used to return the job price only.
   const paidTotal =
     Number.isSafeInteger(order.checkoutAmountMinor) && order.checkoutAmountMinor > 0
@@ -483,11 +529,25 @@ const resolveDispute = asyncHandler(async (req, res) => {
   const cust = customerAmount ?? 0;
   const prov = providerAmount ?? 0;
 
-  // Validate amounts don't exceed what was secured
-  if (cust + prov > securedAmount + fee) {
+  // Validate amounts don't exceed what the customer actually paid (the fee included only
+  // when it was charged on top).
+  if (cust + prov > paidTotal) {
     return sendError(
       res,
-      `Sum av beløp (${cust + prov}) overstiger sikret beløp (${securedAmount + fee}).`,
+      `Sum av beløp (${cust + prov}) overstiger sikret beløp (${paidTotal}).`,
+      400
+    );
+  }
+  // Direct (point 2): only the job price sits on the provider's account; Jobblo's fee comes
+  // back only with a full refund, so a split can share the job price alone.
+  if (
+    isDirect(order) &&
+    ['partial_refund', 'split_payment'].includes(outcome) &&
+    cust + prov > securedAmount
+  ) {
+    return sendError(
+      res,
+      `Ved betaling direkte til utføreren kan bare oppdragsbeløpet (${securedAmount} kr) deles.`,
       400
     );
   }
@@ -508,7 +568,8 @@ const resolveDispute = asyncHandler(async (req, res) => {
         return {
           refund: 0,
           payout: securedAmount,
-          payoutFee: fee,
+          // Out of the payout only when the customer was charged the price alone.
+          payoutFee: feeSplit(securedAmount, paidTotal, feeRuleOf(order)).providerFee,
           payment: 'released',
           order: 'completed',
         };
@@ -630,6 +691,19 @@ const resolveDispute = asyncHandler(async (req, res) => {
     let charge;
     if (movesMoney || plan.refund > 0) {
       existingPayout = await Payout.findOne({ orderId: order._id }).lean();
+      // Direct: a payout already sent the money from the provider's account to their bank, and
+      // nothing on Stripe's side can be reversed; only a release of exactly that payout stands.
+      if (
+        isDirect(order) &&
+        existingPayout?.status === 'transferred' &&
+        (plan.refund > 0 || plan.payout !== existingPayout.grossAmount)
+      ) {
+        const error = new Error(
+          'The provider has already been paid out from their own account; settle this outside SafePay.'
+        );
+        error.code = 'DIRECT_PAYOUT_RECONCILIATION_REQUIRED';
+        throw error;
+      }
       if (
         ['processing', 'reconciliation_required'].includes(existingPayout?.status) &&
         !existingPayout.stripeTransferId
@@ -712,7 +786,7 @@ const resolveDispute = asyncHandler(async (req, res) => {
           transfer.livemode !== (order.checkoutMode === 'live') ||
           stripeId(transfer.destination) !== existingPayout.stripeConnectAccountId ||
           stripeId(transfer.source_transaction) !== charge.id ||
-          transfer.amount !== Math.round(Number(existingPayout.netProviderAmount) * 100) ||
+          transfer.amount !== minorOf(existingPayout, 'netProviderAmount') ||
           String(transfer.currency).toUpperCase() !== String(charge.currency).toUpperCase() ||
           !Number.isSafeInteger(remainingAmount) ||
           remainingAmount < targetAmount
@@ -799,17 +873,21 @@ const resolveDispute = asyncHandler(async (req, res) => {
     // twice. A failed reversal now stops here with nothing refunded, and the dispute stays
     // open and retryable. Every step is idempotent, so a retry repeats none of them.
     if (plan.refund > 0) {
-      const refundResult = await executeRefund(stripe, {
-        operationKey: refundKey,
-        orderId: order._id,
-        paymentId: payment._id,
-        disputeId: dispute._id,
-        stripeMode: order.checkoutMode,
-        paymentIntentId: payment.stripePaymentIntentId,
-        chargeId: charge.id,
-        amount: Math.round(plan.refund * 100),
-        currency: charge.currency,
-      });
+      const refundResult = await executeRefund(
+        stripe,
+        {
+          operationKey: refundKey,
+          orderId: order._id,
+          paymentId: payment._id,
+          disputeId: dispute._id,
+          stripeMode: order.checkoutMode,
+          paymentIntentId: payment.stripePaymentIntentId,
+          chargeId: charge.id,
+          amount: Math.round(plan.refund * 100),
+          currency: charge.currency,
+        },
+        ...(isDirect(order) ? [{ stripeAccount: order.chargeAccountId }] : [])
+      );
       stripeRefundId = refundResult.refund.id;
       stripeRefundStatus = refundResult.refund.status;
       dispute.resolution.stripeRefundId = stripeRefundId;
@@ -885,9 +963,27 @@ const resolveDispute = asyncHandler(async (req, res) => {
   });
   await dispute.save();
 
+  // Compare-and-swap: a refund recorded by a Stripe webhook while this request ran is
+  // never overwritten (the stale document used to be saved back whole).
   if (payment) {
-    payment.status = plan.payment;
-    await payment.save();
+    const paymentMoved = await Payment.updateOne(
+      {
+        _id: payment._id,
+        ...(plan.payment === 'refunded' ? {} : { status: { $ne: 'refunded' } }),
+      },
+      { $set: { status: plan.payment } }
+    );
+    if (!paymentMoved.matchedCount) {
+      await logApplicationError({
+        error: new Error('Dispute resolution found the payment already refunded'),
+        requestPath: req.originalUrl,
+        httpMethod: 'POST',
+        httpStatus: 409,
+        errorCode: 'DISPUTE_PAYMENT_STATE_CONFLICT',
+        source: 'dispute_resolution',
+        metadata: { disputeId: String(dispute._id), orderId: String(order._id), outcome },
+      });
+    }
   }
   // The customer got the money back, so an unpaid payout for this order is void. Left
   // `failed`, the retry job re-tried it every 2 h forever and raised a reconciliation alert.
@@ -903,21 +999,58 @@ const resolveDispute = asyncHandler(async (req, res) => {
     );
   }
 
+  // Through the order table, out of `disputed` only: the populated order is stale by now,
+  // and saving it back overwrote whatever a webhook had set meanwhile.
   const orderStatus = plan.order;
-  order.status = orderStatus;
-  // Back to review after a no_action ruling: a fresh review window and warning, or the
-  // auto-release (and its warning) ran from the pre-dispute date.
-  if (orderStatus === 'ready_for_review')
-    Object.assign(order, { readyForReviewAt: new Date(), autoReleaseWarnedAt: null });
-  order.history.push({
-    action: 'dispute_resolved',
-    userId: req.user._id,
-    timestamp: new Date(),
-    data: { outcome, reason: reason.trim(), refunded: plan.refund, paidOut: plan.payout },
-  });
-  await order.save();
+  let orderMoved = false;
+  try {
+    const moved = await transitionOrder({
+      orderId: order._id,
+      to: orderStatus,
+      allowedFrom: ['disputed'],
+      actorId: req.user._id,
+      action: 'dispute_resolved',
+      reason: reason.trim(),
+      resolution: 'dispute_resolution',
+      historyData: { outcome, refunded: plan.refund, paidOut: plan.payout },
+      // Back to review after a no_action ruling: a fresh review window and warning, or the
+      // auto-release (and its warning) ran from the pre-dispute date.
+      set:
+        orderStatus === 'ready_for_review'
+          ? {
+              readyForReviewAt: new Date(),
+              autoReleaseWarnedAt: null,
+              autoReleaseAt: require('../../services/safepay/autoRelease').autoReleaseAtFrom(),
+            }
+          : {},
+    });
+    orderMoved = moved.changed || moved.alreadyThere;
+  } catch (err) {
+    if (err.name !== 'OrderTransitionError') throw err;
+  }
+  if (!orderMoved) {
+    // The money has moved and the dispute is resolved; only the order status is left.
+    await logApplicationError({
+      error: new Error(`Dispute resolved but the order could not move to ${orderStatus}`),
+      requestPath: req.originalUrl,
+      httpMethod: 'POST',
+      httpStatus: 409,
+      errorCode: 'DISPUTE_ORDER_STATE_CONFLICT',
+      source: 'dispute_resolution',
+      metadata: { disputeId: String(dispute._id), orderId: String(order._id), outcome },
+    });
+  }
 
-  if (order.chatId) {
+  // A refund that cancelled the order puts the job back on the market (when no other
+  // order holds it), as a cancelled unpaid award does.
+  if (orderMoved && orderStatus === 'cancelled') {
+    const { releaseListingAfterCancel } = require('../../services/order/releaseListing');
+    await releaseListingAfterCancel(order).catch((err) =>
+      console.error('resolveDispute: listing release failed: %s', err.message)
+    );
+  }
+
+  if (orderMoved && order.chatId) {
     await Chat.findByIdAndUpdate(order.chatId, {
       status:
         orderStatus === 'completed'
@@ -928,17 +1061,19 @@ const resolveDispute = asyncHandler(async (req, res) => {
     });
   }
 
-  await SafePayHistory.findOneAndUpdate(
-    { orderId: order._id },
-    {
-      status:
-        orderStatus === 'completed'
-          ? 'completed'
-          : orderStatus === 'cancelled'
-            ? 'refunded'
-            : 'in_progress',
-    }
-  );
+  if (orderMoved) {
+    await SafePayHistory.findOneAndUpdate(
+      { orderId: order._id },
+      {
+        status:
+          orderStatus === 'completed'
+            ? 'completed'
+            : orderStatus === 'cancelled'
+              ? 'refunded'
+              : 'in_progress',
+      }
+    );
+  }
 
   // Notifications are best-effort and must never fail the resolution.
   try {

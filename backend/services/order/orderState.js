@@ -32,14 +32,17 @@ const Dispute = require('../../models/Dispute');
  */
 const ORDER_TRANSITIONS = {
   pending: ['accepted', 'declined', 'awaiting_payment', 'cancelled'],
-  accepted: ['awaiting_payment', 'paid', 'cancelled'],
+  // 'accepted' is a direct (non-SafePay) hire: it ends completed or cancelled, no money held.
+  accepted: ['awaiting_payment', 'paid', 'completed', 'cancelled'],
   declined: [],
   awaiting_payment: ['paid', 'cancelled'],
   paid: ['in_progress', 'disputed', 'cancelled'],
   in_progress: ['ready_for_review', 'completed', 'disputed', 'cancelled'],
   ready_for_review: ['completed', 'in_progress', 'disputed', 'cancelled'],
   completed: ['disputed'], // post-completion dispute stays allowed
-  disputed: ['in_progress', 'ready_for_review', 'completed', 'cancelled'],
+  // `paid`: a dispute (or bank chargeback) opened before the work started and ruled
+  // no_action / won returns the order there. It was written but missing from the table.
+  disputed: ['paid', 'in_progress', 'ready_for_review', 'completed', 'cancelled'],
   cancelled: [],
 };
 
@@ -155,6 +158,7 @@ async function assertNoActiveDispute(orderId) {
  * @param {boolean}  [opts.requireNoDispute] default true
  * @param {string}   [opts.resolution]       'payout_released' | 'refunded' | 'dispute_resolution'
  * @param {object}   [opts.set]              extra fields to set alongside the status
+ * @param {object}   [opts.historyData]      extra fields for the history entry's data
  */
 async function transitionOrder({
   orderId,
@@ -166,6 +170,7 @@ async function transitionOrder({
   requireNoDispute = true,
   resolution = null,
   set = {},
+  historyData = {},
 }) {
   const order = await Order.findById(orderId);
   if (!order) throw new OrderTransitionError('Ordre ikke funnet', 'order_not_found');
@@ -204,7 +209,7 @@ async function transitionOrder({
           action,
           userId: actorId,
           timestamp: new Date(),
-          data: { from: order.status, to, reason },
+          data: { ...historyData, from: order.status, to, reason },
         },
       },
     },

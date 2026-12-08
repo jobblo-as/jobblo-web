@@ -14,13 +14,16 @@ import {
   Check,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
+import { getConnectStatus } from '../../../api/stripeAPI';
 import { Link } from 'react-router-dom';
 import { useSafePayHistory } from '../../../features/profile/hooks';
 import { Spinner } from '../../Ui/Spinner';
 import { useNavigate } from 'react-router-dom';
 import { useUserStore } from '../../../stores/userStore';
 import FinanceHistoryTabs from '../../SafePay/FinanceHistoryTabs';
+import { nok } from '../../../utils/money';
 
 /** One row of GET /api/safepay/history/:userId; amounts in `amounts` are kroner. */
 interface HistoryTransaction {
@@ -32,7 +35,13 @@ interface HistoryTransaction {
   providerName?: string;
   paymentDate?: string;
   transferDate?: string;
-  amounts: { agreedPrice: number; fee: number; tax: number; totalCustomer: number };
+  amounts: {
+    agreedPrice: number;
+    fee: number;
+    tax: number;
+    totalCustomer: number;
+    netProvider?: number;
+  };
   originalPaymentAmountMinor: number;
   providerTransferAmountMinor: number;
   payoutAmountMinor: number;
@@ -59,9 +68,17 @@ interface HistoryTransaction {
 const PayoutStatusBanner = () => {
   const user = useUserStore((state) => state.user);
   const navigate = useNavigate();
+  // The same key the job page and the payout reminder read; Payout settings refresh it. The
+  // stored user is only the first guess (it kept saying "aktiv" after Stripe restricted it).
+  const { data: connect } = useQuery({
+    queryKey: ['connect-readiness', user?._id],
+    queryFn: () => getConnectStatus<{ payoutReady?: boolean; hasAccount?: boolean }>(),
+    enabled: Boolean(user?._id),
+    staleTime: 60 * 1000,
+  });
 
-  const isEnabled = Boolean(user?.payoutEnabled);
-  const hasAccount = Boolean(user?.stripeConnectAccountId);
+  const isEnabled = connect ? connect.payoutReady === true : Boolean(user?.payoutEnabled);
+  const hasAccount = connect ? connect.hasAccount === true : Boolean(user?.stripeConnectAccountId);
 
   if (isEnabled) {
     return (
@@ -244,7 +261,18 @@ export const SafePayHistoryView = () => {
     if (transaction.providerConnectStatus && transaction.providerConnectStatus !== 'ready') {
       return { key: 'connect', label: 'Avventer utbetaling', tone: 'text-gray-600' };
     }
-    if (transaction.payoutStatus || ['completed', 'refunded'].includes(transaction.status)) {
+    // A dispute stops the payout, and a cancelled or refunded job has none: these used to
+    // fall through to "Venter på godkjenning" / "Utbetaling behandles" with the full amount.
+    if (transaction.status === 'disputed') {
+      return { key: 'disputed', label: 'Tvist – utbetaling stoppet', tone: 'text-amber-700' };
+    }
+    if (transaction.status === 'cancelled') {
+      return { key: 'cancelled', label: 'Kansellert', tone: 'text-gray-600' };
+    }
+    if (transaction.status === 'refunded') {
+      return { key: 'refunded', label: 'Refundert', tone: 'text-gray-600' };
+    }
+    if (transaction.payoutStatus || transaction.status === 'completed') {
       return { key: 'processing', label: 'Utbetaling behandles', tone: 'text-amber-600' };
     }
     return { key: 'approval', label: 'Venter på godkjenning', tone: 'text-gray-600' };
@@ -403,10 +431,30 @@ export const SafePayHistoryView = () => {
             <span>Venter på verifisering</span>
           </div>
         );
-      default:
+      case 'in_progress':
+        return (
+          <div className="flex items-center justify-end gap-1 text-[12px] text-amber-600 font-medium">
+            <Clock size={14} />
+            <span>Under arbeid</span>
+          </div>
+        );
+      case 'disputed':
+        return (
+          <div className="flex items-center justify-end gap-1 text-[12px] text-amber-700 font-medium">
+            <span>Tvist</span>
+          </div>
+        );
+      case 'cancelled':
         return (
           <div className="flex items-center justify-end gap-1 text-[12px] text-gray-500 font-medium">
-            <span>{status || 'Fullført'}</span>
+            <span>Kansellert</span>
+          </div>
+        );
+      default:
+        // Never a raw value, and an unknown or missing one is not "Fullført".
+        return (
+          <div className="flex items-center justify-end gap-1 text-[12px] text-gray-500 font-medium">
+            <span>Ukjent status</span>
           </div>
         );
     }
@@ -565,9 +613,9 @@ export const SafePayHistoryView = () => {
                             className={`text-[18px] font-bold ${
                               transaction.isProvider ||
                               (transaction.refundStatus === 'succeeded' &&
-                                transaction.amounts.totalCustomer -
+                                nok(transaction.amounts, 'totalCustomer') -
                                   Math.min(
-                                    transaction.amounts.totalCustomer,
+                                    nok(transaction.amounts, 'totalCustomer'),
                                     transaction.refundedAmountMinor / 100
                                   ) ===
                                   0)
@@ -581,14 +629,14 @@ export const SafePayHistoryView = () => {
                                 ? formatMoney(
                                     Math.max(
                                       0,
-                                      transaction.amounts.totalCustomer -
+                                      nok(transaction.amounts, 'totalCustomer') -
                                         Math.min(
-                                          transaction.amounts.totalCustomer,
+                                          nok(transaction.amounts, 'totalCustomer'),
                                           transaction.refundedAmountMinor / 100
                                         )
                                     )
                                   )
-                                : `−${formatMoney(transaction.amounts.totalCustomer)}`}
+                                : `−${formatMoney(nok(transaction.amounts, 'totalCustomer'))}`}
                           </p>
                           {renderStatusBadge(historyStatus(transaction))}
                           {transaction.cancellationReason === 'provider_stripe_connect_timeout' && (
@@ -627,23 +675,28 @@ export const SafePayHistoryView = () => {
                     <div className="flex justify-between text-[14px]">
                       <span className="text-gray-500">Avtalt pris</span>
                       <span className="text-gray-900 font-medium">
-                        {formatMoney(transaction.amounts.agreedPrice)}
+                        {formatMoney(nok(transaction.amounts, 'agreedPrice'))}
                       </span>
                     </div>
-                    {/* The provider pays the 3 % out of the payout; the customer only has a
-                        fee row when they paid one on top (orders from the old rule). */}
+                    {/* The customer pays the 3 % on top; the provider has a fee row only for
+                        orders charged before 2026-11-24, when it came out of the payout. */}
                     {(() => {
                       const paid = Number.isSafeInteger(transaction.originalPaymentAmountMinor)
                         ? transaction.originalPaymentAmountMinor / 100
-                        : transaction.amounts.totalCustomer;
-                      const surcharge = paid - transaction.amounts.agreedPrice;
-                      if (!transaction.isProvider && surcharge <= 0) return null;
+                        : nok(transaction.amounts, 'totalCustomer');
+                      const surcharge = paid - nok(transaction.amounts, 'agreedPrice');
+                      const deducted =
+                        nok(transaction.amounts, 'agreedPrice') -
+                        (transaction.amounts.netProvider != null
+                          ? nok(transaction.amounts, 'netProvider')
+                          : nok(transaction.amounts, 'agreedPrice'));
+                      if (transaction.isProvider ? deducted <= 0 : surcharge <= 0) return null;
                       return (
                         <div className="flex justify-between text-[14px]">
                           <span className="text-gray-500">SafePay avgift (3 %)</span>
                           <span className="text-gray-900 font-medium">
                             {transaction.isProvider
-                              ? `−${formatMoney(transaction.amounts.fee)}`
+                              ? `−${formatMoney(deducted)}`
                               : formatMoney(surcharge)}
                           </span>
                         </div>
@@ -658,7 +711,7 @@ export const SafePayHistoryView = () => {
                         {formatMoney(
                           Number.isSafeInteger(transaction.originalPaymentAmountMinor)
                             ? transaction.originalPaymentAmountMinor / 100
-                            : transaction.amounts.totalCustomer
+                            : nok(transaction.amounts, 'totalCustomer')
                         )}
                       </span>
                     </div>
@@ -829,7 +882,7 @@ export const SafePayHistoryView = () => {
                                 0,
                                 (Number.isSafeInteger(transaction.originalPaymentAmountMinor)
                                   ? transaction.originalPaymentAmountMinor / 100
-                                  : transaction.amounts.totalCustomer) -
+                                  : nok(transaction.amounts, 'totalCustomer')) -
                                   (transaction.refundStatus === 'succeeded'
                                     ? transaction.refundedAmountMinor / 100
                                     : 0)
@@ -914,11 +967,11 @@ export const SafePayHistoryView = () => {
                         </div>
                       </>
                     )}
-                    {transaction.amounts.tax > 0 && (
+                    {nok(transaction.amounts, 'tax') > 0 && (
                       <div className="flex justify-between text-[14px]">
                         <span className="text-gray-500">MVA</span>
                         <span className="text-gray-900 font-medium">
-                          {formatMoney(transaction.amounts.tax)}
+                          {formatMoney(nok(transaction.amounts, 'tax'))}
                         </span>
                       </div>
                     )}
@@ -937,9 +990,9 @@ export const SafePayHistoryView = () => {
                               providerPayoutStage(transaction).key === 'transferred') ||
                             (!transaction.isProvider &&
                               transaction.refundStatus === 'succeeded' &&
-                              transaction.amounts.totalCustomer -
+                              nok(transaction.amounts, 'totalCustomer') -
                                 Math.min(
-                                  transaction.amounts.totalCustomer,
+                                  nok(transaction.amounts, 'totalCustomer'),
                                   transaction.refundedAmountMinor / 100
                                 ) ===
                                 0)
@@ -964,7 +1017,7 @@ export const SafePayHistoryView = () => {
                             : formatMoney(
                                 Math.max(
                                   0,
-                                  transaction.amounts.totalCustomer -
+                                  nok(transaction.amounts, 'totalCustomer') -
                                     (transaction.refundStatus === 'succeeded'
                                       ? transaction.refundedAmountMinor / 100
                                       : 0)

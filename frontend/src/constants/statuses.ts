@@ -27,14 +27,19 @@ const CLOSED_SERVICE_STATUSES = [
   'waiting_for_approval',
 ] as const;
 
-/** Order statuses that mean the customer's money has already been taken. */
+/**
+ * Order statuses that mean the customer's money has already been taken. The one list:
+ * SafePayCheckout, SafePaySuccess and ApplicantsPage each kept their own copy, and
+ * none of them had `disputed` (a dispute needs a paid order), so a disputed order could
+ * be offered "Bekreft og betal" again.
+ */
 const PAID_ORDER_STATUSES = [
   'paid',
   'in_progress',
   'ready_for_review',
-  'waiting_for_approval',
   'completed',
-] as const;
+  'disputed',
+] as const; // `waiting_for_approval` is a listing status, not an order's
 
 /**
  * Order statuses at which the customer's approval screen is the right place to be.
@@ -91,5 +96,5 @@ export const statusLabel = (status?: string | null): string =>
 export const isClosedService = (status?: string | null): boolean =>
   !!status && (CLOSED_SERVICE_STATUSES as readonly string[]).includes(status);
 
-const isPaidOrder = (status?: string | null): boolean =>
+export const isPaidOrder = (status?: string | null): boolean =>
   !!status && (PAID_ORDER_STATUSES as readonly string[]).includes(status);

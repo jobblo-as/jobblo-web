@@ -124,10 +124,11 @@ const QUANTITY_MAX = {
   meters: 2000,
   rooms: 50,
   walls: 100,
+  wallM2: 2000,
   km: 3000,
   people: 20,
 };
-const PER_UNIT_KEY = { m2: 'm2', piece: 'pieces', m: 'meters', room: 'rooms', wall: 'walls' };
+const PER_UNIT_KEY = { m2: 'm2', piece: 'pieces', m: 'meters', room: 'rooms' };
 
 // The user's own words for "wall" and for a room. "2-3 vegger" is a few walls, not 3 rooms.
 const WALL_WORDS = ['vegg', 'wall'];
@@ -162,7 +163,7 @@ function _quantities(raw) {
 
 /**
  * The PDF's rules on top of the model's numbers:
- * - the job type's range, or per unit (m², piece, metre, room) when the user gave the quantity,
+ * - the job type's range, or per unit (m², piece, metre, room, m² of wall) when the user gave the quantity,
  *   or hours × the private/professional hourly rate (× people for moving) when no job type fits;
  * - unsure between job types: the range spans them all and the user is asked to answer the
  *   questions; the size (estimated hours) places the suggestion inside a single job type's range;
@@ -191,13 +192,15 @@ function applyPricingRules(cleaned, raw, rules, ctx) {
   const ownWords = String(ctx.userText || '')
     .toLowerCase()
     .split(/[^a-z0-9æøåé]+/);
-  const wallJob = rules.jobTypes.find((j) => j.perUnit && j.perUnit.per === 'wall');
+  const wallJob = rules.jobTypes.find((j) => j.perUnit && j.perUnit.per === 'wallM2');
   if (
     wallJob &&
     ownWords.some((w) => WALL_WORDS.some((k) => w.startsWith(k))) &&
     !ownWords.some(namesRoom)
   ) {
     if (!q.walls && q.rooms) q.walls = Math.min(q.rooms, QUANTITY_MAX.walls);
+    // An area stated for walls is the wall area ("male 25 m2 vegg").
+    if (!q.wallM2 && q.m2) q.wallM2 = Math.min(q.m2, QUANTITY_MAX.wallM2);
     q.rooms = 0;
     if (!jobType || (jobType.perUnit && jobType.perUnit.per === 'room')) jobType = wallJob;
   }
@@ -263,7 +266,12 @@ function applyPricingRules(cleaned, raw, rules, ctx) {
 
   const rangeOf = (j) => {
     const unit = j && j.perUnit;
-    const count = unit && q[PER_UNIT_KEY[unit.per]];
+    // Painting is priced per m² of wall (client, 2026-12-07); only a wall count → m2PerWall each.
+    const count =
+      unit &&
+      (unit.per === 'wallM2'
+        ? q.wallM2 || q.walls * (unit.m2PerWall || 10)
+        : q[PER_UNIT_KEY[unit.per]]);
     if (count) {
       const floor = unit.unitMinimum || 0;
       return [Math.max(floor, count * unit.price[0]), Math.max(floor, count * unit.price[1])];

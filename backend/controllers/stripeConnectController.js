@@ -12,12 +12,23 @@ const User = require('../models/User');
 const crypto = require('crypto');
 const { getStripeConfiguration, getStripeForMode } = require('../config/stripe');
 const { getConnectReadiness } = require('../services/stripeConnectReadiness');
+const {
+  directChargesEnabled,
+  directAccountField,
+  directAccountParams,
+} = require('../services/safepay/directCharges');
 
-function accountFieldForMode(testMode) {
+/**
+ * The account the payout settings work on. With direct charges switched on (point 2) that is
+ * the provider's new direct account; the older account stays stored for older orders.
+ */
+function accountFieldForMode(testMode, direct = directChargesEnabled()) {
+  if (direct) return directAccountField(testMode);
   return testMode ? 'stripeConnectAccountIdTest' : 'stripeConnectAccountId';
 }
 
 function accountCreateParams(user, userId) {
+  if (directChargesEnabled()) return directAccountParams(user, userId);
   return {
     type: 'express',
     country: 'NO',
@@ -33,7 +44,9 @@ function accountCreateParams(user, userId) {
 
 function accountCreateIdempotencyKey(userId, testMode) {
   const userHash = crypto.createHash('sha256').update(String(userId)).digest('hex');
-  return `jobblo_connect_${testMode ? 'test' : 'live'}_${userHash}`;
+  // Its own key for the direct account: the older key would replay the older account.
+  const kind = directChargesEnabled() ? 'direct_' : '';
+  return `jobblo_connect_${kind}${testMode ? 'test' : 'live'}_${userHash}`;
 }
 
 function getFrontendBaseUrl() {
@@ -70,11 +83,7 @@ function validateAccountOwner(account, userId) {
 
 async function persistConnectAccount(user, account, testMode) {
   const accountField = accountFieldForMode(testMode);
-  const onboardingStatus = account.details_submitted
-    ? account.payouts_enabled
-      ? 'enabled'
-      : 'pending_verification'
-    : 'started';
+  const { connectCacheFields } = require('../services/stripeConnectReadiness');
   const result = await User.updateOne(
     {
       _id: user._id,
@@ -85,14 +94,8 @@ async function persistConnectAccount(user, account, testMode) {
       ],
     },
     {
-      $set: {
-        [accountField]: account.id,
-        payoutOnboardingStatus: onboardingStatus,
-        payoutEnabled: account.payouts_enabled === true,
-        chargesEnabled: account.charges_enabled === true,
-        detailsSubmitted: account.details_submitted === true,
-        payoutOnboardingLastRefreshedAt: new Date(),
-      },
+      // Same formula as the payout gate (readinessFromAccount).
+      $set: { [accountField]: account.id, ...connectCacheFields(account) },
     }
   );
   if (result.matchedCount === 0 || result.n === 0) {
@@ -241,7 +244,7 @@ exports.createOrGetAccount = async (req, res) => {
       throw error;
     }
     const user = await User.findById(userId).select(
-      'name email stripeConnectAccountId stripeConnectAccountIdTest payoutOnboardingStatus payoutEnabled chargesEnabled detailsSubmitted'
+      'name email stripeConnectAccountId stripeConnectAccountIdTest stripeDirectAccountId stripeDirectAccountIdTest payoutOnboardingStatus payoutEnabled chargesEnabled detailsSubmitted'
     );
     if (!user) return res.status(404).json({ error: 'Bruker ikke funnet' });
 
@@ -275,7 +278,7 @@ exports.createAccountLink = async (req, res) => {
       throw error;
     }
     const user = await User.findById(userId).select(
-      'stripeConnectAccountId stripeConnectAccountIdTest name email'
+      'stripeConnectAccountId stripeConnectAccountIdTest stripeDirectAccountId stripeDirectAccountIdTest name email'
     );
     if (!user) return res.status(404).json({ error: 'Bruker ikke funnet' });
 
@@ -285,7 +288,8 @@ exports.createAccountLink = async (req, res) => {
     const accountId = account.id;
 
     const readiness = await getConnectReadiness(userId, stripeConfig);
-    if (readiness.ready) {
+    // Ready on THIS account: a provider ready only on the older one still onboards the new one.
+    if (readiness.ready && readiness.accountId === accountId) {
       const loginLink = await stripe.accounts.createLoginLink(accountId);
       return res.json({ url: loginLink.url });
     }
@@ -326,7 +330,7 @@ exports.refreshAccountStatus = async (req, res) => {
     }
     const accountField = accountFieldForMode(stripeConfig.testMode);
     const user = await User.findById(userId).select(
-      'stripeConnectAccountId stripeConnectAccountIdTest payoutOnboardingStatus payoutEnabled chargesEnabled detailsSubmitted'
+      'stripeConnectAccountId stripeConnectAccountIdTest stripeDirectAccountId stripeDirectAccountIdTest payoutOnboardingStatus payoutEnabled chargesEnabled detailsSubmitted'
     );
     if (!user) return res.status(404).json({ error: 'Bruker ikke funnet' });
     if (!user[accountField]) {
@@ -385,6 +389,9 @@ exports.getStatus = async (req, res) => {
       accountId: readiness.accountId,
       connectedAt: readiness.connectedAt,
       lastRefreshed: readiness.lastRefreshed,
+      // Direct charges on, and this provider still has only the older account: the payout
+      // settings ask them to set up the new one (their work keeps going meanwhile).
+      needsDirectAccount: readiness.needsDirectAccount === true,
     });
   } catch (err) {
     const cause = err.cause || err;

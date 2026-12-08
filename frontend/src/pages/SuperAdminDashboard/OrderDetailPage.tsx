@@ -33,43 +33,18 @@ import { Avatar, AvatarFallback, AvatarImage } from '../../components/developer/
 import { Badge } from '../../components/developer/ui/badge';
 import { Button } from '../../components/developer/ui/button';
 import { Skeleton } from '../../components/developer/ui/skeleton';
+import { AdminStatusBadge } from '../../components/admin/AdminStatusBadge';
 
 /** Admin → Ordrer → one order: the parties, the money, the journey, and anything wrong with it. */
 
-type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
-const STATUS: Record<string, [string, Tone]> = {
-  pending: ['Venter', 'warning'],
-  accepted: ['Akseptert', 'success'],
-  declined: ['Avslått', 'neutral'],
-  in_progress: ['Pågår', 'info'],
-  completed: ['Fullført', 'success'],
-  cancelled: ['Kansellert', 'danger'],
-  awaiting_payment: ['Venter på betaling', 'warning'],
-  paid: ['Betalt', 'success'],
-  ready_for_review: ['Til godkjenning', 'info'],
-  disputed: ['Tvist', 'danger'],
-  unpaid: ['Ikke betalt', 'warning'],
-  partially_refunded: ['Delvis refundert', 'warning'],
-  refunded: ['Refundert', 'neutral'],
-  open: ['Åpen', 'success'],
-  closed: ['Lukket', 'neutral'],
-  succeeded: ['Vellykket', 'success'],
-  failed: ['Feilet', 'danger'],
-  transferred: ['Utbetalt', 'success'],
-  released_internal: ['Frigitt', 'info'],
-  processing: ['Behandles', 'info'],
-  reconciliation_required: ['Må avstemmes', 'danger'],
-  payment_received: ['Betaling mottatt', 'success'],
-  waiting_connect: ['Venter på Connect', 'warning'],
-  refund_pending: ['Refusjon venter', 'warning'],
-  refund_failed: ['Refusjon feilet', 'danger'],
-  automatically_cancelled: ['Auto-kansellert', 'danger'],
-  resolved: ['Løst', 'success'],
-};
+/** One label set for the whole admin dashboard (scan3 A-21): this page kept its own. */
 const Status = ({ s }: { s?: unknown }) => {
   const key = s === null || s === undefined || s === '' ? null : String(s);
-  const [label, tone] = (key && STATUS[key]) || [key?.replace(/_/g, ' ') || '—', 'neutral'];
-  return <StatusBadge status={key} label={label} tone={tone as Tone} />;
+  return key ? (
+    <AdminStatusBadge status={key} />
+  ) : (
+    <StatusBadge status={null} label="—" tone="neutral" />
+  );
 };
 
 /** The diagnostics timeline is shared with the developer console (English); say it in Norwegian here. */
@@ -90,6 +65,7 @@ const EVENT_NO: Record<string, string> = {
 const translate = (t: string) =>
   EVENT_NO[t] ??
   t.replace(/^Payout created/, 'Utbetaling opprettet').replace(/^Dispute opened/, 'Tvist åpnet');
+type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 const TONE_DOT: Record<Tone, string> = {
   neutral: 'bg-zinc-400',
   info: 'bg-sky-500',

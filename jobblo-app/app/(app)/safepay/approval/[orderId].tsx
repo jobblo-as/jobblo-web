@@ -28,6 +28,7 @@ import { Button } from '../../../../src/components/ui/Button';
 import * as Haptics from 'expo-haptics';
 import { SafePayProgressSteps } from '../../../../src/components/domain/SafePayProgressSteps';
 import { TC, tc } from '../../../../src/theme/colors';
+import { nok } from '../../../../src/utils/money';
 import { ApprovalSkeleton } from '../../../../src/components/skeletons/ScreenSkeletons';
 import { isPdfUrl, openDocument } from '../../../../src/utils/evidenceFile';
 
@@ -153,7 +154,11 @@ export default function SafePayApprovalScreen() {
   const checklistMutation = useCustomerChecklistMutation(orderId ?? '');
   const approveMutation = useApproveSafePayJobMutation(orderId ?? '');
   const photoMutation = useReviewPhotoUploadMutation(orderId ?? '');
-  const { data: dispute } = useDisputeByOrder(orderId ?? '');
+  const disputeQuery = useDisputeByOrder(orderId ?? '');
+  const dispute = disputeQuery.data;
+  // Until the dispute is known, nothing is said about it: a running dispute used to read
+  // "avgjort" (settled) and offer «Åpne tvist» while its query loaded or failed.
+  const disputeUnknown = disputeQuery.isLoading || disputeQuery.isError;
   // Matches the backend's own definition of a blocking dispute (anything not
   // resolved/closed/cancelled), so a settled dispute no longer locks approval forever.
   const activeDispute = isDisputeActive(dispute?.status);
@@ -302,8 +307,8 @@ export default function SafePayApprovalScreen() {
                 }
               : {
                   title: 'Jobben er godkjent',
-                  message: `Oppdraget er fullført og ${calculation.providerNet.toLocaleString('nb-NO')} kr er tilgjengelig for utfører.`,
-                  providerNet: calculation.providerNet,
+                  message: `Oppdraget er fullført og ${nok(calculation, 'providerNet').toLocaleString('nb-NO')} kr er tilgjengelig for utfører.`,
+                  providerNet: nok(calculation, 'providerNet'),
                 }
           );
         },
@@ -406,7 +411,7 @@ export default function SafePayApprovalScreen() {
               <Text className="font-bold text-brand-text">{providerInitials || '?'}</Text>
             </View>
             <View className="min-w-0 flex-1">
-              <Text className="text-[0.75rem] font-medium text-muted">Oppdragstaker</Text>
+              <Text className="text-[0.8125rem] font-medium text-muted">Oppdragstaker</Text>
               <Text className="text-[1rem] font-bold text-ink" numberOfLines={1}>
                 {providerName || 'Oppdragstaker'}
               </Text>
@@ -587,7 +592,7 @@ export default function SafePayApprovalScreen() {
               />
             </View>
 
-            <Text className="mb-1 mt-4 text-[0.75rem] font-medium text-muted">Valgfritt</Text>
+            <Text className="mb-1 mt-4 text-[0.8125rem] font-medium text-muted">Valgfritt</Text>
             <View className="rounded-xl border border-line">
               {OPTIONAL_RATINGS.map((story, index) => (
                 <View
@@ -651,7 +656,7 @@ export default function SafePayApprovalScreen() {
             label={
               approveMutation.isPending
                 ? 'Godkjenner...'
-                : `Godkjenn jobb og utbetal ${calculation.providerNet.toLocaleString('nb-NO')} kr`
+                : `Godkjenn jobb og utbetal ${nok(calculation, 'providerNet').toLocaleString('nb-NO')} kr`
             }
             onPress={approve}
             disabled={approveMutation.isPending}
@@ -660,10 +665,29 @@ export default function SafePayApprovalScreen() {
         {/* The CTA used to vanish with no explanation whenever the gate failed. */}
         {!canApprove && !completed && !activeDispute ? (
           <Text className="rounded-2xl bg-surface-2 p-4 text-center text-[0.8125rem] leading-relaxed text-muted">
-            {order.paymentStatus !== 'paid'
-              ? 'Betalingen er ikke bekreftet ennå. Godkjenning og utbetaling åpnes så snart SafePay har mottatt beløpet.'
-              : 'Du kan godkjenne og utbetale så snart utføreren har meldt jobben som ferdig — vi varsler deg.'}
+            {/* Ended orders get their own words: a cancelled or refunded order read "Betalingen
+                er ikke bekreftet ennå", and a settled dispute "så snart utføreren har meldt…". */}
+            {order.status === 'cancelled'
+              ? 'Oppdraget er kansellert. Det er ingenting å godkjenne.'
+              : order.status === 'disputed'
+                ? disputeQuery.isLoading
+                  ? 'Henter tvisten…'
+                  : disputeQuery.isError
+                    ? 'Kunne ikke hente tvisten. Trykk «Prøv igjen».'
+                    : 'Oppdraget er avgjort i en tvist. Godkjenning skjer ikke her.'
+                : order.paymentStatus !== 'paid'
+                  ? 'Betalingen er ikke bekreftet ennå. Godkjenning og utbetaling åpnes så snart SafePay har mottatt beløpet.'
+                  : 'Du kan godkjenne og utbetale så snart utføreren har meldt jobben som ferdig — vi varsler deg.'}
           </Text>
+        ) : null}
+        {disputeQuery.isError && order.status === 'disputed' ? (
+          <Pressable
+            onPress={() => void disputeQuery.refetch()}
+            accessibilityRole="button"
+            className="mt-2 rounded-full border border-line px-4 py-3"
+          >
+            <Text className="text-center text-[0.8125rem] font-semibold text-ink">Prøv igjen</Text>
+          </Pressable>
         ) : null}
         {completed ? (
           <View className="rounded-2xl bg-brand-deep p-5">
@@ -688,7 +712,11 @@ export default function SafePayApprovalScreen() {
             <Text className="text-center text-[0.8125rem] font-semibold text-danger">Se tvist</Text>
           </Pressable>
         ) : null}
-        {!hasDispute && isDisputeEligibleOrderStatus(order.status) ? (
+        {/* Only a running dispute blocks a new one (the server's rule): after a settled one
+            (e.g. no_action, the work goes on) the customer was locked out for good. */}
+        {!activeDispute &&
+        !disputeUnknown &&
+        isDisputeEligibleOrderStatus(order.status, order.paymentMethod) ? (
           <Pressable
             onPress={() =>
               router.push({

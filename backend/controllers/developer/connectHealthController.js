@@ -10,7 +10,9 @@ const getConnectHealth = asyncHandler(async (req, res) =>
 
 const getConnectProvider = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.userId)) return sendError(res, 'Invalid id.', 400);
-  const d = await connect.providerDetail(req.params.userId);
+  // Which of the provider's accounts: the older one or the direct one (point 2); else the current.
+  const kind = ['platform', 'direct'].includes(req.query.account) ? req.query.account : undefined;
+  const d = await connect.providerDetail(req.params.userId, { kind });
   if (!d) return sendError(res, 'User not found.', 404);
   return sendSuccess(res, d);
 });

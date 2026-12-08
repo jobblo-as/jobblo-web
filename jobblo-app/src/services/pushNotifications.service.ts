@@ -203,6 +203,8 @@ export type PushNotificationData = {
   jobId?: string;
   requestId?: string;
   applicationId?: string;
+  /** Sent with every order event (backend services/notifications pushData). */
+  orderId?: string;
 };
 
 export function subscribeToPushResponses(onNotification: (data: PushNotificationData) => void) {

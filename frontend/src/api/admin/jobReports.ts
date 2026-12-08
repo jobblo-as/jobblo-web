@@ -71,6 +71,13 @@ export interface AdminJobReportDetail extends AdminJobReportItem {
   resolvedBy: { _id: string; name: string; email: string } | null;
   resolutionNote: string | null;
   resolvedAt: string | null;
+  /** Every status change; a reopened report keeps its earlier decision here. */
+  history?: Array<{
+    status: string;
+    note?: string;
+    by?: { _id: string; name: string } | null;
+    at: string;
+  }>;
 }
 
 export interface AdminJobReportsSummary {

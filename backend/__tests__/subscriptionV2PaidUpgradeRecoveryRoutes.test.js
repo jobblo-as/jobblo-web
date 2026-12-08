@@ -37,7 +37,7 @@ const recoveryFlag = process.env.SUBSCRIPTION_V2_PAID_UPGRADE_RECOVERY_ENABLED;
 beforeEach(() => {
   jest.clearAllMocks();
   process.env.SUBSCRIPTION_V2_MANAGEMENT_ENABLED = 'true';
-  delete process.env.SUBSCRIPTION_V2_PAID_UPGRADE_RECOVERY_ENABLED;
+  process.env.SUBSCRIPTION_V2_PAID_UPGRADE_RECOVERY_ENABLED = 'false';
 });
 
 afterAll(() => {

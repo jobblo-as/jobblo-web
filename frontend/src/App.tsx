@@ -39,7 +39,8 @@ export default function App() {
     Boolean(siteOff) &&
     !isStaff &&
     !isAuthPage &&
-    !/^\/(dashboard|developer)(\/|$)/.test(location.pathname);
+    // /oauth-success: a staff member signing in with Google/Vipps has no user yet here.
+    !/^\/(dashboard|developer|oauth-success)(\/|$)/.test(location.pathname);
 
   return (
     <>

@@ -21,6 +21,7 @@ import {
 import { CheckoutSkeleton } from '../../../../src/components/skeletons/ScreenSkeletons';
 import { SafePayProgressSteps } from '../../../../src/components/domain/SafePayProgressSteps';
 import { customerOrderRoute, providerOrderRoute } from '../../../../src/utils/orderRoute';
+import { nok } from '../../../../src/utils/money';
 import * as Haptics from 'expo-haptics';
 import {
   isValidOrderId,
@@ -29,15 +30,11 @@ import {
   sessionIdFromCheckoutUrl,
 } from '../../../../src/utils/safepayCheckoutSession';
 import { TC, tc } from '../../../../src/theme/colors';
-
-const SETTLED_STATUSES = [
-  'paid',
-  'in_progress',
-  'ready_for_review',
-  'completed',
-  'disputed',
-  'refunded',
-];
+import {
+  DIRECT_PAYMENT_METHODS,
+  DIRECT_PAYMENT_WARNING,
+} from '../../../../src/constants/directPayment';
+import { isPaidOrder } from '../../../../src/utils/orderStatus';
 
 function getId(value: unknown) {
   if (typeof value !== 'object' || value === null) return null;
@@ -252,7 +249,29 @@ export default function SafePayCheckoutScreen() {
     );
   }
 
-  const isPaid = order.paymentStatus === 'paid' || SETTLED_STATUSES.includes(order.status);
+  // Hired without SafePay ("Velg uten SafePay"): nothing to pay here; the parties pay directly.
+  if (order.paymentMethod === 'direct') {
+    return (
+      <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-page">
+        <View className="flex-1 justify-center px-4">
+          <View className="rounded-3xl bg-surface p-8">
+            <Text className="text-center text-[1.0625rem] font-semibold text-ink">
+              Avtalt uten SafePay
+            </Text>
+            <Text className="mt-2 text-center text-[0.875rem] text-muted">
+              Dere avtaler og betaler direkte. {DIRECT_PAYMENT_METHODS} Oppdragsgiveren markerer
+              oppdraget som ferdig fra søkersiden.
+            </Text>
+            <Text className="mt-2 text-center text-[0.875rem] text-muted">
+              {DIRECT_PAYMENT_WARNING}
+            </Text>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const isPaid = order.paymentStatus === 'paid' || isPaidOrder(order.status);
   const contractDate = formatDateRange(service.fromDate, service.toDate);
   const duration = formatDuration(service.duration);
 
@@ -378,8 +397,10 @@ export default function SafePayCheckoutScreen() {
           contractDate={contractDate}
           duration={duration}
         />
-        {order.status === 'cancelled' ? (
-          <SafePayCancelledCard order={order} total={calculation.total} />
+        {/* Declined ended like cancelled: the server takes no payment for it (it used to
+            offer "Bekreft og betal" and fail). */}
+        {order.status === 'cancelled' || order.status === 'declined' ? (
+          <SafePayCancelledCard order={order} total={nok(calculation, 'total')} />
         ) : (
           <SafePayPaymentCard
             calculation={calculation}
@@ -388,6 +409,7 @@ export default function SafePayCheckoutScreen() {
             onPay={() => void handlePay()}
             isPending={paymentMutation.isPending || launching}
             startDeadline={data.startDeadline}
+            paymentMethods={data.paymentMethods}
             paidAction={{
               label:
                 order.status === 'ready_for_review'
@@ -398,11 +420,6 @@ export default function SafePayCheckoutScreen() {
             }}
           />
         )}
-        {order.paymentStatus === 'failed' ? (
-          <Text className="mt-4 text-center text-[0.8125rem] font-medium text-danger">
-            Forrige betalingsforsøk mislyktes. Du kan prøve igjen over.
-          </Text>
-        ) : null}
         {order.status === 'cancelled' ? null : (
           <Text className="mt-5 text-center text-[0.8125rem] leading-relaxed text-muted">
             Ved å bekrefte godtar du Jobblos vilkår og SafePay-avtalen.

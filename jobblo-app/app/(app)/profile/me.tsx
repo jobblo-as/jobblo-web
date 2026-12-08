@@ -46,6 +46,7 @@ import {
 } from '../../../src/components/profile/ProfileParts';
 import { EmailVerificationRow } from '../../../src/components/profile/EmailVerificationRow';
 import { TC, tc } from '../../../src/theme/colors';
+import { nok } from '../../../src/utils/money';
 import type { PublicUser } from '../../../src/types/UserProfile';
 import { JobProfileSkeleton } from '../../../src/components/skeletons/ScreenSkeletons';
 
@@ -249,7 +250,9 @@ export default function JobProfileScreen() {
             title={job.title}
             meta={`${dayDate(job.createdAt)}${job.location?.city ? ` · ${job.location.city}` : ''}`}
             right={
-              typeof job.price === 'number' ? `${job.price.toLocaleString('nb-NO')} kr` : undefined
+              typeof job.price === 'number'
+                ? `${nok(job, 'price').toLocaleString('nb-NO')} kr`
+                : undefined
             }
             onPress={() => router.push({ pathname: '/(app)/jobs/[id]', params: { id: job._id } })}
           />
@@ -468,7 +471,7 @@ export default function JobProfileScreen() {
                       meta={`Fullført${application.service?.location?.city ? ` · ${application.service.location.city}` : ''}`}
                       right={
                         application.order?.agreedPrice
-                          ? `${application.order.agreedPrice.toLocaleString('nb-NO')} kr`
+                          ? `${nok(application.order, 'agreedPrice').toLocaleString('nb-NO')} kr`
                           : undefined
                       }
                       onPress={() =>

@@ -20,7 +20,9 @@
  * One exported list, used by every read path, so a new status is private until somebody
  * deliberately adds it here.
  */
-const PUBLIC_SERVICE_STATUSES = ['open', 'active'];
+// 'active' was listed here but is not a Service status: the schema never had it (git
+// history) and nothing writes it, so the public filter matched a value that cannot exist.
+const PUBLIC_SERVICE_STATUSES = ['open'];
 
 /** True when this listing may be shown to an anonymous visitor. */
 function isPubliclyVisible(service) {

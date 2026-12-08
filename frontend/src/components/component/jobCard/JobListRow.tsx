@@ -61,13 +61,17 @@ export function JobListRow({ job }: { job: Jobs }) {
             <MapPin size={12} strokeWidth={2} className="shrink-0 text-[#9B9E96]" />
             <span className="truncate">{place}</span>
           </span>
-          <span aria-hidden="true" className="text-[#9B9E96]">
-            ·
-          </span>
-          <span className="inline-flex items-center gap-1 font-medium text-[#2E6641]">
-            <ShieldCheck size={12} strokeWidth={2.2} />
-            SafePay
-          </span>
+          {job.safePayPreferred !== false && (
+            <>
+              <span aria-hidden="true" className="text-[#9B9E96]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 font-medium text-[#2E6641]">
+                <ShieldCheck size={12} strokeWidth={2.2} />
+                SafePay
+              </span>
+            </>
+          )}
         </p>
       </div>
 

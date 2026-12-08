@@ -1,24 +1,14 @@
-/**
- * SafePay fee arithmetic, mirroring the backend exactly.
- *
- * The backend computes `fee = Math.round(price * 0.03)` and then
- * `netToProvider = price - fee` (SafePayCheckoutController, providerWorkController,
- * safepayController — all identical). The applicants page instead did
- * `Math.round(price * 0.97)`, which rounds independently and disagrees:
- * at 350 kr it printed fee 11 and payout 340, so the sidebar showed
- * 350 / 11 / 340 — three numbers that do not add up — while the provider
- * actually received 339.
- *
- * Prefer the backend's `calculation.*` when a page already has it (the SafePay
- * screens do). This exists for the pages that only have a raw price.
- */
-
-const SAFEPAY_FEE_RATE = 0.03;
-
-export const safePayFee = (price: number): number =>
-  Math.round((Number(price) || 0) * SAFEPAY_FEE_RATE);
-
-export const safePayNetToProvider = (price: number): number => {
-  const gross = Number(price) || 0;
-  return gross - safePayFee(gross);
+// SafePay fee, as the backend computes it (backend/utils/safePayAmounts.js): a percent with a
+// floor, VAT included, both admin settings (usePublicSettings().SAFEPAY_FEE_PERCENT and
+// SAFEPAY_FEE_MIN_NOK; 3 % and 29 kr by default). `percent / 100` first, like the backend, so
+// 3 % rounds exactly as the old 0.03 did. Labels only: the server always charges its own values,
+// and pages that have the server's `calculation` show that instead.
+export const safePayFee = (price: number, percent = 3, minNok = 29): number => {
+  const base = Number(price) || 0;
+  if (base <= 0) return 0;
+  return Math.max(Number(minNok) || 0, Math.round(base * (percent / 100)));
 };
+
+/** What the customer pays for a SafePay job at this price: price + fee. */
+export const safePayCustomerTotal = (price: number, percent = 3, minNok = 29): number =>
+  (Number(price) || 0) + safePayFee(price, percent, minNok);

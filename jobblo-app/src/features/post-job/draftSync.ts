@@ -5,7 +5,7 @@ import {
   uploadJobDraftImage,
 } from '../../services/jobDrafts.service';
 import { draftWorthSaving, toDraftData } from './draft';
-import { isLocalPhoto } from './flow';
+import { isLocalPhoto, stillSameListing } from './flow';
 import { usePostJobStore } from './store';
 
 export const DRAFTS_KEY = ['job-drafts'] as const;
@@ -40,14 +40,31 @@ export function saveDraft() {
         if (!s.draftId) await deleteJobDraft(id);
         return;
       }
+      // The user opened another draft or started an edit while this saved: the form holds a
+      // different listing now. Writing this id into it pointed the opened draft's autosaves
+      // (and its photos) at this one. The draft just saved stays in "Dine utkast".
+      if (!stillSameListing(s, usePostJobStore.getState())) {
+        void queryClient.invalidateQueries({ queryKey: DRAFTS_KEY });
+        return;
+      }
       if (!s.draftId) {
         usePostJobStore.getState().setDraftId(id);
         void queryClient.invalidateQueries({ queryKey: DRAFTS_KEY });
       }
+      const sameListing = () => {
+        const cur = usePostJobStore.getState();
+        return !cur.editId && cur.draftId === id;
+      };
       for (const photo of usePostJobStore.getState().photos.filter(isLocalPhoto)) {
-        if (mine !== session || usePostJobStore.getState().draftPhotoUrls[photo.uri]) continue;
+        if (
+          mine !== session ||
+          !sameListing() ||
+          usePostJobStore.getState().draftPhotoUrls[photo.uri]
+        )
+          continue;
         const url = await uploadJobDraftImage(id, photo);
-        if (mine === session) usePostJobStore.getState().setDraftPhotoUrl(photo.uri, url);
+        if (mine === session && sameListing())
+          usePostJobStore.getState().setDraftPhotoUrl(photo.uri, url);
       }
     } catch (error) {
       // Deleted elsewhere (the web): the next edit starts a new one. Anything else: next edit.

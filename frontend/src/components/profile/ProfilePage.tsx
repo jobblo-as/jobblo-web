@@ -10,6 +10,7 @@ import { useProfileLogic } from '../../features/profile/useProfileLogic';
 import { useUserStore } from '../../stores/userStore';
 import { IdentityVerificationCard } from './IdentityVerificationCard';
 import { EmailVerificationCard } from './EmailVerificationCard';
+import { PayoutStatusCard } from './PayoutStatusCard';
 
 /**
  * A profile.
@@ -162,6 +163,7 @@ export default function ProfilePage() {
               isOwnProfile={isOwnProfile}
               className="lg:hidden"
             />
+            <PayoutStatusCard isOwnProfile={isOwnProfile} className="lg:hidden" />
 
             <ProfileNav
               activeTab={activeTab}

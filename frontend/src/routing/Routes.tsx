@@ -59,6 +59,7 @@ const NotificationsView = settingsView('NotificationsView');
 const SeekerSettingsView = settingsView('SeekerSettingsView');
 const SafePayHistoryView = settingsView('SafePayHistoryView');
 const PayoutSettingsView = settingsView('PayoutSettingsView');
+const ContactsView = settingsView('ContactsView');
 
 // =======================
 // User Pages
@@ -118,6 +119,15 @@ const UpcomingFeatures = lazy(() => import('../pages/UpcomingFeaturesPage/Upcomi
 const MembershipPage = lazy(() => import('../pages/MembershipPage/MembershipPage.tsx'));
 const RenovationPlannerPage = lazy(
   () => import('../pages/RenovationPlannerPage/RenovationPlannerPage.tsx')
+);
+const RenovationProjectsPage = lazy(
+  () => import('../pages/RenovationProjectsPage/RenovationProjectsPage.tsx')
+);
+const RenovationOffersPage = lazy(
+  () => import('../pages/RenovationProjectsPage/RenovationOffersPage.tsx')
+);
+const RenovationContractPage = lazy(
+  () => import('../pages/RenovationProjectsPage/RenovationContractPage.tsx')
 );
 const SharedRenovationPlanPage = lazy(
   () => import('../pages/RenovationPlannerPage/SharedRenovationPlanPage.tsx')
@@ -269,6 +279,20 @@ const SafePayAdminPage = lazy(() => import('../pages/SuperAdminDashboard/SafePay
 const FinanceHistoryPage = lazy(
   () => import('../pages/SuperAdminDashboard/FinanceHistoryPage.tsx')
 );
+const SubscribersAdminPage = lazy(
+  () => import('../pages/SuperAdminDashboard/SubscribersAdminPage.tsx')
+);
+const BusinessSettingsPage = lazy(
+  () => import('../pages/SuperAdminDashboard/BusinessSettingsPage.tsx')
+);
+const PromotionsAdminPage = lazy(
+  () => import('../pages/SuperAdminDashboard/PromotionsAdminPage.tsx')
+);
+const FinanceKpisPage = lazy(() => import('../pages/SuperAdminDashboard/FinanceKpisPage.tsx'));
+const StripeIncidentsPage = lazy(
+  () => import('../pages/SuperAdminDashboard/StripeIncidentsPage.tsx')
+);
+const ContactsAdminPage = lazy(() => import('../pages/SuperAdminDashboard/ContactsAdminPage.tsx'));
 const SubscriptionBillingAdminPage = lazy(
   () => import('../pages/SuperAdminDashboard/SubscriptionBillingAdminPage.tsx')
 );
@@ -287,6 +311,12 @@ const AdminChatReportDetailPage = lazy(
   () => import('../pages/SuperAdminDashboard/AdminChatReportDetailPage.tsx')
 );
 const JobReportsPage = lazy(() => import('../pages/SuperAdminDashboard/JobReportsPage.tsx'));
+const RenovationAdminPage = lazy(
+  () => import('../pages/SuperAdminDashboard/RenovationAdminPage.tsx')
+);
+const RenovationAdminDetailPage = lazy(
+  () => import('../pages/SuperAdminDashboard/RenovationAdminDetailPage.tsx')
+);
 const JobReportDetailPage = lazy(
   () => import('../pages/SuperAdminDashboard/JobReportDetailPage.tsx')
 );
@@ -403,6 +433,7 @@ export const routes: RouteObject[] = [
               { path: 'about', element: withSuspense(AboutView) },
               { path: 'notifications', element: withSuspense(NotificationsView) },
               { path: 'subscriptions', element: withSuspense(SubscriptionView) },
+              { path: 'contacts', element: withSuspense(ContactsView) },
               { path: 'seeker', element: withSuspense(SeekerSettingsView) },
             ],
           },
@@ -449,6 +480,21 @@ export const routes: RouteObject[] = [
       {
         path: 'oppussingskalkulator/delt/:shareId',
         element: withSuspense(SharedRenovationPlanPage),
+      },
+      // Renovation projects: every open one for businesses with a plan, else the user's own.
+      {
+        path: 'oppussing',
+        element: <ProtectedRoute>{withSuspense(RenovationProjectsPage)}</ProtectedRoute>,
+      },
+      // The customer's offers on one project, side by side (owner only; the server checks).
+      {
+        path: 'oppussing/:id/tilbud',
+        element: <ProtectedRoute>{withSuspense(RenovationOffersPage)}</ProtectedRoute>,
+      },
+      // The contract from the accepted offer, for its two parties (the server checks).
+      {
+        path: 'oppussing/:id/avtale',
+        element: <ProtectedRoute>{withSuspense(RenovationContractPage)}</ProtectedRoute>,
       },
       { path: 'user-term', element: withSuspense(JobbloUserTerm) },
       {
@@ -498,6 +544,9 @@ export const routes: RouteObject[] = [
       { path: 'services', element: withSuspense(ServicesPage) },
       { path: 'services/:id', element: withSuspense(ServiceDetailPage) },
       { path: 'services/:id/edit', element: withSuspense(AdminEditJobPage) },
+      // Renovation projects (oppussing): offers, contracts, BankID, SafePay — read-only.
+      { path: 'renovation', element: withSuspense(RenovationAdminPage) },
+      { path: 'renovation/:id', element: withSuspense(RenovationAdminDetailPage) },
       { path: 'orders', element: withSuspense(OrdersPage) },
       { path: 'orders/:id', element: withSuspense(OrderDetailPage) },
       { path: 'reviews', element: withSuspense(ReviewsPage) },
@@ -512,6 +561,12 @@ export const routes: RouteObject[] = [
       { path: 'safepay', element: withSuspense(SafePayAdminPage) },
       { path: 'finance-history', element: withSuspense(FinanceHistoryPage) },
       { path: 'subscription-billing', element: withSuspense(SubscriptionBillingAdminPage) },
+      { path: 'contacts', element: withSuspense(ContactsAdminPage) },
+      { path: 'finance-kpis', element: withSuspense(FinanceKpisPage) },
+      { path: 'stripe-incidents', element: withSuspense(StripeIncidentsPage) },
+      { path: 'promotions', element: withSuspense(PromotionsAdminPage) },
+      { path: 'business-settings', element: withSuspense(BusinessSettingsPage) },
+      { path: 'subscribers', element: withSuspense(SubscribersAdminPage) },
       { path: 'safepay/:orderId', element: withSuspense(SafePayDetailPage) },
       { path: 'disputes', element: withSuspense(DisputesPage) },
       { path: 'disputes/:disputeId', element: withSuspense(DisputeDetailPage) },

@@ -97,6 +97,8 @@ function fixture(overrides = {}) {
       return stripe;
     }),
     env: { FRONTEND_URL: 'https://jobblo.example/' },
+    // No plan paid with Vipps.
+    VippsSubscriptionModel: { exists: jest.fn(async () => null) },
     ...overrides,
   };
   return {
@@ -162,6 +164,87 @@ describe('Subscription V2 checkout service', () => {
         }),
       }
     );
+  });
+
+  test('the «starts immediately» consent is stored on the checkout only when given', async () => {
+    const given = fixture();
+    await createSubscriptionCheckoutSession(
+      { user: given.user, planId: String(planId), immediateStartConsent: true },
+      given.dependencies
+    );
+    expect(given.dependencies.OperationModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ immediateStartConsentAt: expect.any(Date) })
+    );
+    // An older app build sends nothing: the checkout still works, with no consent recorded.
+    const older = fixture();
+    await startCheckout(older);
+    expect(older.dependencies.OperationModel.create.mock.calls[0][0]).not.toHaveProperty(
+      'immediateStartConsentAt'
+    );
+  });
+
+  describe('VAT on subscription invoices (opt-in tax rate)', () => {
+    const rate = (over = {}) => ({
+      id: 'txr_vat',
+      active: true,
+      inclusive: true,
+      percentage: 25,
+      livemode: false,
+      ...over,
+    });
+    const settings = require('../services/config/settings');
+    const realSetting = settings.getSettingSync;
+    afterEach(() => jest.restoreAllMocks());
+    const withRate = (taxRate) => {
+      // The admin saved a test-mode tax rate («Priser og grenser»).
+      jest
+        .spyOn(settings, 'getSettingSync')
+        .mockImplementation((key) =>
+          key === 'STRIPE_VAT_TAX_RATE_ID_TEST' ? 'txr_vat' : realSetting(key)
+        );
+      const f = fixture();
+      f.stripe.taxRates = {
+        retrieve: jest.fn(async () => {
+          if (taxRate instanceof Error) throw taxRate;
+          return taxRate;
+        }),
+      };
+      return f;
+    };
+    const subscriptionData = (f) =>
+      f.stripe.checkout.sessions.create.mock.calls[0][0].subscription_data;
+
+    test('without a configured rate nothing changes', async () => {
+      const f = fixture();
+      await startCheckout(f);
+      expect(subscriptionData(f)).not.toHaveProperty('default_tax_rates');
+    });
+
+    test('an inclusive 25 % rate of this mode is put on the subscription', async () => {
+      const f = withRate(rate());
+      await startCheckout(f);
+      expect(f.stripe.taxRates.retrieve).toHaveBeenCalledWith('txr_vat');
+      expect(subscriptionData(f).default_tax_rates).toEqual(['txr_vat']);
+    });
+
+    test.each([
+      ['exclusive (would add 25 % on top)', { inclusive: false }],
+      ['not 25 %', { percentage: 15 }],
+      ['archived', { active: false }],
+      ['the live mode', { livemode: true }],
+    ])('a rate that is %s is refused: the price is never raised', async (_label, over) => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const f = withRate(rate(over));
+      await expect(startCheckout(f)).resolves.toEqual({ url: 'https://stripe.test/checkout' });
+      expect(subscriptionData(f)).not.toHaveProperty('default_tax_rates');
+    });
+
+    test('a rate Stripe cannot read does not block the checkout', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const f = withRate(new Error('No such tax rate'));
+      await expect(startCheckout(f)).resolves.toEqual({ url: 'https://stripe.test/checkout' });
+      expect(subscriptionData(f)).not.toHaveProperty('default_tax_rates');
+    });
   });
 
   test('rejects a business plan for a private account and vice versa', async () => {
@@ -480,8 +563,9 @@ describe('Subscription V2 checkout service', () => {
     ).rejects.toMatchObject({ status: 404, code: 'CHECKOUT_SESSION_NOT_FOUND' });
   });
 
-  test('feature flag is opt-in and return URL configuration is validated', () => {
-    expect(checkoutEnabled({})).toBe(false);
+  test('feature flag is on unless "false", and return URL configuration is validated', () => {
+    expect(checkoutEnabled({})).toBe(true);
+    expect(checkoutEnabled({ SUBSCRIPTION_V2_CHECKOUT_ENABLED: 'false' })).toBe(false);
     expect(checkoutEnabled({ SUBSCRIPTION_V2_CHECKOUT_ENABLED: 'true' })).toBe(true);
     expect(() => returnUrls({ FRONTEND_URL: 'javascript:alert(1)' })).toThrow(SubscriptionV2Error);
     expect(() =>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { statusLabel } from '../constants/statuses';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -24,6 +25,16 @@ interface TimelineItem {
   userId: any;
   data?: any;
 }
+
+/** Payment.status in words (it was printed raw: released, disputed, partially_refunded). */
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  pending: 'Venter',
+  completed: 'Betalt',
+  released: 'Utbetalt',
+  disputed: 'Tvist',
+  partially_refunded: 'Delvis refundert',
+  refunded: 'Refundert',
+};
 
 export default function CompletedJobPage() {
   const { orderId } = useParams<{ orderId?: string }>();
@@ -128,7 +139,12 @@ export default function CompletedJobPage() {
           <div>
             <h1 className="text-xl font-bold text-gray-900">{service.title || 'Oppdrag'}</h1>
             <p className="text-sm text-gray-500">
-              {order ? `Fullført ${formatDate(order.updatedAt)}` : 'Fullført oppdrag'}
+              {/* The order's real state: a cancelled one is not "Fullført". */}
+              {order
+                ? order.status === 'completed'
+                  ? `Fullført ${formatDate(order.updatedAt)}`
+                  : statusLabel(order.status)
+                : 'Fullført oppdrag'}
             </p>
           </div>
         </div>
@@ -428,7 +444,9 @@ export default function CompletedJobPage() {
                     <div className="flex items-center justify-between mb-4">
                       <div>
                         <p className="text-sm text-gray-500">Betalingsstatus</p>
-                        <p className="font-medium capitalize">{payment.status}</p>
+                        <p className="font-medium">
+                          {PAYMENT_STATUS_LABELS[payment.status] ?? 'Ukjent status'}
+                        </p>
                       </div>
                       <div>
                         <p className="text-sm text-gray-500">Beløp</p>

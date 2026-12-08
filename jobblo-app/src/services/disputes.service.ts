@@ -59,3 +59,33 @@ export function stripInternalMessages(dispute: Dispute): Dispute {
   if (!Array.isArray(dispute.messages)) return { ...dispute, messages: [] };
   return { ...dispute, messages: dispute.messages.filter((m) => m?.isInternal !== true) };
 }
+
+/** The parties settle a dispute themselves (client rule 2026-12-07). */
+export async function proposeDisputeAgreement(
+  orderId: string,
+  body: {
+    outcome: 'release_to_provider' | 'full_refund_to_customer' | 'split_payment';
+    providerAmount?: number;
+  }
+) {
+  return (
+    await apiClient.post(
+      `/safepay/contract/${requireId(orderId, 'orderId')}/dispute/agreement`,
+      body
+    )
+  ).data;
+}
+export async function acceptDisputeAgreement(orderId: string) {
+  return (
+    await apiClient.post(
+      `/safepay/contract/${requireId(orderId, 'orderId')}/dispute/agreement/accept`
+    )
+  ).data;
+}
+export async function declineDisputeAgreement(orderId: string) {
+  return (
+    await apiClient.post(
+      `/safepay/contract/${requireId(orderId, 'orderId')}/dispute/agreement/decline`
+    )
+  ).data;
+}

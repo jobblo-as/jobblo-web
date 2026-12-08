@@ -11,6 +11,7 @@ import {
   type PushNotificationData,
 } from '../src/services/pushNotifications.service';
 import { NotificationRealtime } from '../src/components/NotificationRealtime';
+import { OrderRealtime } from '../src/components/OrderRealtime';
 import { useAuthStore } from '../src/store/authStore';
 import { loadThemePreference } from '../src/theme/themePreference';
 import { apiBaseUrl } from '../src/api/client';
@@ -18,6 +19,9 @@ import { captureError, setScreen, startMonitoring } from '../src/monitoring/repo
 import { BugReportSheet } from '../src/features/bugReport/BugReportSheet';
 import { useBugReport } from '../src/features/bugReport/store';
 import { useMaintenanceStatus } from '../src/hooks/useMaintenanceStatus';
+import { MEMBERSHIP_ENABLED } from '../src/config/features';
+import { getSafePayCheckout } from '../src/services/safepay.service';
+import { resolveOrderRoute } from '../src/utils/orderRoute';
 
 // Before the first render, so a crash while mounting is reported too.
 void startMonitoring(apiBaseUrl);
@@ -169,12 +173,36 @@ export default function RootLayout() {
         const serviceId = data.serviceId || data.jobId;
         if (!serviceId) return;
         router.push({ pathname: '/(app)/jobs/[id]', params: { id: serviceId } });
+      } else if (
+        (data.type === 'application_status' || data.type === 'order' || data.type === 'payment') &&
+        data.orderId
+      ) {
+        // An order event (paid, ready for review, dispute, payout), or an order notice sent
+        // without an event (the auto-release warning): open that order on the viewer's side.
+        const orderId = data.orderId;
+        const rawUserId = useAuthStore.getState().user?._id;
+        const userId = typeof rawUserId === 'string' ? rawUserId : null;
+        getSafePayCheckout(orderId)
+          .then((res) => resolveOrderRoute(res.order, userId))
+          .catch(() => null)
+          .then((route) => router.push(route ?? '/(app)/my-applications'));
       } else if (data.type === 'application_status') {
         router.push('/(app)/my-applications');
+      } else if (data.type === 'application' && (data.serviceId || data.jobId)) {
+        // A job notice without an event (renovation contract signing, a withdrawn application):
+        // the job page, which links on to the contract.
+        router.push({
+          pathname: '/(app)/jobs/[id]',
+          params: { id: (data.serviceId || data.jobId)! },
+        });
       } else if (data.type === 'support_ticket') {
         router.push('/(app)/profile/support');
-      } else if (data.type === 'system') {
-        // An admin update to everyone: it is in "Varsler".
+      } else if (data.type === 'subscription_payment_failed') {
+        // A renewal payment failed. Where plans are off (iOS) the notice is in Varsler.
+        router.push(MEMBERSHIP_ENABLED ? '/(app)/profile/settings/subscription' : '/(app)/alerts');
+      } else {
+        // Anything else (an admin update, a chat report asking for more information, a type
+        // this version does not know): the notice is in "Varsler". A tap used to do nothing.
         router.push('/(app)/alerts');
       }
     },
@@ -207,6 +235,7 @@ export default function RootLayout() {
     <AppProviders>
       <ThemeProvider value={dark ? JOBBLO_DARK : DefaultTheme}>
         <NotificationRealtime />
+        <OrderRealtime />
         <Stack
           screenOptions={{
             headerShown: false,

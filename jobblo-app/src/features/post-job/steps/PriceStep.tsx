@@ -164,7 +164,7 @@ export function PriceStep() {
               ))}
             </View>
             {!market ? (
-              <Text className="mt-2 text-center text-[0.75rem] text-muted">
+              <Text className="mt-2 text-center text-[0.8125rem] text-muted">
                 {ai?.note ||
                   t(
                     'Prisen er et anslag basert på jobbtype, størrelse og vanlige timepriser.',

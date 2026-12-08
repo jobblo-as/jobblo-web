@@ -61,12 +61,77 @@ function readinessFromAccount(account) {
   };
 }
 
+/**
+ * The cached Connect fields on User, from the one formula above. The cache used to be written
+ * by a second, shorter formula (stripeConnectController: details_submitted + payouts_enabled),
+ * so a restricted account could read 'enabled' in admin and monitoring while the payout gate
+ * refused it.
+ */
+function connectCacheFields(account) {
+  const r = readinessFromAccount(account);
+  return {
+    payoutOnboardingStatus: r.payoutOnboardingStatus,
+    payoutEnabled: r.payoutEnabled,
+    chargesEnabled: r.chargesEnabled,
+    detailsSubmitted: r.detailsSubmitted,
+    payoutOnboardingLastRefreshedAt: new Date(),
+  };
+}
+
+/**
+ * `account.updated` (a Connect webhook): re-read the account from Stripe and refresh the cache
+ * of the user who owns it. Nothing listened before, so the cache changed only when the user
+ * opened their payout settings. Returns whether a user was updated.
+ */
+async function syncConnectAccountFromStripe(accountId, livemode, deps = {}) {
+  if (typeof accountId !== 'string' || !accountId) return false;
+  const stripe = deps.stripe || (await getStripeForMode(livemode === false));
+  const account = await stripe.accounts.retrieve(accountId);
+  if (!account || account.id !== accountId) return false;
+  const field = livemode === false ? 'stripeConnectAccountIdTest' : 'stripeConnectAccountId';
+  const directField = livemode === false ? 'stripeDirectAccountIdTest' : 'stripeDirectAccountId';
+  const filter = { $or: [{ [field]: accountId }, { [directField]: accountId }] };
+  // Never cross owners: the account names its Jobblo user when we created it.
+  if (account.metadata?.jobbloUserId) filter._id = account.metadata.jobbloUserId;
+  const result = await User.updateOne(filter, { $set: connectCacheFields(account) });
+  return result.matchedCount > 0;
+}
+
+/**
+ * Is the provider ready for SafePay work? With direct charges switched on (point 2), the new
+ * direct account is the one that counts and the one the payout settings set up; a provider who
+ * only has the older account stays ready (their orders use the platform flow, as before) and
+ * is told to set up the new one (`needsDirectAccount`).
+ */
 async function getConnectReadiness(userId, selectedConfig) {
+  let config = selectedConfig;
   try {
-    const config = selectedConfig || (await getStripeConfiguration());
-    const accountField = config.testMode ? 'stripeConnectAccountIdTest' : 'stripeConnectAccountId';
+    config ||= await getStripeConfiguration();
+  } catch (error) {
+    throw new StripeConnectUnavailableError(error);
+  }
+  // Lazy: directCharges requires this module.
+  const { directChargesEnabled } = require('./safepay/directCharges');
+  if (!directChargesEnabled()) return readinessOf(userId, config, 'platform');
+  const direct = await readinessOf(userId, config, 'direct');
+  if (direct.ready) return { ...direct, needsDirectAccount: false };
+  const legacy = await readinessOf(userId, config, 'platform');
+  return legacy.ready
+    ? { ...legacy, needsDirectAccount: true }
+    : { ...direct, needsDirectAccount: true };
+}
+
+async function readinessOf(userId, config, kind) {
+  try {
+    const { directAccountField, directReadiness } = require('./safepay/directCharges');
+    const accountField =
+      kind === 'direct'
+        ? directAccountField(config.testMode)
+        : config.testMode
+          ? 'stripeConnectAccountIdTest'
+          : 'stripeConnectAccountId';
     const user = await User.findById(userId).select(
-      'stripeConnectAccountId stripeConnectAccountIdTest payoutOnboardingStatus payoutEnabled chargesEnabled detailsSubmitted connectAccountCreatedAt payoutOnboardingLastRefreshedAt'
+      `${accountField} payoutOnboardingStatus payoutEnabled chargesEnabled detailsSubmitted connectAccountCreatedAt payoutOnboardingLastRefreshedAt`
     );
     if (!user) {
       const error = new Error('Bruker ikke funnet');
@@ -77,6 +142,7 @@ async function getConnectReadiness(userId, selectedConfig) {
     const accountId = user[accountField];
     const base = {
       mode: config.mode,
+      accountKind: kind,
       hasAccount: Boolean(accountId),
       accountId: accountId || null,
       payoutEnabled: false,
@@ -99,7 +165,7 @@ async function getConnectReadiness(userId, selectedConfig) {
       error.code = 'STRIPE_CONNECT_ACCOUNT_MODE_MISMATCH';
       throw error;
     }
-    const r = readinessFromAccount(account);
+    const r = kind === 'direct' ? directReadiness(account) : readinessFromAccount(account);
     return {
       ...base,
       ready: r.ready,
@@ -152,6 +218,8 @@ function sendConnectReadinessFailure(res, errorOrReadiness) {
 module.exports = {
   getConnectReadiness,
   readinessFromAccount,
+  connectCacheFields,
+  syncConnectAccountFromStripe,
   sendConnectReadinessFailure,
   StripeConnectUnavailableError,
   REQUIRED_MESSAGE,

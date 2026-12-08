@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Chat = require('../../models/ChatMessage');
+const { isChatRestricted } = require('../../utils/chatRestriction');
 const ChatReport = require('../../models/ChatReport');
 const Order = require('../../models/Order');
 const Payment = require('../../models/Payment');
@@ -74,9 +75,15 @@ const getChats = asyncHandler(async (req, res) => {
       'completed',
       'disputed',
       'cancelled',
-      'restricted',
     ];
     if (validStatuses.includes(req.query.status)) query.status = req.query.status;
+    // Restriction is its own field now; old restricted chats still carry the status.
+    if (req.query.status === 'restricted') {
+      query.$and = [
+        ...(query.$and || []),
+        { $or: [{ restrictedAt: { $ne: null } }, { status: 'restricted' }] },
+      ];
+    }
   }
 
   // Filter: reported / not reported
@@ -303,6 +310,8 @@ const getChatById = asyncHandler(async (req, res) => {
     chat: {
       _id: chat._id,
       status: chat.status,
+      restrictedAt: chat.restrictedAt ?? null,
+      restricted: isChatRestricted(chat),
       agreedPrice: chat.agreedPrice,
       createdAt: chat.createdAt,
       updatedAt: chat.updatedAt,
@@ -429,4 +438,45 @@ const logChatAccess = asyncHandler(async (req, res) => {
   return sendSuccess(res, { logged: true });
 });
 
-module.exports = { getChats, getChatById, getChatMessages, getChatReports, logChatAccess };
+// ── Lift a restriction ──────────────────────────────────────────────────────────
+// The chat report outcome «Chat begrenset» restricts; nothing could undo it.
+const liftRestriction = asyncHandler(async (req, res) => {
+  const id = parseObjectId(req.params.chatId);
+  if (!id) return sendError(res, 'Ugyldig Chat ID.', 400);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (reason.length < 5 || reason.length > 500) {
+    return sendError(res, 'Begrunnelse er påkrevd (5–500 tegn).', 400);
+  }
+
+  const chat = await Chat.findById(id).select('status restrictedAt orderId').lean();
+  if (!chat) return sendError(res, 'Chat ikke funnet.', 404);
+  if (!isChatRestricted(chat)) return sendError(res, 'Chatten er ikke begrenset.', 409);
+
+  const set = { restrictedAt: null, restrictedBy: null };
+  // ponytail: a chat restricted before `restrictedAt` lost its stage to 'restricted'; give it
+  // the nearest one. The order itself is untouched and keeps the real status.
+  if (chat.status === 'restricted') set.status = chat.orderId ? 'contracted' : 'requested';
+  await Chat.updateOne({ _id: id }, { $set: set });
+
+  await logActivity({
+    adminId: req.user._id,
+    action: 'other',
+    targetModel: 'other',
+    targetId: id,
+    description: `Admin opphevet chat-begrensning. Årsak: ${reason}`,
+    metadata: { chatId: id, reason },
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+
+  return sendSuccess(res, { restricted: false }, 'Begrensningen er opphevet.');
+});
+
+module.exports = {
+  getChats,
+  getChatById,
+  getChatMessages,
+  getChatReports,
+  logChatAccess,
+  liftRestriction,
+};

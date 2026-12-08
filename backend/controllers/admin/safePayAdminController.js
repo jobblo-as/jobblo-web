@@ -13,7 +13,7 @@ const {
 } = require('../../utils/apiResponse');
 const { parsePagination, parseObjectId, parseSort, parseDate } = require('../../utils/pagination');
 const { logActivity } = require('../../services/admin/activityService');
-const { safePayFee, customerTotal } = require('../../utils/safePayAmounts');
+const { safePayCalculation } = require('../../utils/safePayAmounts');
 
 const SORT_FIELDS = ['createdAt', 'updatedAt', 'agreedPrice'];
 
@@ -26,24 +26,25 @@ const getSafePayList = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
   const sort = parseSort(req.query.sortBy, req.query.sortOrder, SORT_FIELDS, 'createdAt');
 
-  const query = {};
+  // SafePay only: a direct hire («Velg uten SafePay») moves no money through Jobblo, and it
+  // was listed with a fee and counted in the totals.
+  const query = { paymentMethod: { $ne: 'direct' } };
 
   if (req.query.status) {
     const valid = [
-      'pending',
-      'accepted',
-      'declined',
-      'in_progress',
-      'completed',
-      'cancelled',
       'awaiting_payment',
       'paid',
+      'in_progress',
+      'ready_for_review',
+      'completed',
       'disputed',
+      'cancelled',
+      'declined',
     ];
     if (valid.includes(req.query.status)) query.status = req.query.status;
   }
   if (req.query.paymentStatus) {
-    const valid = ['unpaid', 'pending', 'paid', 'refunded'];
+    const valid = ['unpaid', 'pending', 'paid', 'partially_refunded', 'refunded'];
     if (valid.includes(req.query.paymentStatus)) query.paymentStatus = req.query.paymentStatus;
   }
   if (req.query.timeoutReview === 'true') {
@@ -122,12 +123,12 @@ const getSafePayList = asyncHandler(async (req, res) => {
 
   // Fee calculation (3% Jobblo fee)
   const enriched = orders.map((o) => {
-    const fee = o.agreedPrice ? safePayFee(o.agreedPrice) : 0;
+    const calc = safePayCalculation(o);
     return {
       ...o,
-      fee,
-      customerTotal: o.agreedPrice ? customerTotal(o) : null,
-      providerNet: o.agreedPrice ? o.agreedPrice - fee : null,
+      fee: o.agreedPrice ? calc.fee : 0,
+      customerTotal: o.agreedPrice ? calc.total : null,
+      providerNet: o.agreedPrice ? calc.providerNet : null,
       dispute: disputeMap[String(o._id)] ?? null,
       safePayStatus: safePayMap[String(o._id)]
         ? {
@@ -174,6 +175,7 @@ const getSafePayList = asyncHandler(async (req, res) => {
 const getSafePaySummary = asyncHandler(async (req, res) => {
   const [orderStats, disputeStats, revenueStats] = await Promise.all([
     Order.aggregate([
+      { $match: { paymentMethod: { $ne: 'direct' } } },
       {
         $group: {
           _id: '$status',
@@ -266,8 +268,8 @@ const getSafePayDetail = asyncHandler(async (req, res) => {
 
   if (!order) return sendError(res, 'Kontrakt ikke funnet.', 404);
 
-  // Fee calculation
-  const fee = order.agreedPrice ? Math.round(order.agreedPrice * 0.03) : 0;
+  // Fee calculation: who paid it follows from what was charged (safePayAmounts).
+  const calc = safePayCalculation(order);
 
   const [payment, safePayHistory, dispute, chat] = await Promise.all([
     Payment.findOne({ orderId: id })
@@ -312,6 +314,13 @@ const getSafePayDetail = asyncHandler(async (req, res) => {
         ? `...${payment.stripePaymentIntentId.slice(-8)}`
         : null,
       stripeSessionId: null, // Never exposed
+      // The refund rows on the detail page read these; they were never sent, so a refunded
+      // payment looked untouched. The refund id is truncated like the payment intent.
+      capturedAmountMinor: payment.capturedAmountMinor ?? null,
+      refundAmountMinor: payment.refundAmountMinor ?? null,
+      refundedAmountMinor: payment.refundedAmountMinor ?? null,
+      refundStatus: payment.refundStatus ?? null,
+      stripeRefundId: payment.stripeRefundId ? `...${payment.stripeRefundId.slice(-8)}` : null,
       createdAt: payment.createdAt,
       updatedAt: payment.updatedAt,
     };
@@ -320,9 +329,9 @@ const getSafePayDetail = asyncHandler(async (req, res) => {
   return sendSuccess(res, {
     order: {
       ...order,
-      fee,
-      customerTotal: order.agreedPrice ? order.agreedPrice + fee : null,
-      providerNet: order.agreedPrice ? order.agreedPrice - fee : null,
+      fee: order.agreedPrice ? calc.fee : 0,
+      customerTotal: order.agreedPrice ? calc.total : null,
+      providerNet: order.agreedPrice ? calc.providerNet : null,
     },
     payment: safePay,
     safePayHistory: safePayHistory
@@ -497,7 +506,48 @@ const getSafePayChat = asyncHandler(async (req, res) => {
   });
 });
 
+// ── Retry a failed start-deadline refund ──────────────────────────────────────
+/**
+ * POST /api/admin/safepay/:orderId/retry-timeout-refund
+ * Stripe failed the automatic refund of an order whose provider never started. Nothing
+ * retries that on its own, so the admin authorizes one new attempt here.
+ */
+const RETRY_RESULT_MESSAGES = {
+  refunded: 'Refusjonen er gjennomført.',
+  pending: 'Refusjonen er sendt til Stripe og venter på bekreftelse.',
+  reconciliation_required: 'Stripe-svaret er uklart; refusjonen avstemmes automatisk.',
+  failed: 'Stripe avviste refusjonen igjen. Kontakt kunden for annen tilbakebetaling.',
+  manual_review: 'Ordren krever manuell gjennomgang (se feilkoden).',
+};
+const retryTimeoutRefund = asyncHandler(async (req, res) => {
+  const id = parseObjectId(req.params.orderId);
+  if (!id) return sendError(res, 'Ugyldig ordre-ID.', 400);
+
+  const { retryFailedTimeoutRefund } = require('../../services/safepay/providerConnectTimeout');
+  const result = await retryFailedTimeoutRefund(id, req.user._id);
+  if (result === null) {
+    return sendError(res, 'Ordren har ingen mislykket refusjon som kan prøves igjen.', 409);
+  }
+
+  await logActivity({
+    adminId: req.user._id,
+    action: 'other',
+    targetModel: 'Order',
+    targetId: id,
+    description: `Ny refusjon etter tidsfrist godkjent. Resultat: ${result}`,
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+
+  return sendSuccess(
+    res,
+    { result },
+    RETRY_RESULT_MESSAGES[result] || 'Forsøket ble hoppet over; prøv igjen om litt.'
+  );
+});
+
 module.exports = {
+  retryTimeoutRefund,
   getSafePayList,
   getSafePaySummary,
   getSafePayDetail,

@@ -24,6 +24,7 @@ type Job = {
   categories?: string[];
   createdAt?: string;
   location?: { city?: string; address?: string };
+  safePayPreferred?: boolean;
 };
 
 export function Jobs() {
@@ -84,11 +85,13 @@ export function Jobs() {
                 </div>
 
                 <div className="flex items-center justify-between gap-3 px-2">
-                  <span className="flex h-7 items-center gap-1.5 rounded-full bg-[#EAF1E9] px-3 text-[0.75rem] font-semibold text-[#2E6641]">
-                    <ShieldCheck size={12} strokeWidth={2.4} />
-                    SafePay
-                  </span>
-                  <span className="truncate text-[0.75rem] text-[#9B9E96]">
+                  {job.safePayPreferred !== false && (
+                    <span className="flex h-7 items-center gap-1.5 rounded-full bg-[#EAF1E9] px-3 text-[0.75rem] font-semibold text-[#2E6641]">
+                      <ShieldCheck size={12} strokeWidth={2.4} />
+                      SafePay
+                    </span>
+                  )}
+                  <span className="ml-auto truncate text-[0.75rem] text-[#9B9E96]">
                     {job.promoted
                       ? 'Sponset'
                       : job.createdAt

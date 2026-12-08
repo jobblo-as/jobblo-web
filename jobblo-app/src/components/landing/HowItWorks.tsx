@@ -21,7 +21,8 @@ const STEPS = [
   {
     id: '04',
     title: 'Få betalt trygt',
-    description: 'Betalingen frigis via SafePay så snart jobben er godkjent.',
+    description:
+      'Sett opp utbetaling med Stripe via Jobblo. Pengene holdes trygt og utbetales når jobben er godkjent.',
   },
 ];
 

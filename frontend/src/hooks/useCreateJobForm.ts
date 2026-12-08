@@ -90,6 +90,8 @@ interface InitialData {
   postalCode?: string;
   categories?: string | string[];
   urgent?: boolean;
+  /** "Betal trygt med SafePay": the owner's choice; the final one is made when hiring. */
+  safePayPreferred?: boolean;
   equipment?: string;
   fromDate?: string;
   toDate?: string;
@@ -251,6 +253,10 @@ export const useCreateJobForm = (
   });
   // Hast paid on "Nesten ferdig" before publishing: sent with the job, the server checks it.
   const [urgentPurchaseId, setUrgentPurchaseId] = useState<string | null>(null);
+  // SafePay on by default; the owner may choose to pay the provider directly instead.
+  const [safePayPreferred, setSafePayPreferred] = useState<boolean>(
+    initialData?.safePayPreferred !== false
+  );
   // "Avbryt" in the loading dialog: stops the request, so no late answer reaches the form.
   const aiAbort = useRef<AbortController | null>(null);
   const cancelAiSmartFill = () => aiAbort.current?.abort();
@@ -1076,21 +1082,22 @@ export const useCreateJobForm = (
     return true;
   };
 
-  const handleFinalSubmit = async () => {
+  /** Publishes or saves the job; resolves true once the server took it. */
+  const handleFinalSubmit = async (): Promise<boolean> => {
     // Defensive guard: if we're somehow already submitting, ignore the click
     // (prevents double-submission and any "stuck loading" state from a previous
     // failed run that didn't reach `finally`).
-    if (isSubmitting) return;
-    if (!validateAll()) return;
+    if (isSubmitting) return false;
+    if (!validateAll()) return false;
 
     // Narrowing for TypeScript — step 2 above already refuses to pass without a pin, and
     // publishing without one used to fall back to Oslo city centre, putting the job in the
     // wrong place with no warning at all.
-    if (!coordinates) return;
+    if (!coordinates) return false;
 
     if (!onSubmit) {
       toast.error('Kunne ikke sende skjemaet. Prøv igjen.');
-      return;
+      return false;
     }
 
     setIsSubmitting(true);
@@ -1102,6 +1109,7 @@ export const useCreateJobForm = (
       formData.append('price', values.price.toString());
       if (hourlyRate) formData.append('hourlyRate', hourlyRate.toString());
       formData.append('urgent', urgent.toString());
+      formData.append('safePayPreferred', String(safePayPreferred));
       if (aiJobType.current) formData.append('jobType', aiJobType.current);
       formData.append('maxApplicants', maxApplicants.toString());
       formData.append('equipment', equipment);
@@ -1177,6 +1185,7 @@ export const useCreateJobForm = (
         serverSync.current = serverSync.current.then(() => deleteJobDraft(id)).catch(() => {});
         queryClient.invalidateQueries({ queryKey: ['job-drafts'] });
       }
+      return true;
     } catch (error) {
       // The draft is deliberately left intact here — this catch is the failed
       // publish path, and it is the only copy of what the user typed.
@@ -1184,6 +1193,7 @@ export const useCreateJobForm = (
       toast.error(
         getErrorMessage(error, 'Det oppstod en feil ved sending av oppdraget. Prøv igjen.')
       );
+      return false;
     } finally {
       // Always reset — even if the onSubmit promise never resolves or a
       // previous run crashed before reaching its own finally.
@@ -1340,6 +1350,8 @@ export const useCreateJobForm = (
     cancelAiSmartFill,
     urgentPurchaseId,
     setUrgentPurchaseId,
+    safePayPreferred,
+    setSafePayPreferred,
     aiDraftRows,
     applyAiDraft,
     handleNext,

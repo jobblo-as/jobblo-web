@@ -184,7 +184,7 @@ async function queueStats() {
       {
         key: 'payouts',
         name: 'Provider payouts',
-        worker: 'Scheduler: retryFailedPayouts (2 h)',
+        worker: 'Scheduler: retryFailedPayouts + payApprovedOrdersWithoutPayout (2 h)',
         retryPolicy: 'Failed payouts retried, then reconciliation_required',
         duplicatePrevention: 'Unique orderId + idempotencyKey; payout lock lease',
       },

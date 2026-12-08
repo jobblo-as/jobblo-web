@@ -1,4 +1,6 @@
 const mongoose = require('mongoose');
+const { dualWriteMinor } = require('../utils/minorUnits');
+const { projectSchema } = require('../services/renovation/project');
 
 // Subschema for time entries
 const timeEntrySchema = new mongoose.Schema(
@@ -26,8 +28,14 @@ const serviceSchema = new mongoose.Schema(
     title: { type: String, required: true },
     description: { type: String },
     price: { type: Number, min: 0, required: true },
+    // Øre twins (utils/minorUnits.js), written by the model.
+    priceMinor: { type: Number, min: 0 },
+    hourlyRateMinor: { type: Number, min: 0 },
     hourlyRate: { type: Number, min: 0 },
     paymentType: { type: String },
+    // The owner's choice when posting: pay through SafePay (default) or directly. The final
+    // choice is made when hiring ("Velg og betal med SafePay" / "Velg uten SafePay").
+    safePayPreferred: { type: Boolean, default: true },
 
     // Lokasjon
     location: {
@@ -80,6 +88,9 @@ const serviceSchema = new mongoose.Schema(
     // job is reminded once at most.
     photoReminderSentAt: { type: Date, default: null },
     promoted: { type: Boolean, default: false },
+    // When a paid promotion (Vipps, services/promotion) runs out; the scheduler's
+    // expirePromotedMarks clears `promoted`. Null for a mark an admin set by hand.
+    promotedUntil: { type: Date, default: null },
     status: {
       type: String,
       enum: [
@@ -129,6 +140,10 @@ const serviceSchema = new mongoose.Schema(
       default: 'private',
     },
 
+    // A renovation project from the planner: listed on the "Oppussing" page for businesses.
+    // Copied from the poster's own draft on publish, never from the request body.
+    renovation: { type: projectSchema, default: undefined },
+
     views: { type: Number, default: 0 },
     maxApplicants: { type: Number, default: 0 }, // 0 means unlimited
     // Hours and notes are for the owner and the assigned worker only (progressController
@@ -151,6 +166,11 @@ const serviceSchema = new mongoose.Schema(
 
 serviceSchema.index({ location: '2dsphere' });
 serviceSchema.index({ createdAt: -1 });
+// The "Oppussing" page (GET /api/renovation/projects): only the few renovation jobs are indexed.
+serviceSchema.index(
+  { status: 1, createdAt: -1, 'renovation.plan.quality': 1 },
+  { name: 'renovation_projects', partialFilterExpression: { 'renovation.plan': { $exists: true } } }
+);
 // The public job list filters on status (PUBLIC_SERVICE_STATUSES) and sorts by date or price
 // (utils/serviceSort.js). With only { createdAt } Mongo walked every listing — completed and
 // cancelled ones included — to find the first public page. These answer it from the index.
@@ -164,12 +184,19 @@ serviceSchema.index({ userId: 1, createdAt: -1 }); // "my posted jobs", profile 
 serviceSchema.index({ status: 1, price: -1, createdAt: -1 });
 serviceSchema.index({ categories: 1, status: 1, price: 1, createdAt: -1 });
 serviceSchema.index({ categories: 1, status: 1, price: -1, createdAt: -1 });
-// The default list order is paid «Haster» first, then newest ({ urgent: -1, createdAt: -1 },
-// utils/serviceSort.js); these also serve the urgent filter and its count.
-// ponytail: databases built earlier keep an unused { status: 1, urgent: 1, createdAt: -1 };
-// drop it by hand once this is live.
-serviceSchema.index({ status: 1, urgent: -1, createdAt: -1 });
-serviceSchema.index({ categories: 1, status: 1, urgent: -1, createdAt: -1 });
+// The default list order is paid «Haster» first, then a paid promotion (Vipps), then newest
+// ({ urgent: -1, promoted: -1, createdAt: -1 }, utils/serviceSort.js); these also serve the
+// urgent filter and its count.
+// ponytail: databases built earlier keep the unused { status: 1, urgent: 1, createdAt: -1 } and
+// { status: 1, urgent: -1, createdAt: -1 } (and their categories forms); drop them by hand once
+// this is live.
+serviceSchema.index({ status: 1, urgent: -1, promoted: -1, createdAt: -1 });
+serviceSchema.index({ categories: 1, status: 1, urgent: -1, promoted: -1, createdAt: -1 });
+// The expiry sweep (scheduler expirePromotedMarks): only promoted jobs are indexed.
+serviceSchema.index(
+  { promotedUntil: 1 },
+  { name: 'promoted_until', partialFilterExpression: { promoted: true } }
+);
 
 // Any write clears the cached public job reads (utils/cache namespace "services": list, nearby,
 // detail), from whichever route or job made it. Except the view counter: it changes on every
@@ -197,5 +224,13 @@ for (const op of [
     void require('../utils/cache').invalidate('services');
   });
 }
+
+// Øre twins of the kroner amounts, kept in step by the model (utils/minorUnits.js).
+serviceSchema.plugin(dualWriteMinor, {
+  pairs: [
+    ['price', 'priceMinor'],
+    ['hourlyRate', 'hourlyRateMinor'],
+  ],
+});
 
 module.exports = mongoose.model('Service', serviceSchema);

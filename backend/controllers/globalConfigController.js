@@ -1,4 +1,5 @@
 const GlobalConfig = require('../models/GlobalConfig');
+const settings = require('../services/config/settings');
 
 exports.getConfigs = async (req, res) => {
   try {
@@ -43,14 +44,47 @@ exports.getConfigByKey = async (req, res) => {
   }
 };
 
+/** GET /api/config/public — the business settings the web and the app show (no login). */
+exports.getPublicSettings = async (req, res) => {
+  await settings.getSetting('SAFEPAY_FEE_PERCENT'); // re-reads the cache when stale
+  res.set('Cache-Control', 'public, max-age=60');
+  res.status(200).json(settings.publicSettings());
+};
+
 exports.updateConfig = async (req, res) => {
   try {
     const { key, value } = req.body;
+    if (typeof key !== 'string' || !key)
+      return res.status(400).json({ message: 'key is required' });
+    // Business settings: validated and logged in one place.
+    if (settings.DEFINITIONS[key]) {
+      const result = await settings.updateSetting({
+        key,
+        value,
+        admin: req.user,
+        ip: req.ip,
+        userAgent: req.headers?.['user-agent'],
+      });
+      if (result.error) return res.status(400).json({ message: result.error });
+      const config = await GlobalConfig.findOne({ key });
+      return res.status(200).json({ message: 'Config updated successfully', config });
+    }
+    const before = await GlobalConfig.findOne({ key }).lean();
     const config = await GlobalConfig.findOneAndUpdate(
       { key },
       { value },
       { new: true, upsert: true }
     );
+    // Every switch (STRIPE_TEST_MODE too) leaves a trace of who changed it.
+    await settings.logConfigChange({
+      key,
+      from: before ? before.value : null,
+      to: value,
+      admin: req.user,
+      ip: req.ip,
+      userAgent: req.headers?.['user-agent'],
+      configId: config?._id,
+    });
     res.status(200).json({ message: 'Config updated successfully', config });
   } catch (err) {
     console.error(err);
@@ -64,7 +98,7 @@ exports.initializeConfigs = async (req, res) => {
       {
         key: 'FREE_PRIVATE_JOBS_UNDER_10000',
         value: true,
-        description: 'Private users get free contact for jobs under 10,000 NOK',
+        description: 'Private users get free contact for jobs under 5,000 NOK',
       },
       {
         key: 'ADS_FOR_NON_SUBSCRIBERS',

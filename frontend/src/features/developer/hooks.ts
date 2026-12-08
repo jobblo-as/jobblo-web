@@ -2,7 +2,13 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useSearchParams } from 'react-router-dom';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { devApi, type ErrorStatus, type Query, type RangeKey } from '../../api/developer';
+import {
+  devApi,
+  type ConnectAccountKind,
+  type ErrorStatus,
+  type Query,
+  type RangeKey,
+} from '../../api/developer';
 
 /** Header-level preferences shared by every developer page. */
 export const useDevPrefs = create<{ autoRefresh: boolean; setAutoRefresh: (v: boolean) => void }>()(
@@ -304,10 +310,10 @@ export const useDevConnectHealth = () =>
     staleTime: 5 * 60_000,
     ...opts,
   });
-export const useDevConnectProvider = (userId?: string) =>
+export const useDevConnectProvider = (userId?: string, account?: ConnectAccountKind) =>
   useQuery({
-    queryKey: ['dev', 'connect', userId],
-    queryFn: () => devApi.connectProvider(userId!),
+    queryKey: ['dev', 'connect', userId, account],
+    queryFn: () => devApi.connectProvider(userId!, account),
     enabled: Boolean(userId),
     retry: false,
   });

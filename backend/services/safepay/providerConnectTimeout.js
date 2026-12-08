@@ -11,6 +11,7 @@ const JobRequest = require('../../models/JobRequest');
 const SafePayHistory = require('../../models/SafePayHistory');
 const { getStripeForMode } = require('../../config/stripe');
 const { executeRefund } = require('../stripe/financialOperations');
+const { isDirect, onAccountArgs } = require('./directCharges');
 const { notify } = require('../notifications');
 const { logApplicationError } = require('../../utils/errorLogger');
 
@@ -42,7 +43,8 @@ async function verifyCapturedPayment(stripe, order, payment) {
     order.checkoutMode !== (testMode ? 'test' : 'live') ||
     !order.checkoutSessionId ||
     payment.stripeSessionId !== order.checkoutSessionId ||
-    !order.checkoutCustomerId ||
+    // A direct order (point 2) is paid on the provider's account, without a platform customer.
+    (!isDirect(order) && !order.checkoutCustomerId) ||
     !order.paymentIntentId ||
     payment.stripePaymentIntentId !== order.paymentIntentId ||
     !Number.isSafeInteger(order.checkoutAmountMinor) ||
@@ -51,11 +53,21 @@ async function verifyCapturedPayment(stripe, order, payment) {
     throw reviewRequired('Payment references or Stripe mode do not match the order.');
   }
 
-  const session = await stripe.checkout.sessions.retrieve(order.checkoutSessionId);
-  const intent = await stripe.paymentIntents.retrieve(order.paymentIntentId);
+  const session = await stripe.checkout.sessions.retrieve(
+    order.checkoutSessionId,
+    ...onAccountArgs(order)
+  );
+  const intent = await stripe.paymentIntents.retrieve(
+    order.paymentIntentId,
+    ...onAccountArgs(order)
+  );
   const chargeId = idOf(intent.latest_charge);
   if (!chargeId) throw reviewRequired('The captured payment has no verifiable charge.');
-  const charge = await stripe.charges.retrieve(chargeId, { expand: ['dispute'] });
+  const charge = await stripe.charges.retrieve(
+    chargeId,
+    ...onAccountArgs(order, { expand: ['dispute'] })
+  );
+  const customer = isDirect(order) ? undefined : order.checkoutCustomerId;
   const expectedLivemode = !testMode;
   if (
     session.id !== order.checkoutSessionId ||
@@ -64,7 +76,7 @@ async function verifyCapturedPayment(stripe, order, payment) {
     session.payment_status !== 'paid' ||
     session.livemode !== expectedLivemode ||
     idOf(session.payment_intent) !== order.paymentIntentId ||
-    idOf(session.customer) !== order.checkoutCustomerId ||
+    (customer && idOf(session.customer) !== customer) ||
     String(session.metadata?.orderId) !== String(order._id) ||
     String(session.metadata?.userId) !== String(order.customerId) ||
     session.amount_total !== order.checkoutAmountMinor ||
@@ -75,7 +87,7 @@ async function verifyCapturedPayment(stripe, order, payment) {
     intent.status !== 'succeeded' ||
     intent.amount !== order.checkoutAmountMinor ||
     intent.amount_received !== order.checkoutAmountMinor ||
-    idOf(intent.customer) !== order.checkoutCustomerId ||
+    (customer && idOf(intent.customer) !== customer) ||
     intent.currency !== session.currency ||
     charge.id !== chargeId ||
     charge.livemode !== expectedLivemode ||
@@ -83,7 +95,7 @@ async function verifyCapturedPayment(stripe, order, payment) {
     charge.captured !== true ||
     charge.amount !== order.checkoutAmountMinor ||
     idOf(charge.payment_intent) !== order.paymentIntentId ||
-    idOf(charge.customer) !== order.checkoutCustomerId ||
+    (customer && idOf(charge.customer) !== customer) ||
     charge.currency !== session.currency ||
     // `disputed` stays true after a chargeback is WON; only an open or lost one blocks.
     (charge.disputed === true && !['won', 'warning_closed'].includes(charge.dispute?.status))
@@ -375,9 +387,16 @@ async function markManualReview(order, operationKey, reason) {
   }
 }
 
+/** The refund operation key; an admin-authorized retry gets a new one (new Stripe idempotency). */
+function timeoutOperationKeys(candidate) {
+  const base = `safepay-connect-timeout:${candidate._id}:${candidate.paymentIntentId || 'missing'}`;
+  const attempt = candidate.providerConnectTimeout?.refundAttempt || 0;
+  return { base, operationKey: attempt > 0 ? `${base}:retry${attempt}` : base };
+}
+
 async function processOrder(candidate, now) {
   const payment = await Payment.findOne({ orderId: candidate._id });
-  const operationKey = `safepay-connect-timeout:${candidate._id}:${candidate.paymentIntentId || 'missing'}`;
+  const { base, operationKey } = timeoutOperationKeys(candidate);
   const claim = await Order.findOneAndUpdate(
     {
       _id: candidate._id,
@@ -439,6 +458,8 @@ async function processOrder(candidate, now) {
       StripeFinancialOperation.findOne({
         orderId: candidate._id,
         operationKey: { $ne: operationKey },
+        // This timeout's own earlier attempts that Stripe failed are not another operation.
+        $nor: [{ operationKey: { $regex: `^${escapeRegExp(base)}` }, status: 'failed' }],
       }),
       Service.findById(candidate.serviceId).select('status'),
     ]);
@@ -454,16 +475,21 @@ async function processOrder(candidate, now) {
     // The refund depends only on whether the job was started by the deadline, not on the
     // provider's Stripe Connect status: a connected provider who never starts is refunded too.
     const paymentIntentId = payment.stripePaymentIntentId;
-    const { operation, refund, status } = await executeRefund(stripe, {
-      operationKey,
-      orderId: candidate._id,
-      paymentId: payment._id,
-      stripeMode,
-      paymentIntentId,
-      chargeId: verified.chargeId,
-      amount: verified.session.amount_total,
-      currency: verified.session.currency,
-    });
+    const { operation, refund, status } = await executeRefund(
+      stripe,
+      {
+        operationKey,
+        orderId: candidate._id,
+        paymentId: payment._id,
+        stripeMode,
+        paymentIntentId,
+        chargeId: verified.chargeId,
+        amount: verified.session.amount_total,
+        currency: verified.session.currency,
+      },
+      // A direct order is refunded from the provider's account, the fee with it.
+      ...(isDirect(candidate) ? [{ stripeAccount: candidate.chargeAccountId }] : [])
+    );
 
     if (status === 'succeeded') {
       const completed = await completeTimeoutRefund(candidate, payment, operation, refund);
@@ -650,7 +676,7 @@ async function cancelUnconnectedPaidOrders(now = new Date()) {
     ],
   })
     .select(
-      '_id status paymentStatus startedAt serviceId customerId providerId chatId agreedPrice checkoutMode checkoutSessionId checkoutAmountMinor checkoutCurrency checkoutCustomerId paymentIntentId providerConnectDeadlineAt providerConnectDeadlineDays'
+      '_id status paymentStatus startedAt serviceId customerId providerId chatId agreedPrice checkoutMode checkoutSessionId checkoutAmountMinor checkoutCurrency checkoutCustomerId chargeModel chargeAccountId paymentIntentId providerConnectDeadlineAt providerConnectDeadlineDays providerConnectTimeout.refundAttempt'
     )
     .limit(50)
     .lean();
@@ -684,7 +710,7 @@ async function recordReadyProvidersBeforeDeadline(now = new Date()) {
     providerConnectDeadlineAt: { $gt: now },
     'providerConnectTimeout.status': { $ne: 'provider_ready' },
   })
-    .select('_id providerId providerConnectDeadlineAt')
+    .select('_id providerId providerConnectDeadlineAt chargeModel chargeAccountId')
     .limit(50)
     .lean();
   const counts = { scanned: candidates.length, ready: 0, retry: 0 };
@@ -698,11 +724,14 @@ async function recordReadyProvidersBeforeDeadline(now = new Date()) {
     let ready;
     try {
       const stripe = await getStripeForMode(payment.stripeLivemode === false);
-      ready = await providerIsPayoutReady(
-        stripe,
-        candidate.providerId,
-        payment.stripeLivemode === false
-      );
+      // A direct order was charged on the provider's ready account (point 2).
+      ready =
+        isDirect(candidate) ||
+        (await providerIsPayoutReady(
+          stripe,
+          candidate.providerId,
+          payment.stripeLivemode === false
+        ));
     } catch (error) {
       try {
         await SafePayHistory.updateOne(
@@ -849,8 +878,47 @@ async function applyTimeoutRefundResult(order, payment, operation, refund, statu
   return Boolean(updated);
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * An admin authorizes a new refund after Stripe failed the first one. `failed` is never
+ * retried on its own (the same idempotency key would only replay the failure), and there
+ * was no way to authorize a new attempt, so the customer's money sat on the platform.
+ * Compare-and-swap out of `failed`; the refund then runs at once with a fresh key.
+ * Returns the processOrder result ('refunded', 'pending', 'failed', 'manual_review', ...)
+ * or null when the order is not in a failed timeout refund.
+ */
+async function retryFailedTimeoutRefund(orderId, adminId, now = new Date()) {
+  const claimed = await Order.findOneAndUpdate(
+    { _id: orderId, 'providerConnectTimeout.status': 'failed', paymentStatus: 'paid' },
+    {
+      $set: {
+        'providerConnectTimeout.status': 'pending',
+        'providerConnectTimeout.lockUntil': now,
+        'providerConnectTimeout.lastErrorCode': null,
+      },
+      $inc: { 'providerConnectTimeout.refundAttempt': 1 },
+      $push: {
+        history: {
+          action: 'timeout_refund_retry_authorized',
+          userId: adminId,
+          timestamp: now,
+          data: { reason: CANCEL_REASON },
+        },
+      },
+    },
+    { new: true }
+  ).lean();
+  if (!claimed) return null;
+  return processOrder(claimed, now);
+}
+
 module.exports = {
   CANCEL_REASON,
+  retryFailedTimeoutRefund,
+  timeoutOperationKeys,
   verifyCapturedPayment,
   providerIsPayoutReady,
   completeTimeoutRefund,

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Text, View } from 'react-native';
+import { applicationStepCount } from '../../utils/orderStatus';
 
 const steps = [
   { key: 'applied', label: 'Søkt' },
@@ -16,16 +17,9 @@ export function ApplicationFlowSteps({
   applicationStatus?: 'pending' | 'accepted' | 'declined';
   orderStatus?: string | null;
 }) {
-  const hasAccepted = applicationStatus === 'accepted';
-  const hasOrder = !!orderStatus;
-  const hasPaid = orderStatus === 'paid';
-  const isWorking = ['in_progress', 'ready_for_review', 'completed'].includes(orderStatus ?? '');
-  const isDone = orderStatus === 'completed';
-
-  const completedStates = [true, hasAccepted || hasOrder, hasPaid, isWorking, isDone];
-
-  const completedCount = completedStates.filter(Boolean).length;
-  const current = steps[Math.min(completedCount, steps.length - 1)];
+  // Steps done, counted from the start; the label is the last one reached.
+  const completedCount = applicationStepCount(applicationStatus, orderStatus);
+  const current = steps[completedCount - 1];
 
   return (
     <View className="mt-4">

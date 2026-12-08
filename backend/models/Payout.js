@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { dualWriteMinor } = require('../utils/minorUnits');
 
 const payoutSchema = new mongoose.Schema(
   {
@@ -31,6 +32,11 @@ const payoutSchema = new mongoose.Schema(
     platformFee: { type: Number, required: true, min: 0 },
     taxAmount: { type: Number, required: true, min: 0, default: 0 },
     netProviderAmount: { type: Number, required: true, min: 0 },
+    // Øre twins (written by the model). The Stripe transfer itself is computed in øre.
+    grossAmountMinor: { type: Number, min: 0 },
+    platformFeeMinor: { type: Number, min: 0 },
+    taxAmountMinor: { type: Number, min: 0 },
+    netProviderAmountMinor: { type: Number, min: 0 },
     currency: { type: String, required: true, default: 'nok', uppercase: true },
 
     // Source references
@@ -68,6 +74,9 @@ const payoutSchema = new mongoose.Schema(
     // Stripe Connect transfer
     stripeTransferId: { type: String, trim: true, index: true, unique: true, sparse: true },
     stripeConnectAccountId: { type: String, trim: true },
+    // Direct-charge orders (point 2): no transfer exists; the money leaves the provider's own
+    // account as a Stripe payout (po_…) to their bank, made by the platform.
+    stripeBankPayoutId: { type: String, trim: true, index: true, unique: true, sparse: true },
     stripeLivemode: { type: Boolean, default: null },
     financialSyncStatus: {
       type: String,
@@ -123,5 +132,15 @@ payoutSchema.methods.transitionTo = function (nextStatus, extra = {}) {
   if (nextStatus === 'failed') this.transferFailedAt = new Date();
   Object.assign(this, extra);
 };
+
+// Øre twins of the kroner amounts, kept in step by the model (utils/minorUnits.js).
+payoutSchema.plugin(dualWriteMinor, {
+  pairs: [
+    ['grossAmount', 'grossAmountMinor'],
+    ['platformFee', 'platformFeeMinor'],
+    ['taxAmount', 'taxAmountMinor'],
+    ['netProviderAmount', 'netProviderAmountMinor'],
+  ],
+});
 
 module.exports = mongoose.model('Payout', payoutSchema);

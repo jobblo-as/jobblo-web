@@ -22,11 +22,28 @@ const STATUS_OPTIONS = [
   { label: 'Avbrutt', value: 'cancelled' },
   { label: 'Venter betaling', value: 'awaiting_payment' },
   { label: 'Betalt', value: 'paid' },
+  { label: 'Klar til godkjenning', value: 'ready_for_review' },
+  { label: 'Tvist', value: 'disputed' },
+  { label: 'Avslått', value: 'declined' },
 ];
+/**
+ * When "Avbryt" can succeed, mirroring the backend (orderState: a legal move to
+ * `cancelled`, and money held on the order must have been refunded first). The old rule,
+ * "not cancelled, completed or paid", showed it on declined orders (no such move) and on
+ * in_progress / ready_for_review / disputed ones holding money, where it always failed.
+ */
+const MONEY_HELD_STATUSES = ['paid', 'in_progress', 'ready_for_review', 'disputed'];
+const canAdminCancel = (o: AdminOrder) =>
+  // ...and never while a Stripe checkout is open (the server answers 409).
+  !['open', 'pending'].includes(o.checkoutSessionStatus ?? '') &&
+  (['pending', 'accepted', 'awaiting_payment'].includes(o.status) ||
+    (MONEY_HELD_STATUSES.includes(o.status) && o.paymentStatus === 'refunded'));
+
 const PAYMENT_OPTIONS = [
   { label: 'Ubetalt', value: 'unpaid' },
   { label: 'Venter', value: 'pending' },
   { label: 'Betalt', value: 'paid' },
+  { label: 'Delvis refundert', value: 'partially_refunded' },
   { label: 'Refundert', value: 'refunded' },
 ];
 
@@ -123,7 +140,7 @@ export default function OrdersPage() {
       key: 'actions',
       header: 'Handlinger',
       render: (o) =>
-        !['cancelled', 'completed', 'paid'].includes(o.status) ? (
+        canAdminCancel(o) ? (
           <Button
             size="xs"
             variant="destructive"

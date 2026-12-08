@@ -28,6 +28,7 @@ const {
   cameraHint,
   photosForText,
   editChanges,
+  stillSameListing,
 } = await import('./flow.ts');
 
 // Order, and the arrange-photos screen is skipped both ways when there are no photos.
@@ -325,5 +326,13 @@ assert.equal(
   'Speil?\n\nStørrelse: 120 x 80 cm\nHvor: Badet'
 );
 assert.equal(appendAnswers('Speil?', [{ label: 'Når', answer: '' }]), 'Speil?');
+
+// A draft save that finishes after the user opened another draft or started an edit leaves
+// the form alone (rescan fix 19, 2026-12-03); it used to overwrite the opened draft's id.
+assert.equal(stillSameListing({ draftId: null }, { draftId: null, editId: null }), true);
+assert.equal(stillSameListing({ draftId: 'd1' }, { draftId: 'd1', editId: null }), true);
+assert.equal(stillSameListing({ draftId: null }, { draftId: 'd2', editId: null }), false);
+assert.equal(stillSameListing({ draftId: 'd1' }, { draftId: 'd2', editId: null }), false);
+assert.equal(stillSameListing({ draftId: null }, { draftId: null, editId: 'job1' }), false);
 
 console.log('post-job flow: ok');

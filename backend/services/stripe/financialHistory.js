@@ -4,6 +4,7 @@ const StripeBankPayoutRecord = require('../../models/StripeBankPayoutRecord');
 const StripeFinancialSyncState = require('../../models/StripeFinancialSyncState');
 const Payout = require('../../models/Payout');
 const User = require('../../models/User');
+const { minorOf } = require('../../utils/minorUnits');
 
 const PAYOUT_STATUSES = new Set(['pending', 'in_transit', 'paid', 'failed', 'canceled']);
 const PAGE_SIZE = 100;
@@ -25,9 +26,17 @@ function safePayoutFailure(code) {
   return 'Stripe rapporterte at bankutbetalingen mislyktes. Kontroller Stripe-kontoen.';
 }
 
+// The provider's direct-charge account (point 2, services/safepay/directCharges.js).
+const directModeField = (livemode) =>
+  livemode ? 'stripeDirectAccountId' : 'stripeDirectAccountIdTest';
+
 async function providerForAccount(accountId, livemode) {
   if (!accountId) return null;
-  const provider = await User.findOne({ [modeField(livemode)]: accountId })
+  // The provider's older account, or their direct-charge account (point 2).
+  const directField = directModeField(livemode);
+  const provider = await User.findOne({
+    $or: [{ [modeField(livemode)]: accountId }, { [directField]: accountId }],
+  })
     .select('_id')
     .lean();
   return provider?._id || null;
@@ -100,7 +109,7 @@ async function recordStripeTransfer(transfer, { livemode, event, source = 'webho
       transfer.metadata?.payoutId === String(payout._id) &&
       transfer.metadata?.orderId === String(payout.orderId) &&
       destination === payout.stripeConnectAccountId &&
-      Number(transfer.amount) === Math.round(Number(payout.netProviderAmount) * 100) &&
+      Number(transfer.amount) === minorOf(payout, 'netProviderAmount') &&
       String(transfer.currency || '').toLowerCase() ===
         String(payout.currency || '').toLowerCase() &&
       (payout.stripeLivemode === null ||
@@ -119,7 +128,7 @@ async function recordStripeTransfer(transfer, { livemode, event, source = 'webho
       );
       throw new Error('Stripe transfer does not match the authorized payout');
     }
-    await Payout.updateOne(
+    const moved = await Payout.findOneAndUpdate(
       { _id: payout._id, status: { $in: ['processing', 'reconciliation_required'] } },
       {
         $set: {
@@ -131,8 +140,16 @@ async function recordStripeTransfer(transfer, { livemode, event, source = 'webho
           failureCode: null,
           failureReason: null,
         },
-      }
-    );
+      },
+      { new: true }
+    ).lean();
+    // The webhook can be the first to learn the transfer happened (the service crashed or
+    // timed out after Stripe moved the money). It used to stop at the Payout row, leaving
+    // the Payment unreleased, the order's payout lock held and the earnings uncredited.
+    if (moved) {
+      const { settleTransferredPayout } = require('../payout/releasePayoutToProvider');
+      await settleTransferredPayout(moved);
+    }
   }
   const providerId = payout?.providerId || (await providerForAccount(destination, livemode));
   const orderId =
@@ -334,39 +351,54 @@ async function syncBankPayoutsPage(stripe, account, livemode, requestedBy) {
   }
 }
 
+/**
+ * One batch of the read-only scheduler sync: per provider, the older account's transfers and
+ * bank payouts, and the direct account's bank payouts (point 2: no transfers go there; its
+ * bank payouts are the SafePay payouts themselves). Webhooks stay the first source.
+ */
 async function reconcileConnectedAccountsBatch(stripe, livemode, { limit = 10 } = {}) {
   const schedulerKey = `scheduler_accounts:${livemode ? 'live' : 'test'}`;
   let schedulerState = await StripeFinancialSyncState.findOne({ key: schedulerKey }).lean();
-  let query = { [modeField(livemode)]: { $exists: true, $ne: null } };
+  const directField = directModeField(livemode);
+  const hasAccount = {
+    $or: [
+      { [modeField(livemode)]: { $exists: true, $ne: null } },
+      { [directField]: { $nin: [null, ''] } },
+    ],
+  };
+  let query = { ...hasAccount };
   if (schedulerState?.cursor && mongoose.Types.ObjectId.isValid(schedulerState.cursor)) {
     query._id = { $gt: schedulerState.cursor };
   }
-  let providers = await User.find(query)
-    .select('_id stripeConnectAccountId stripeConnectAccountIdTest')
-    .sort({ _id: 1 })
-    .limit(limit)
-    .lean();
+  const fields = `_id ${modeField(livemode)} ${directField}`;
+  let providers = await User.find(query).select(fields).sort({ _id: 1 }).limit(limit).lean();
   if (!providers.length && schedulerState?.cursor) {
     await StripeFinancialSyncState.updateOne(
       { key: schedulerKey },
       { $set: { cursor: null, status: 'idle', hasMore: true } }
     );
-    providers = await User.find({ [modeField(livemode)]: { $exists: true, $ne: null } })
-      .select('_id stripeConnectAccountId stripeConnectAccountIdTest')
-      .sort({ _id: 1 })
-      .limit(limit)
-      .lean();
+    providers = await User.find(hasAccount).select(fields).sort({ _id: 1 }).limit(limit).lean();
   }
 
   const results = [];
   for (const provider of providers) {
     const accountId = provider[modeField(livemode)];
+    const directAccountId = provider[directField];
     try {
-      const [transfers, bankPayouts] = await Promise.all([
-        syncTransfersPage(stripe, { id: accountId }, livemode),
-        syncBankPayoutsPage(stripe, { id: accountId }, livemode),
-      ]);
-      results.push({ providerId: String(provider._id), status: 'ok', transfers, bankPayouts });
+      const result = { providerId: String(provider._id), status: 'ok' };
+      if (accountId) {
+        [result.transfers, result.bankPayouts] = await Promise.all([
+          syncTransfersPage(stripe, { id: accountId }, livemode),
+          syncBankPayoutsPage(stripe, { id: accountId }, livemode),
+        ]);
+      }
+      if (directAccountId)
+        result.directBankPayouts = await syncBankPayoutsPage(
+          stripe,
+          { id: directAccountId },
+          livemode
+        );
+      results.push(result);
     } catch (err) {
       results.push({
         providerId: String(provider._id),

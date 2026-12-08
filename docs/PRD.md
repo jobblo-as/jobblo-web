@@ -71,8 +71,7 @@ Order hamesha: **Vipps** (orange `#FF5B24`) → **Google** → email/password. i
 ## 8. Non-goals (abhi nahi)
 
 - Customer app ka i18n (sirf Norwegian; admin dashboard me no/en hai).
-- SafePay ke bahar hire karna ("Velg uten SafePay" hata diya gaya).
-- Checkout par Vipps/Apple Pay — jab tak backend payment method Stripe ko forward na kare.
+- Checkout par Vipps — jab tak Stripe Vipps private preview approve na kare (code tayyar: admin switch «Vipps i SafePay, Haster og fremheving»). Apple Pay / Google Pay Stripe Checkout mein card ke saath aate hain (Stripe Dashboard par depend).
 - Nakli ratings, counts, testimonials.
 - App ka force-update endpoint, production me Docker, migration framework, dashboard se rollback.
 - iOS par membership kharidna (App Store 3.1.1) — app me membership sirf flag ke saath, iOS par kabhi nahi.

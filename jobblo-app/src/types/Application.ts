@@ -42,9 +42,24 @@ export interface JobRequest {
   updatedAt: string;
 }
 
+/** A business's offer on a renovation project: kroner, dates as YYYY-MM-DD. */
+export interface OfferInput {
+  price: number;
+  /** Whether `price` includes VAT (mva). */
+  vatIncluded: boolean;
+  includes: string;
+  startDate: string;
+  durationDays: number;
+  validUntil: string;
+}
+
 export interface CreateJobRequestPayload {
   serviceId: string;
   message?: string;
+  /** "Jeg ønsker SafePay": the applicant asks to be paid through SafePay. */
+  providerWantsSafePay?: boolean;
+  /** Required on a renovation project; ignored on other jobs. */
+  offer?: OfferInput;
 }
 
 export interface ApplyError {
@@ -109,6 +124,8 @@ export interface ApplicationOrderSummary {
 export interface MyApplication {
   _id: string;
   status: ApplicationStatus;
+  /** The applicant withdrew it themselves (status is then 'declined'). */
+  withdrawnAt?: string | null;
   message: string;
   appliedAt: string;
   service: ApplicationServiceSummary | null;

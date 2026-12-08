@@ -5,6 +5,7 @@ import { toast } from 'react-hot-toast';
 import {
   getPlans,
   updatePlan,
+  updatePlanPrice,
   getConfigs,
   updateConfig,
   initializeConfigs,
@@ -209,10 +210,15 @@ export default function PlansAdminPage() {
       toast.error('Navn er påkrevd.');
       return;
     }
+    const newPrice = Number(form.price);
     try {
+      // The price goes first through its own endpoint (new Stripe Prices); only then the rest.
+      if (newPrice !== editTarget.price) {
+        await updatePlanPrice(editTarget._id, newPrice);
+      }
       const updatedPlan = {
         name: form.name.trim(),
-        price: parseFloat(form.price) || 0,
+        price: newPrice,
         type: form.type,
         isActive: form.isActive,
         featuresText: form.featuresText.filter((f) => f.trim()),
@@ -308,6 +314,36 @@ export default function PlansAdminPage() {
       ),
     },
     {
+      // Bought extra contacts: price, how many may be bought a month, wait between uses.
+      // Off until both a price and a monthly maximum are set.
+      key: 'extra',
+      header: 'Ekstra kontakter',
+      render: (p) => {
+        const price = p.entitlements?.perContactPrice ?? 0;
+        const max = p.entitlements?.maxContact ?? 0;
+        const wait = p.entitlements?.ContactUnlock ?? 0;
+        if (price <= 0 || max <= 0)
+          return (
+            <div className="text-xs" data-testid={`plan-extra-${p._id}`}>
+              <span className="font-medium text-amber-600">Av</span>
+              <p className="text-muted-foreground">
+                {max <= 0 ? 'Sett maks per måned' : 'Sett pris'}
+              </p>
+            </div>
+          );
+        return (
+          <div className="text-xs" data-testid={`plan-extra-${p._id}`}>
+            <p className="tabular-nums text-foreground">
+              {price} NOK · maks {max}/mnd
+            </p>
+            <p className="text-muted-foreground">
+              {wait > 0 ? `Ventetid ${wait} min` : 'Ingen ventetid'}
+            </p>
+          </div>
+        );
+      },
+    },
+    {
       key: 'visibility',
       header: 'Synlighet',
       render: (p) => <Badge variant="outline">Nivå {p.entitlements?.visibilityLevel ?? 0}</Badge>,
@@ -354,10 +390,10 @@ export default function PlansAdminPage() {
   const numberFields: [keyof PlanForm, string, string, string?, string?][] = [
     ['freeContact', 'ep-contacts', 'Gratis kontakter/mnd'],
     ['radius', 'ep-radius', 'Søkeradius (km)'],
-    ['perContactPrice', 'ep-extra-price', 'Ekstra kontakt (NOK)', '0.01'],
-    ['ContactUnlock', 'ep-unlock', 'Tilgangsforsinkelse (min)'],
+    ['perContactPrice', 'ep-extra-price', 'Ekstra kontakt: pris per kontakt (NOK)', '0.01'],
+    ['ContactUnlock', 'ep-unlock', 'Ekstra kontakt: ventetid mellom bruk (min)'],
     ['maxJobsValue', 'ep-max-jobs', 'Maks jobbverdi (NOK)', '0.01'],
-    ['maxContact', 'ep-max-contact', 'Maks kontakter'],
+    ['maxContact', 'ep-max-contact', 'Ekstra kontakter: maks kjøp per måned (0 = av)'],
     ['visibilityLevel', 'ep-visibility', 'Synlighet (0-5)', undefined, '5'],
   ];
 
@@ -449,7 +485,13 @@ export default function PlansAdminPage() {
                 min="0"
                 value={form.price}
                 onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))}
+                disabled={!(editTarget && editTarget.price > 0)}
               />
+              <p className="text-xs text-muted-foreground">
+                {editTarget && editTarget.price > 0
+                  ? 'Ny pris lages i Stripe og gjelder nye kjøp. Kan ikke endres mens pakken har aktive abonnenter.'
+                  : 'Gratispakken har ingen pris.'}
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ep-type">Type *</Label>

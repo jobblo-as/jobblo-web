@@ -33,11 +33,12 @@ import { cn } from '@/lib/utils';
 import { getErrorMessage } from '../../utils/getErrorMessage';
 import { ReportStatus, ReportType } from './reportBadges';
 
+/** User.accountStatus (the old map had suspended/banned/deleted, which never exist). */
 const ACCOUNT: Record<string, string> = {
   active: 'Aktiv',
-  suspended: 'Suspendert',
-  banned: 'Utestengt',
-  deleted: 'Slettet',
+  verified: 'Verifisert',
+  inactive: 'Deaktivert',
+  deactivated: 'Slettet (anonymisert)',
 };
 
 const SERVICE_STATUS: Record<string, string> = {
@@ -455,6 +456,21 @@ export default function JobReportDetailPage() {
                   ? `Saksbehandler: ${report.assignedAdminId.name}.`
                   : 'Ingen har tatt saken.'}
               </p>
+            )}
+            {(report.history?.length ?? 0) > 1 && (
+              <ol className="mt-3 space-y-2 border-t pt-3 text-xs" data-testid="job-report-history">
+                {report.history!.map((h) => (
+                  <li key={`${h.status}-${h.at}`} className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <ReportStatus s={h.status} />
+                      <span className="text-muted-foreground">
+                        {h.by?.name ?? 'Ukjent'} · {dateTime(h.at)}
+                      </span>
+                    </div>
+                    {h.note ? <p className="whitespace-pre-wrap">{h.note}</p> : null}
+                  </li>
+                ))}
+              </ol>
             )}
           </Section>
         </div>

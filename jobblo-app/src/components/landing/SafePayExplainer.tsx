@@ -1,5 +1,7 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { ArrowRight } from 'lucide-react-native';
 import { TC, tc } from '../../theme/colors';
 
 // The panel is dark green in both themes, so its headings stay light. TC.page turned
@@ -28,6 +30,7 @@ const STAGES = [
 ];
 
 export function SafePayExplainer() {
+  const router = useRouter();
   return (
     <View style={{ backgroundColor: TC.brandDeep, paddingVertical: 64 }}>
       <View style={{ paddingHorizontal: 20 }}>
@@ -139,6 +142,44 @@ export function SafePayExplainer() {
           Du betaler aldri direkte til en fremmed. Beløpet står hos SafePay til jobben er godkjent
           av deg — og begge parter kan åpne en tvist i stedet for å godkjenne.
         </Text>
+
+        {/* For the person doing the job (Abdi's payments task 1, as the web): SafePay pays out to
+            a Stripe account set up through Jobblo. This screen is logged out, so log in first;
+            login then opens the payout settings (afterLogin.ts). */}
+        <View
+          style={{
+            marginTop: 28,
+            paddingTop: 24,
+            borderTopWidth: 1,
+            borderTopColor: '#EFF0EA29',
+            gap: 18,
+          }}
+        >
+          <Text style={{ color: ON_DEEP, fontSize: 16, lineHeight: 24 }}>
+            Skal du få betalt med SafePay? Sett opp utbetaling gratis via Jobblo med Stripe – det
+            tar et par minutter.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Sett opp utbetaling"
+            onPress={() => router.push({ pathname: '/(auth)/login', params: { next: 'payout' } })}
+            style={({ pressed }) => ({
+              alignSelf: 'flex-start',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              minHeight: 48,
+              paddingHorizontal: 22,
+              borderRadius: 999,
+              backgroundColor: pressed ? '#A6CDAF' : '#8FBF9A',
+            })}
+          >
+            <Text style={{ color: TC.brandDeep, fontSize: 15, fontWeight: '700' }}>
+              Sett opp utbetaling
+            </Text>
+            <ArrowRight size={17} color={TC.brandDeep} strokeWidth={2.2} />
+          </Pressable>
+        </View>
       </View>
     </View>
   );

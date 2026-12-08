@@ -15,6 +15,8 @@ export type ConnectStatusResponse = {
   accountId?: string | null;
   connectedAt?: string;
   lastRefreshed?: string;
+  // SafePay is now charged on the provider's own Stripe account (point 2); set up the new one.
+  needsDirectAccount?: boolean;
 };
 
 export type AccountLinkResponse = {

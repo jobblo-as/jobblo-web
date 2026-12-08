@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useUserStore } from '../stores/userStore';
 import { CheckCircle2, Loader2 } from 'lucide-react';
+import { oauthErrorMessage } from '../features/auth/oauthErrors';
+import { takeOAuthReturn } from '../features/auth/oauthReturnTo';
 
 export default function OAuthSuccess() {
   const navigate = useNavigate();
   const bootstrap = useUserStore((state) => state.bootstrap);
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
+  const [errorText, setErrorText] = useState<string | null>(null);
   // StrictMode runs effects twice in dev; schedule the redirect only once.
   const started = useRef(false);
 
@@ -28,10 +31,16 @@ export default function OAuthSuccess() {
 
         // Vipps/Google failure redirects carry ?error=... and were never read, so
         // a failed login landed on a blank form with no explanation.
+        // The code goes on to /login too, which shows it again over the form; a bare
+        // /login used to drop the reason and leave an empty form.
         const oauthError = urlParams.get('error');
         if (oauthError) {
+          setErrorText(oauthErrorMessage(oauthError));
           setStatus('error');
-          setTimeout(() => navigate('/login'), 3000);
+          setTimeout(
+            () => navigate(`/login?error=${encodeURIComponent(oauthError)}`, { replace: true }),
+            3000
+          );
           return;
         }
 
@@ -44,14 +53,15 @@ export default function OAuthSuccess() {
         if (!useUserStore.getState().isAuthenticated) throw new Error('No session after OAuth');
         setStatus('success');
 
-        // Premium feel: Give user 2 seconds to see the success state
-        setTimeout(() => {
-          navigate('/home');
-        }, 2000);
+        // Back to where the visitor was going before signing in (as email login does),
+        // else the role's home.
+        const role = useUserStore.getState().user?.role;
+        const target = takeOAuthReturn(role === 'developer' ? '/developer' : '/home');
+        setTimeout(() => navigate(target, { replace: true }), 2000);
       } catch (error) {
         console.error('OAuth Profile Fetch Error:', error);
         setStatus('error');
-        setTimeout(() => navigate('/login'), 3000);
+        setTimeout(() => navigate('/login?error=oauth_failed', { replace: true }), 3000);
       }
     };
 
@@ -100,7 +110,8 @@ export default function OAuthSuccess() {
               {status === 'loading' && 'Vi henter profilen din.'}
               {status === 'success' && 'Kontoen er bekreftet. Sender deg videre.'}
               {status === 'error' &&
-                'Vi fikk ikke bekreftet kontoen din. Sender deg tilbake til innlogging.'}
+                (errorText ??
+                  'Vi fikk ikke bekreftet kontoen din. Sender deg tilbake til innlogging.')}
             </p>
 
             {/* Progress indicator */}

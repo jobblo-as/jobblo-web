@@ -201,6 +201,11 @@ const updateStatus = asyncHandler(async (req, res) => {
   const validStatuses = ChatReport.schema.path('status').enumValues;
   if (!status || !validStatuses.includes(status)) return sendError(res, 'Ugyldig status.', 400);
 
+  // Closing goes through resolve / dismiss, which record the decision; this route set a
+  // terminal status with no resolution at all.
+  if (TERMINAL_STATUSES.includes(status))
+    return sendError(res, 'Bruk «Løs» eller «Avvis» for å avslutte en rapport.', 400);
+
   const report = await ChatReport.findById(id);
   if (!report) return sendError(res, 'Rapport ikke funnet.', 404);
   if (TERMINAL_STATUSES.includes(report.status))
@@ -319,7 +324,7 @@ async function closeReport(req, res, status) {
     'no_violation',
     'warning_issued',
     'content_violation',
-    'user_restricted',
+    // 'user_restricted' is gone: no restriction exists to apply, and the outcome promised one.
     'user_suspended',
     'chat_restricted',
     'safepay_dispute_opened',
@@ -335,6 +340,39 @@ async function closeReport(req, res, status) {
   if (!report) return sendError(res, 'Rapport ikke funnet.', 404);
   if (TERMINAL_STATUSES.includes(report.status))
     return sendError(res, 'Rapporten er allerede avsluttet.', 409);
+
+  // Outcomes that name an effect now have it (they used to be written and nothing happened).
+  if (outcome === 'safepay_dispute_opened' && !report.disputeId) {
+    return sendError(res, 'Opprett SafePay-tvisten først («Opprett SafePay-tvist»).', 400);
+  }
+  if (outcome === 'chat_restricted') {
+    if (!report.chatId) return sendError(res, 'Rapporten gjelder ingen chat.', 400);
+    // Not `status`: the order stage rewrites that and would lift the restriction.
+    await Chat.updateOne(
+      { _id: report.chatId, restrictedAt: null },
+      { $set: { restrictedAt: new Date(), restrictedBy: req.user._id } }
+    );
+  }
+  if (outcome === 'user_suspended') {
+    const User = require('../../models/User');
+    const target = await User.findById(report.reportedUser).select('role accountStatus').lean();
+    if (!target) return sendError(res, 'Den rapporterte brukeren finnes ikke.', 404);
+    if (['superAdmin', 'developer', 'admin'].includes(target.role)) {
+      return sendError(res, 'En ansatt kan ikke suspenderes herfra.', 409);
+    }
+    // As the users page "Deaktiver" does; never over an anonymised account.
+    await User.updateOne(
+      { _id: report.reportedUser, accountStatus: { $nin: ['inactive', 'deactivated'] } },
+      {
+        $set: {
+          accountStatus: 'inactive',
+          deactivatedAt: new Date(),
+          deactivatedBy: req.user._id,
+        },
+      }
+    );
+    await require('../../models/Session').deleteMany({ userId: report.reportedUser });
+  }
 
   report.status = status;
   report.resolution = { outcome, reason, resolvedBy: req.user._id, resolvedAt: new Date() };
@@ -394,6 +432,9 @@ const createDisputeFromReport = asyncHandler(async (req, res) => {
   if (!report) return sendError(res, 'Rapport ikke funnet.', 404);
   if (report.disputeId)
     return sendError(res, 'Tvist er allerede opprettet for denne rapporten.', 409);
+  // A closed report has its decision; a dispute from it would freeze a payout after the fact.
+  if (TERMINAL_STATUSES.includes(report.status))
+    return sendError(res, 'Rapporten er avsluttet. Gjenåpne den først.', 409);
 
   const orderId = report.safePayOrderId ?? report.orderId;
   if (!orderId) return sendError(res, 'Ingen SafePay-ordre knyttet til rapporten.', 400);
@@ -421,17 +462,40 @@ const createDisputeFromReport = asyncHandler(async (req, res) => {
   if (existingDispute)
     return sendError(res, 'Det finnes allerede en aktiv tvist for denne ordren.', 409);
 
-  const dispute = await openDispute({
-    orderId,
-    openedByUserId: req.user._id,
-    openedByRole: 'customer',
-    reasonCategory: 'other',
-    title: `Tvist åpnet fra chatrapport: ${report.title}`,
-    description: report.description,
-    adminId: req.user._id,
-    ip: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
+  // On behalf of the party who reported, against the other one. It used to be opened by
+  // the admin as role 'customer', so openDispute recorded every such dispute as against
+  // the customer, even when the customer was the one reporting.
+  const isParty = (userId, partyId) => !!userId && String(userId) === String(partyId);
+  let onBehalfOf;
+  if (isParty(report.reportedBy, order.customerId)) onBehalfOf = 'customer';
+  else if (isParty(report.reportedBy, order.providerId)) onBehalfOf = 'provider';
+  else if (isParty(report.reportedUser, order.providerId)) onBehalfOf = 'customer';
+  else if (isParty(report.reportedUser, order.customerId)) onBehalfOf = 'provider';
+  if (!onBehalfOf) {
+    return sendError(res, 'Rapporten gjelder ingen av partene i ordren.', 400);
+  }
+
+  let dispute;
+  try {
+    dispute = await openDispute({
+      orderId,
+      openedByUserId: onBehalfOf === 'customer' ? order.customerId : order.providerId,
+      openedByRole: onBehalfOf,
+      reasonCategory: 'other',
+      title: `Tvist åpnet fra chatrapport: ${report.title}`,
+      description: report.description,
+      adminId: req.user._id,
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+  } catch (err) {
+    // openDispute refuses with a plain Error and a Norwegian message (direct hire, a payout
+    // being reconciled, the order changed); that is the admin's answer, not a 500.
+    if (err && !err.code && typeof err.message === 'string') {
+      return sendError(res, err.message, 409);
+    }
+    throw err;
+  }
 
   report.disputeId = dispute._id;
   report.timeline.push({

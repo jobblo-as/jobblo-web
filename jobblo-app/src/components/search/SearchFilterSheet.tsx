@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Modal, View, Text, ActivityIndicator, Pressable, ScrollView, Switch } from 'react-native';
 import * as Location from 'expo-location';
+import { useLocationPermission } from '../LocationPermissionSheet';
 import { Button } from '../ui/Button';
 import { PriceRangeFilter } from '../domain/PriceRangeFilter';
 import { LocationFilter } from '../domain/LocationFilter';
@@ -18,7 +19,6 @@ interface SearchFilterSheetProps {
   categories: CategoryWithCount[];
   locationTree?: LocationNode[];
   categoriesLoading: boolean;
-  locationsLoading: boolean;
   // Callbacks
   onToggleCategory: (category: string) => void;
   onSetMinPrice: (price: number) => void;
@@ -51,7 +51,6 @@ export function SearchFilterSheet({
   categories,
   locationTree,
   categoriesLoading,
-  locationsLoading,
   onToggleCategory,
   onSetMinPrice,
   onSetMaxPrice,
@@ -72,6 +71,7 @@ export function SearchFilterSheet({
   mapRadius,
 }: SearchFilterSheetProps) {
   const [locationError, setLocationError] = useState('');
+  const { ask: askLocation, sheet: locationSheet } = useLocationPermission('nearby');
   const [expandedCategories, setExpandedCategories] = useState<string[]>([]);
   const hasActiveFilters =
     filters.selectedCategories.length > 0 ||
@@ -84,10 +84,15 @@ export function SearchFilterSheet({
     filters.userLocation !== null;
 
   const handleUseCurrentLocation = async () => {
+    // The explainer first, as on the home screen (this went straight to the system prompt).
+    const granted = await askLocation();
+    if (!granted) {
+      setLocationError('Posisjonstillatelse ble avslått.');
+      return;
+    }
     onSetIsLocating(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
+      {
         const location = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
         });
@@ -95,8 +100,6 @@ export function SearchFilterSheet({
           lat: location.coords.latitude,
           lng: location.coords.longitude,
         });
-      } else {
-        setLocationError('Posisjonstillatelse ble avslått.');
       }
     } catch {
       setLocationError('Kunne ikke hente posisjonen din. Prøv igjen.');
@@ -343,6 +346,8 @@ export function SearchFilterSheet({
           </View>
         </View>
       </View>
+      {/* Nested in this Modal: a sibling Modal cannot open over it on iOS. */}
+      {locationSheet}
     </Modal>
   );
 }

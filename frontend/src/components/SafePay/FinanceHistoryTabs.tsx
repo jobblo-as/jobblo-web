@@ -39,6 +39,7 @@ import {
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { getFinanceList, getFinanceSummary, reconcileFinance } from '../../api/safePayAPI';
+import { nok } from '../../utils/money';
 
 type HistoryTab = 'transfers' | 'bank-payouts';
 type Mode = 'current' | 'all' | 'test' | 'live';
@@ -1318,7 +1319,7 @@ export default function FinanceHistoryTabs({ admin = false }: Props) {
               {selected.agreedPrice != null && (
                 <Detail
                   label="Avtalt pris"
-                  value={money(Math.round(selected.agreedPrice * 100), selected.currency)}
+                  value={money(Math.round(nok(selected, 'agreedPrice') * 100), selected.currency)}
                 />
               )}
               {selected.jobbloFee != null && (

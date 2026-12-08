@@ -57,6 +57,11 @@ async function openDispute({
   let order = await Order.findById(orderId);
   if (!order) throw new Error('Ordre ikke funnet');
 
+  // A SafePay dispute needs a SafePay payment: a direct hire moved no money through us.
+  if (order.paymentMethod === 'direct') {
+    throw new Error('Tvist kan bare åpnes for oppdrag betalt med SafePay');
+  }
+
   // Only allow dispute when in eligible state (shared with admin chat-report flow)
   if (!DISPUTE_ELIGIBLE_STATUSES.includes(order.status)) {
     throw new Error(`Tvist kan ikke åpnes for ordre med status: ${order.status}`);
@@ -210,11 +215,14 @@ async function openDispute({
   }
 
   await logActivity({
-    adminId: openedByUserId,
+    // The admin who opened it on a party's behalf, else the party.
+    adminId: adminId || openedByUserId,
     action: 'other',
     targetModel: 'Order',
     targetId: orderId,
-    description: `Tvist åpnet av ${openedByRole}: ${title}`,
+    description: `Tvist åpnet av ${openedByRole}${
+      adminId && String(adminId) !== String(openedByUserId) ? ' (via admin)' : ''
+    }: ${title}`,
     ip,
     userAgent,
   });

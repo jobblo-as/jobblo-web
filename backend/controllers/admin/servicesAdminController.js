@@ -13,6 +13,9 @@ const SORT_FIELDS = ['createdAt', 'updatedAt', 'price', 'title', 'views'];
 const VALID_STATUSES = [
   'open',
   'closed',
+  // In the Service enum; a listing waiting for or holding a payment could not be filtered.
+  'awaiting_payment',
+  'paid',
   'in_progress',
   'completed',
   'pending',
@@ -20,6 +23,17 @@ const VALID_STATUSES = [
   'cancelled',
   'expired',
   'draft',
+];
+
+// Order statuses during which the order, not an admin, owns the listing's status.
+const LIVE_ORDER_STATUSES = [
+  'pending',
+  'accepted',
+  'awaiting_payment',
+  'paid',
+  'in_progress',
+  'ready_for_review',
+  'disputed',
 ];
 
 /**
@@ -93,8 +107,35 @@ const updateServiceStatus = asyncHandler(async (req, res) => {
     return sendError(res, `Ugyldig status. Tillatte: ${VALID_STATUSES.join(', ')}.`, 400);
   }
 
-  const service = await Service.findByIdAndUpdate(id, { status }, { new: true }).lean();
-  if (!service) return sendError(res, 'Tjeneste ikke funnet.', 404);
+  const current = await Service.findById(id).select('status').lean();
+  if (!current) return sendError(res, 'Tjeneste ikke funnet.', 404);
+
+  // An order drives a listing's status from award to completion. "Åpne" used to put a
+  // listing with a paid order back on the market (and "Lukk" overwrote `paid` /
+  // `in_progress`), so the job could be awarded twice while money was held.
+  const Order = require('../../models/Order');
+  const liveOrder = await Order.exists({
+    serviceId: id,
+    status: { $in: LIVE_ORDER_STATUSES },
+  });
+  if (liveOrder) {
+    return sendError(
+      res,
+      'Oppdraget har en aktiv ordre. Statusen følger ordren og kan ikke endres her.',
+      409
+    );
+  }
+  if (status === 'open' && (await Order.exists({ serviceId: id, status: 'completed' }))) {
+    return sendError(res, 'Oppdraget er fullført og kan ikke åpnes igjen.', 409);
+  }
+
+  // Compare-and-swap on the status just read: an award landing in between wins.
+  const service = await Service.findOneAndUpdate(
+    { _id: id, status: current.status },
+    { status },
+    { new: true }
+  ).lean();
+  if (!service) return sendError(res, 'Oppdraget ble endret samtidig. Prøv igjen.', 409);
 
   await logActivity({
     adminId: req.user._id,
@@ -118,6 +159,24 @@ const deleteService = asyncHandler(async (req, res) => {
 
   const service = await Service.findById(id);
   if (!service) return sendError(res, 'Tjeneste ikke funnet.', 404);
+
+  // Not under a live order or held money: the order, payout and dispute would point at a
+  // deleted job (it used to delete anything). Cancelled/declined unpaid orders do not hold it.
+  const Order = require('../../models/Order');
+  const holding = await Order.exists({
+    serviceId: id,
+    $or: [
+      { status: { $in: [...LIVE_ORDER_STATUSES, 'completed'] } },
+      { paymentStatus: { $in: ['paid', 'partially_refunded'] } },
+    ],
+  });
+  if (holding) {
+    return sendError(
+      res,
+      'Oppdraget har en aktiv eller betalt ordre og kan ikke slettes. Lukk det i stedet.',
+      409
+    );
+  }
 
   await service.deleteOne();
 
@@ -154,12 +213,13 @@ const updateService = asyncHandler(async (req, res) => {
   const b = req.body;
 
   // ── Scalar fields ──────────────────────────────────────────────────────────
+  // No `status`: it changes only through PUT /:id/status, which checks the live orders. Here it
+  // skipped them (no UI sent it, a direct API call could).
   const EDITABLE = [
     'title',
     'description',
     'paymentType',
     'equipment',
-    'status',
     'urgent',
     'promoted',
     'countyCode',

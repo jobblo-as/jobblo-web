@@ -136,6 +136,9 @@ export const MyListingCard = ({ service, onOpen, onDelete, isDeleting }: MyListi
             capabilities={service.capabilities}
             onDelete={onDelete}
             isDeleting={isDeleting}
+            status={service.status}
+            promoted={service.promoted}
+            promotedUntil={service.promotedUntil}
           />
         </div>
       </div>

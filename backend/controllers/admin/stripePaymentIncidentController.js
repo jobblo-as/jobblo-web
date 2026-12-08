@@ -16,6 +16,20 @@ function idOf(value) {
   return typeof value === 'string' ? value : value?.id || null;
 }
 
+/**
+ * These tools recover money held on the PLATFORM. A direct-charge order (point 2) is paid on the
+ * provider's own account: Stripe settles its chargebacks and duplicates there, with Stripe (not
+ * Jobblo) carrying the losses, so there is nothing here to move.
+ */
+const { isDirect, chargeOptions } = require('../../services/safepay/directCharges');
+const { minorOf } = require('../../utils/minorUnits');
+const directNotApplicable = (res) =>
+  res.status(409).json({
+    code: 'direct_charge_not_applicable',
+    message:
+      'Betalingen ble belastet utførerens egen Stripe-konto. Stripe håndterer dette på den kontoen.',
+  });
+
 function destinationAccountForRecovery(payout, transferRecord) {
   return payout?.stripeConnectAccountId || transferRecord?.stripeAccountId || null;
 }
@@ -24,7 +38,11 @@ exports.list = async (req, res) => {
   try {
     const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 20));
-    const query = req.query.status ? { status: req.query.status } : { status: 'manual_review' };
+    // Allowlist: the query value went into the filter as is, so `status[$ne]=x` was an operator.
+    const status = ['manual_review', 'reconciled'].includes(req.query.status)
+      ? req.query.status
+      : 'manual_review';
+    const query = { status };
     const [items, total] = await Promise.all([
       StripePaymentIncident.find(query)
         .sort({ createdAt: -1, _id: -1 })
@@ -48,6 +66,46 @@ exports.list = async (req, res) => {
   }
 };
 
+/**
+ * GET .../payment-incidents/:id/evidence: the chargeback documentation pack as one PDF
+ * (contract, payment, timeline and approvals, chat, photos) for the admin to upload to Stripe.
+ * Read-only; every download is logged.
+ */
+exports.downloadEvidence = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ code: 'invalid_incident_id' });
+    }
+    const { buildChargebackEvidence } = require('../../services/safepay/chargebackEvidencePdf');
+    const pack = await buildChargebackEvidence(req.params.id);
+    if (!pack) {
+      return res.status(404).json({
+        code: 'evidence_not_available',
+        message: 'Fant ingen chargeback med ordre for denne hendelsen.',
+      });
+    }
+    await logActivity({
+      adminId: req.user._id,
+      action: 'other',
+      targetModel: 'StripePaymentIncident',
+      targetId: req.params.id,
+      description: 'Admin downloaded the chargeback documentation pack.',
+      metadata: { orderId: String(pack.orderId) },
+      ip: req.ip,
+      userAgent: req.get?.('user-agent') || 'unknown',
+    });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${pack.filename}"`,
+      'Cache-Control': 'no-store',
+    });
+    return res.send(pack.pdf);
+  } catch (error) {
+    console.error('chargeback evidence pack failed: %s', error.message);
+    return res.status(500).json({ message: 'Kunne ikke lage dokumentasjonen.' });
+  }
+};
+
 exports.refundDuplicatePayment = async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -61,6 +119,7 @@ exports.refundDuplicatePayment = async (req, res) => {
       return res.status(409).json({ code: 'incident_already_reconciled' });
     }
     const order = await Order.findById(incident.orderId);
+    if (isDirect(order)) return directNotApplicable(res);
     const payment = await Payment.findOne({ orderId: incident.orderId });
     if (
       !order ||
@@ -224,6 +283,7 @@ exports.reverseChargebackTransfer = async (req, res) => {
       return res.status(409).json({ code: 'chargeback_not_recoverable' });
     }
     const order = await Order.findById(incident.orderId);
+    if (isDirect(order)) return directNotApplicable(res);
     const payment = await Payment.findOne({ orderId: incident.orderId });
     const payout = await Payout.findOne({ orderId: incident.orderId }).lean();
     const transferRecord = await StripeTransferRecord.findOne({
@@ -308,7 +368,7 @@ exports.reverseChargebackTransfer = async (req, res) => {
     const expectedTransferAmount =
       payout?.netProviderAmount == null
         ? transferRecord?.amount
-        : Math.round(Number(payout.netProviderAmount) * 100);
+        : minorOf(payout, 'netProviderAmount');
     const reversedAmount = transfer.amount_reversed === undefined ? 0 : transfer.amount_reversed;
     const remainingAmount = transfer.amount - reversedAmount;
     const destinationAccount = destinationAccountForRecovery(payout, transferRecord);
@@ -494,17 +554,24 @@ exports.closeLostChargebackWithoutTransfer = async (req, res) => {
       return res.status(409).json({ code: 'chargeback_payment_mismatch' });
     }
     // Any transfer, or an attempt whose outcome is unknown, goes through the reversal path.
+    // A direct order (point 2) closes the same way; its money and chargeback live on the
+    // provider's account, and a bank payout made from there counts as a transfer.
     if (
       transferRecord ||
       payout?.stripeTransferId ||
+      payout?.stripeBankPayoutId ||
       (payout && !['pending', 'failed', 'released_internal', 'cancelled'].includes(payout.status))
     ) {
       return res.status(409).json({ code: 'chargeback_transfer_exists' });
     }
 
     const stripe = await getStripeForMode(incident.livemode === false);
-    const dispute = await stripe.disputes.retrieve(incident.stripeDisputeId);
-    const charge = await stripe.charges.retrieve(incident.chargeId);
+    const { onAccountArgs } = require('../../services/safepay/directCharges');
+    const dispute = await stripe.disputes.retrieve(
+      incident.stripeDisputeId,
+      ...onAccountArgs(order)
+    );
+    const charge = await stripe.charges.retrieve(incident.chargeId, ...onAccountArgs(order));
     if (
       dispute.id !== incident.stripeDisputeId ||
       dispute.livemode !== incident.livemode ||
@@ -526,6 +593,7 @@ exports.closeLostChargebackWithoutTransfer = async (req, res) => {
           _id: payout._id,
           status: { $in: ['pending', 'failed', 'released_internal', 'cancelled'] },
           stripeTransferId: null,
+          stripeBankPayoutId: null,
         },
         {
           $set: {
@@ -538,7 +606,7 @@ exports.closeLostChargebackWithoutTransfer = async (req, res) => {
         return res.status(409).json({ code: 'chargeback_transfer_exists' });
     }
     await Payment.updateOne({ _id: payment._id }, { $set: { status: 'refunded' } });
-    await Order.updateOne(
+    const cancelledOrder = await Order.findOneAndUpdate(
       { _id: order._id, status: { $ne: 'cancelled' } },
       {
         $set: { status: 'cancelled', paymentStatus: 'refunded' },
@@ -550,8 +618,17 @@ exports.closeLostChargebackWithoutTransfer = async (req, res) => {
             data: { stripeDisputeId: incident.stripeDisputeId, reason },
           },
         },
-      }
+      },
+      { new: true }
     );
+    // The bank took the money back before the job was done: the job goes back on the market.
+    // A completed job's listing stays completed (releaseListing matches only held statuses).
+    if (cancelledOrder) {
+      const { releaseListingAfterCancel } = require('../../services/order/releaseListing');
+      await releaseListingAfterCancel(cancelledOrder).catch((err) =>
+        console.error('chargeback lost: listing release failed: %s', err.message)
+      );
+    }
     await StripePaymentIncident.updateMany(
       { stripeDisputeId: incident.stripeDisputeId, status: 'manual_review' },
       {
@@ -581,6 +658,116 @@ exports.closeLostChargebackWithoutTransfer = async (req, res) => {
     return res.status(503).json({
       code: error?.code || 'chargeback_close_unresolved',
       message: 'Avslutning av tilbakeføringen krever ny avstemming eller manuell kontroll.',
+    });
+  }
+};
+
+/** Kinds with no money action of their own; the admin closes them after checking Stripe. */
+const REVIEWABLE_KINDS = ['unmatched', 'refund', 'charge_refund'];
+
+/**
+ * Is the customer's money for this incident's PaymentIntent still with us (succeeded and not
+ * fully refunded, or still processing)? A direct-charge order's intent lives on the provider's
+ * account.
+ */
+async function paymentStillHeld(incident) {
+  const order = incident.orderId
+    ? await Order.findById(incident.orderId).select('chargeModel chargeAccountId').lean()
+    : null;
+  const stripe = await getStripeForMode(incident.livemode === false);
+  const intent = await stripe.paymentIntents.retrieve(
+    incident.paymentIntentId,
+    { expand: ['latest_charge'] },
+    order ? chargeOptions(order) : {}
+  );
+  if (intent.status === 'processing') return true;
+  if (intent.status !== 'succeeded') return false;
+  const charge =
+    intent.latest_charge && typeof intent.latest_charge === 'object' ? intent.latest_charge : null;
+  if (!charge) return true;
+  return Number(charge.amount_refunded || 0) < Number(charge.amount_captured ?? charge.amount);
+}
+
+/**
+ * POST .../payment-incidents/:id/mark-reviewed «Marker som kontrollert» (scan3 A-2).
+ *
+ * `unmatched`, `refund` and `charge_refund` incidents had no action at all and stayed in review
+ * for good; an unmatched paid checkout also blocks that order's checkout
+ * (payment_review_required), so the customer could never pay. This moves no money: it closes
+ * the incident with the admin's note. An unmatched payment is closed only once Stripe shows it
+ * fully refunded, or the customer would be charged twice when they pay again.
+ *
+ * ponytail: the refund of an unmatched payment is done in the Stripe Dashboard. An in-app
+ * refund (like refund-duplicate) is the upgrade if these become common.
+ */
+exports.markReviewed = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ code: 'invalid_incident_id' });
+    }
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (note.length < 8 || note.length > 1000) {
+      return res.status(400).json({
+        code: 'invalid_review_note',
+        message: 'Skriv hva som er kontrollert (8–1000 tegn).',
+      });
+    }
+    const incident = await StripePaymentIncident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ code: 'incident_not_found' });
+    if (!REVIEWABLE_KINDS.includes(incident.kind)) {
+      return res.status(409).json({
+        code: 'incident_has_own_action',
+        message: 'Denne hendelsen avsluttes med sin egen handling.',
+      });
+    }
+    if (incident.status !== 'manual_review') {
+      return res.status(409).json({ code: 'incident_already_reconciled' });
+    }
+    if (incident.kind === 'unmatched' && incident.paymentIntentId) {
+      if (await paymentStillHeld(incident)) {
+        return res.status(409).json({
+          code: 'unmatched_payment_still_held',
+          message:
+            'Betalingen er fortsatt trukket hos kunden. Refunder den i Stripe først, og marker deretter som kontrollert.',
+        });
+      }
+    }
+
+    const closed = await StripePaymentIncident.findOneAndUpdate(
+      { _id: incident._id, status: 'manual_review' },
+      {
+        $set: {
+          status: 'reconciled',
+          lastError: null,
+          reviewedBy: req.user._id,
+          reviewedAt: new Date(),
+          reviewNote: note,
+        },
+      },
+      { new: true }
+    );
+    if (!closed) return res.status(409).json({ code: 'incident_already_reconciled' });
+
+    await logActivity({
+      adminId: req.user._id,
+      action: 'other',
+      targetModel: 'StripePaymentIncident',
+      targetId: incident._id,
+      description: `Admin marked a Stripe ${incident.kind} incident as reviewed.`,
+      metadata: {
+        orderId: incident.orderId ? String(incident.orderId) : null,
+        paymentIntentId: incident.paymentIntentId || null,
+        note,
+      },
+      ip: req.ip,
+      userAgent: req.get?.('user-agent') || 'unknown',
+    });
+    return res.json({ status: 'reconciled' });
+  } catch (error) {
+    console.error('mark incident reviewed failed: %s', error?.code || error?.message);
+    return res.status(503).json({
+      code: error?.code || 'incident_review_unresolved',
+      message: 'Kunne ikke kontrollere betalingen i Stripe. Prøv igjen.',
     });
   }
 };

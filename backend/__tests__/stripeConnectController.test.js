@@ -4,6 +4,8 @@ jest.mock('../config/stripe', () => ({
   getStripeForMode: jest.fn(),
 }));
 jest.mock('../services/stripeConnectReadiness', () => ({
+  // The cache fields come from the payout-gate formula (bug 20); only the gate is faked.
+  connectCacheFields: jest.requireActual('../services/stripeConnectReadiness').connectCacheFields,
   getConnectReadiness: jest.fn(),
 }));
 
@@ -73,7 +75,7 @@ beforeEach(() => {
 });
 
 it('opens the Express dashboard for a verified account', async () => {
-  getConnectReadiness.mockResolvedValue({ ready: true });
+  getConnectReadiness.mockResolvedValue({ ready: true, accountId: 'acct_test_123456' });
   const res = makeRes();
 
   await controller.createAccountLink({ userId: 'worker' }, res);
@@ -157,7 +159,7 @@ it('uses only the selected live account ID and API client', async () => {
     charges_enabled: true,
     metadata: { jobbloUserId: 'worker' },
   });
-  getConnectReadiness.mockResolvedValue({ ready: true });
+  getConnectReadiness.mockResolvedValue({ ready: true, accountId: 'acct_live_123' });
   const res = makeRes();
 
   await controller.createAccountLink({ userId: 'worker' }, res);
@@ -388,5 +390,43 @@ it('returns the selected-mode readiness and account reference to the signed-in u
     accountId: 'acct_test_123456',
     payoutOnboardingStatus: 'pending_verification',
     transfersEnabled: false,
+  });
+});
+
+describe('direct charges switched on (point 2)', () => {
+  const settings = require('../services/config/settings');
+  const real = settings.getSettingSync;
+  beforeEach(() => {
+    jest
+      .spyOn(settings, 'getSettingSync')
+      .mockImplementation((k) => (k === 'SAFEPAY_DIRECT_CHARGES_ENABLED' ? true : real(k)));
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('a provider ready only on the older account onboards a new direct account', async () => {
+    // Ready, but on the older account: no dashboard link for the new, empty one.
+    getConnectReadiness.mockResolvedValue({ ready: true, accountId: 'acct_test_123456' });
+    const res = makeRes();
+
+    await controller.createAccountLink({ userId: 'worker' }, res);
+
+    const [params, opts] = stripe.accounts.create.mock.calls[0];
+    expect(params.controller).toEqual({
+      stripe_dashboard: { type: 'express' },
+      losses: { payments: 'stripe' },
+      fees: { payer: 'application' },
+      requirement_collection: 'stripe',
+    });
+    expect(params.type).toBeUndefined();
+    expect(params.settings.payouts.schedule.interval).toBe('manual');
+    expect(opts.idempotencyKey).toMatch(/^jobblo_connect_direct_test_/);
+    // Stored in the direct field; the older account is left alone.
+    const [, update] = User.updateOne.mock.calls[0];
+    expect(update.$set.stripeDirectAccountIdTest).toBe('acct_test_created');
+    expect(update.$set.stripeConnectAccountIdTest).toBeUndefined();
+    expect(stripe.accounts.createLoginLink).not.toHaveBeenCalled();
+    expect(stripe.accountLinks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ account: 'acct_test_created', type: 'account_onboarding' })
+    );
   });
 });

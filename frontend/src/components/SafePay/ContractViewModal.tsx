@@ -10,11 +10,13 @@
  * Fetches data lazily when the modal opens, so it's cheap to mount anywhere.
  */
 import { useState } from 'react';
+import { statusLabel as sharedStatusLabel } from '../../constants/statuses';
 import { useQuery } from '@tanstack/react-query';
 import { X, ShieldCheck, CheckCircle2, Circle, FileText, Calendar, Tag } from 'lucide-react';
 import { getCheckoutDetails } from '../../api/safePayAPI';
 import { PartyContact } from './PartyContact';
 import { fullAddress } from '../../utils/norwegianFormat';
+import { nok } from '../../utils/money';
 
 interface ContractViewModalProps {
   orderId: string;
@@ -30,8 +32,10 @@ function statusLabel(status: string): { label: string; color: string } {
     completed: { label: 'Fullført', color: 'bg-green-50 text-green-700' },
     cancelled: { label: 'Kansellert', color: 'bg-red-50 text-red-700' },
     disputed: { label: 'Tvist', color: 'bg-orange-50 text-orange-700' },
+    accepted: { label: 'Avtalt uten SafePay', color: 'bg-green-50 text-green-700' },
   };
-  return map[status] || { label: status, color: 'bg-gray-100 text-gray-600' };
+  // Never the raw value (a direct hire's 'accepted' showed as is).
+  return map[status] || { label: sharedStatusLabel(status), color: 'bg-gray-100 text-gray-600' };
 }
 
 function Avatar({ user }: { user: { name: string; lastName?: string; avatarUrl?: string } }) {
@@ -58,10 +62,15 @@ export function ContractViewModal({ orderId, trigger }: ContractViewModalProps) 
 
   const order = data?.order;
   const calculation = data?.calculation;
-  const cancellationReason =
-    order?.cancellationReason === 'provider_stripe_connect_timeout'
-      ? 'Utføreren startet ikke oppdraget innen fristen.'
-      : order?.cancellationReason;
+  const cancellationReason = [
+    'provider_stripe_connect_timeout',
+    'provider_no_start_deadline',
+  ].includes(order?.cancellationReason)
+    ? 'Utføreren startet ikke oppdraget innen fristen.'
+    : order?.cancellationReason;
+  // Money was taken (paid, or the start-deadline refund ran): only then is there a refund.
+  const refundExpected =
+    order?.paymentStatus === 'paid' || Boolean(order?.providerConnectTimeout?.status);
 
   const { label: statusText, color: statusColor } = order
     ? statusLabel(order.status)
@@ -153,12 +162,12 @@ export function ContractViewModal({ orderId, trigger }: ContractViewModalProps) 
                         <p className="mt-2 text-xs text-red-700">
                           Refusjonen kunne ikke bekreftes automatisk og følges opp manuelt.
                         </p>
-                      ) : (
+                      ) : refundExpected ? (
                         <p className="mt-2 text-xs text-red-700">
                           Oppdraget er kansellert og refusjonen behandles. Når Stripe har bekreftet
                           refusjonen, kan det ta 1–2 virkedager før pengene vises på kontoen din.
                         </p>
-                      )}
+                      ) : null}
                       {order.providerConnectDeadlineDays && (
                         <p className="mt-2 text-xs text-red-700">
                           Frist ved betaling: {order.providerConnectDeadlineDays} dager
@@ -258,22 +267,28 @@ export function ContractViewModal({ orderId, trigger }: ContractViewModalProps) 
                         <div className="flex justify-between items-center px-4 py-3 border-b border-gray-50">
                           <span className="text-sm text-gray-600">Avtalt beløp</span>
                           <span className="text-sm font-semibold text-gray-900">
-                            {calculation.basePrice?.toLocaleString('nb-NO')} kr
+                            {nok(calculation, 'basePrice')?.toLocaleString('nb-NO')} kr
                           </span>
                         </div>
                         <div className="flex justify-between items-center px-4 py-3 border-b border-gray-50">
-                          {/* Deducted from the payout; the customer pays the agreed amount. */}
+                          {/* Paid on top by the customer; orders charged before 2026-11-24 had
+                              it taken from the payout (providerNet below the price). */}
                           <span className="text-sm text-gray-500">
-                            SafePay-gebyr (3 %, trekkes fra utbetalingen)
+                            {nok(calculation, 'providerNet') < nok(calculation, 'basePrice')
+                              ? 'SafePay-gebyr (3 %, trekkes fra utbetalingen)'
+                              : 'SafePay-gebyr (inkl. mva, betales av oppdragsgiver)'}
                           </span>
                           <span className="text-sm text-gray-500">
-                            −{calculation.fee?.toLocaleString('nb-NO')} kr
+                            {nok(calculation, 'providerNet') < nok(calculation, 'basePrice')
+                              ? '−'
+                              : '+'}
+                            {nok(calculation, 'fee')?.toLocaleString('nb-NO')} kr
                           </span>
                         </div>
                         <div className="flex justify-between items-center px-4 py-3 border-b border-gray-50">
                           <span className="text-sm text-gray-600">Oppdragsgiver betaler</span>
                           <span className="text-sm font-bold text-gray-900">
-                            {calculation.total?.toLocaleString('nb-NO')} kr
+                            {nok(calculation, 'total')?.toLocaleString('nb-NO')} kr
                           </span>
                         </div>
                         <div className="flex justify-between items-center px-4 py-3 bg-green-50">
@@ -281,7 +296,7 @@ export function ContractViewModal({ orderId, trigger }: ContractViewModalProps) 
                             Oppdragstaker mottar
                           </span>
                           <span className="text-sm font-bold text-green-800">
-                            {calculation.providerNet?.toLocaleString('nb-NO')} kr
+                            {nok(calculation, 'providerNet')?.toLocaleString('nb-NO')} kr
                           </span>
                         </div>
                       </div>

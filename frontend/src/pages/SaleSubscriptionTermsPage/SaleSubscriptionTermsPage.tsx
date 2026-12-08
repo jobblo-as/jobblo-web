@@ -28,7 +28,7 @@ export default function JobbloTerms() {
       id: 5,
       title: 'PRISER OG BETALING',
       content:
-        'Alle priser er i NOK. Betaling skjer via Jobblo sine betalingsløsninger. \n Ved forsinket betaling påløper renter og gebyrer.',
+        'Alle priser er i NOK og inkluderer merverdiavgift (mva). Abonnementsprisene er lanseringspriser og kan bli endret for nye perioder. Betaling skjer via Jobblo sine betalingsløsninger. \n Ved forsinket betaling påløper renter og gebyrer.',
     },
     {
       id: 6,
@@ -45,13 +45,13 @@ export default function JobbloTerms() {
       id: 8,
       title: 'OPPSIGELSE',
       content:
-        'Forbrukere kan si opp abonnement når som helst etter eventuell bindingstid.\n Næringskunder må si opp minimum 30 dager før ny periode.',
+        'Abonnementet kan sies opp når som helst under «Medlemskap». Oppsigelsen gjelder fra slutten av perioden som allerede er betalt: tilgangen varer ut denne perioden, og abonnementet fornyes ikke.\n Det gis ingen delvis refusjon for gjenstående tid av en betalt periode.',
     },
     {
       id: 9,
       title: 'ANGRERETT – FORBRUKER',
       content:
-        'Forbrukere har 14 dagers angrerett etter angrerettloven.\n Ved uttrykkelig samtykke til umiddelbar oppstart, bortfaller angreretten.',
+        'Forbrukere har 14 dagers angrerett etter angrerettloven.\n Abonnementet starter med en gang ved kjøp. Ved kjøp ber du uttrykkelig om umiddelbar oppstart og bekrefter at du er kjent med at angreretten bortfaller når tjenesten er levert. Går du fra avtalen før perioden er brukt opp, kan Jobblo kreve betaling for den delen av perioden som er levert.',
     },
     {
       id: 10,

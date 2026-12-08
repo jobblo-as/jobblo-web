@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getJobDetail, createChat, createStripeSession, getSimilarJobs } from './jobApi';
+import { getJobDetail, createStripeSession, getSimilarJobs } from './jobApi';
 import { createJobRequest, getMyJobRequests } from '../../api/orderAPI';
 import type { Jobs } from '../../types/Jobs';
 import { useUserStore } from '../../stores/userStore';
@@ -24,6 +24,11 @@ export const useCreateJobRequestMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createJobRequest,
+    // The job page's «Kontakter denne perioden» count: refreshed after a refusal too, since a
+    // 403 means the shown count was stale (scan3 W-6).
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['v2-contact-entitlements'] });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobRequests'] });
       queryClient.invalidateQueries({ queryKey: ['my-subscription'] });
@@ -76,12 +81,6 @@ export const useRecommendedJobsQuery = (
           return !appliedJobIds?.has(job._id);
         });
     },
-  });
-};
-
-export const useSendMessageMutation = () => {
-  return useMutation({
-    mutationFn: createChat,
   });
 };
 

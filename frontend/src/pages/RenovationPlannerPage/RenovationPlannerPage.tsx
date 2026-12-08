@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
@@ -35,7 +35,12 @@ import {
   useRenovationPlanActions,
   useRenovationPlans,
 } from '../../features/renovation/hooks';
-import { photosForArea, toJobDrafts } from '../../features/renovation/toJobDrafts';
+import {
+  MAX_JOB_PHOTOS,
+  photosForArea,
+  toJobDrafts,
+  toProjectDraft,
+} from '../../features/renovation/toJobDrafts';
 import {
   EMPTY_PLAN,
   fromSavedPlan,
@@ -43,10 +48,12 @@ import {
   selectedAreas,
   storePlanState,
   toPlanRequest,
+  toProjectPlan,
   toSavedPlanBody,
   type PlanState,
 } from '../../features/renovation/planState';
 import {
+  fetchFinnListing,
   finnCodeOf,
   getRenovationPlan,
   type AreaKey,
@@ -65,8 +72,9 @@ import { FIELD_LABEL, INPUT, chipClass, range, type AreaChoice, type PhotoItem }
  * pricing config. The plan can be saved ("Mine planer"), shared as a read-only link, and
  * turned into one job draft per area ("Dine utkast").
  *
- * FINN pages are not fetched until FINN allows it (their terms restrict automated
- * collection): the FINN field only opens the listing so the user can copy its text.
+ * FINN pages are fetched only when the server has it on (FINN_FETCH_ENABLED, until FINN allows
+ * it): then "Hent annonsen fra FINN" reads the listing; otherwise the FINN field only opens the
+ * listing so the user can copy its text.
  */
 
 const MAX_TEXT = 7000; // the AI route refuses bodies over 8 000 characters
@@ -96,10 +104,14 @@ export default function RenovationPlannerPage() {
   const [draftsResult, setDraftsResult] = useState<DraftsResult | null>(null);
 
   useEffect(() => storePlanState(plan), [plan]);
+  // Bumped on every plan change: an estimate that answers an older plan is dropped (it used to
+  // land on the edited plan and show its numbers).
+  const planVersion = useRef(0);
 
   const login = () => navigate('/login', { state: { from: PLANNER_PATH } });
 
   const update = (patch: Partial<PlanState>) => {
+    planVersion.current += 1;
     setPlan((current) => ({ ...current, ...patch }));
     setEstimate(null); // a changed plan makes the shown numbers stale
   };
@@ -154,11 +166,12 @@ export default function RenovationPlannerPage() {
   const setPhotoArea = (index: number, area: PhotoItem['area']) =>
     setPhotos((current) => current.map((p, i) => (i === index ? { ...p, area } : p)));
 
-  const readListing = () => {
+  // `text`: the listing text just fetched from FINN (state has not caught up yet).
+  const readListing = (text = plan.listingText) => {
     if (!isAuth) return login();
     factsMutation.mutate(
       {
-        text: plan.listingText.trim().slice(0, MAX_TEXT),
+        text: text.trim().slice(0, MAX_TEXT),
         prospectus,
         images: photos.map((p) => p.file),
       },
@@ -192,9 +205,28 @@ export default function RenovationPlannerPage() {
     );
   };
 
-  const calculate = (state: PlanState = plan) =>
+  // "Hent annonsen fra FINN": the listing's text into the text field, then the AI reads it.
+  const [fetchingFinn, setFetchingFinn] = useState(false);
+  const fetchFromFinn = async () => {
+    if (!isAuth) return login();
+    setFetchingFinn(true);
+    try {
+      const listing = await fetchFinnListing(plan.finnInput);
+      const text = listing.text.slice(0, MAX_TEXT);
+      update({ listingText: text, title: plan.title || listing.title.slice(0, 120) });
+      readListing(text);
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Kunne ikke hente annonsen. Lim inn teksten selv.'));
+    } finally {
+      setFetchingFinn(false);
+    }
+  };
+
+  const calculate = (state: PlanState = plan) => {
+    const askedFor = planVersion.current;
     estimateMutation.mutate(toPlanRequest(state), {
       onSuccess: (result) => {
+        if (askedFor !== planVersion.current) return;
         setEstimate(result);
         requestAnimationFrame(() =>
           document.getElementById('estimate')?.scrollIntoView({ behavior: 'smooth' })
@@ -202,9 +234,11 @@ export default function RenovationPlannerPage() {
       },
       onError: (err) => toast.error(getErrorMessage(err, 'Kunne ikke beregne estimatet.')),
     });
+  };
 
   const applySuggestion = (key: AreaKey, change: Partial<AreaChoice>) => {
     const next = { ...plan, areas: { ...plan.areas, [key]: { ...plan.areas[key]!, ...change } } };
+    planVersion.current += 1;
     setPlan(next);
     calculate(next);
   };
@@ -288,6 +322,37 @@ export default function RenovationPlannerPage() {
     setPhotos([]);
   };
 
+  // "Legg ut og få tilbud": the whole plan as one project (a quote request), opened in the
+  // job form so the user adds place and time and publishes it; businesses offer on it there.
+  const postAsProject = async () => {
+    if (!estimate) return;
+    if (!isAuth) return login();
+    setPosting(true);
+    try {
+      const draft = toProjectDraft(estimate, {
+        yearBuilt: plan.yearBuilt,
+        homeType: plan.homeType,
+        notes: plan.notes,
+      });
+      const id = await saveJobDraft(null, draft, toProjectPlan(plan));
+      const draftImageUrls: Record<string, string> = {};
+      for (const [n, photo] of photos.slice(0, MAX_JOB_PHOTOS).entries()) {
+        try {
+          draftImageUrls[`plan-${n}`] = await uploadJobDraftImage(id, photo.file);
+        } catch {
+          // The project is posted without that photo; the job form can add it again.
+        }
+      }
+      if (Object.keys(draftImageUrls).length) await saveJobDraft(id, { ...draft, draftImageUrls });
+      queryClient.invalidateQueries({ queryKey: ['job-drafts'] });
+      navigate(`/Publish-job?utkast=${id}`);
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Kunne ikke lage prosjektet. Prøv igjen.'));
+    } finally {
+      setPosting(false);
+    }
+  };
+
   const postAsJobs = async () => {
     if (!estimate) return;
     if (!isAuth) return login();
@@ -298,7 +363,7 @@ export default function RenovationPlannerPage() {
     const drafts = toJobDrafts(estimate, plan.notes);
     try {
       for (const [i, draft] of drafts.entries()) {
-        const id = await saveJobDraft(null, draft);
+        const id = await saveJobDraft(null, draft, toProjectPlan(plan, estimate.areas[i].key));
         const entry: SavedDraft = {
           id,
           title: draft.title,
@@ -360,6 +425,12 @@ export default function RenovationPlannerPage() {
           Beskriv boligen, velg hva du vil pusse opp, og få et prisanslag per rom. Planen kan
           lagres, deles og legges ut som oppdrag med ett trykk.
         </p>
+        <p className="mt-3 text-[0.875rem] text-[#63665F]">
+          Er du bedrift?{' '}
+          <Link to="/oppussing" className={TEXT_LINK} data-testid="planner-projects-link">
+            Se oppussingsprosjekter og send tilbud
+          </Link>
+        </p>
 
         {isAuth && savedPlans.length > 0 && (
           <section className={`${CARD} mt-8 p-5 sm:p-6`} aria-labelledby="my-plans">
@@ -417,7 +488,29 @@ export default function RenovationPlannerPage() {
                 className={`${INPUT} mt-1.5`}
               />
             </label>
-            {finnCode && (
+            {finnCode && catalogue.finnFetch && (
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={fetchFromFinn}
+                  disabled={fetchingFinn || factsMutation.isPending}
+                  className={SECONDARY_BUTTON}
+                  data-testid="finn-fetch"
+                >
+                  {fetchingFinn ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Sparkles size={16} />
+                  )}
+                  {isAuth ? 'Hent annonsen fra FINN' : 'Logg inn for å hente annonsen'}
+                </button>
+                <p className="mt-2 text-[0.8125rem] text-[#63665F]">
+                  Vi henter teksten i annonsen, og AI leser fakta fra den. Du ser over alt før du
+                  går videre.
+                </p>
+              </div>
+            )}
+            {finnCode && !catalogue.finnFetch && (
               <p className="mt-2 text-[0.8125rem] text-[#63665F]">
                 <a
                   href={`https://www.finn.no/${finnCode}`}
@@ -511,7 +604,7 @@ export default function RenovationPlannerPage() {
 
             <button
               type="button"
-              onClick={readListing}
+              onClick={() => readListing()}
               disabled={factsMutation.isPending || !canReadListing}
               className={`${PRIMARY_BUTTON} mt-4`}
             >
@@ -766,12 +859,26 @@ export default function RenovationPlannerPage() {
 
             <button
               type="button"
-              onClick={postAsJobs}
+              onClick={postAsProject}
               disabled={posting}
               className={`${PRIMARY_BUTTON} mt-6 w-full`}
+              data-testid="post-project"
             >
               {posting && <Loader2 size={18} className="animate-spin" />}
-              {isAuth ? 'Legg ut som oppdrag' : 'Logg inn for å legge ut som oppdrag'}
+              {isAuth ? 'Legg ut og få tilbud' : 'Logg inn for å legge ut og få tilbud'}
+            </button>
+            <p className="mt-2 text-center text-[0.8125rem] text-[#63665F]">
+              Hele planen som ett prosjekt. Bedrifter sender tilbud på hele jobben. Du legger til
+              sted og tid før det publiseres.
+            </p>
+            <button
+              type="button"
+              onClick={postAsJobs}
+              disabled={posting}
+              className={`${SECONDARY_BUTTON} mt-4 w-full`}
+              data-testid="post-per-area"
+            >
+              {isAuth ? 'Del opp: ett oppdrag per område' : 'Logg inn for å dele opp i oppdrag'}
             </button>
             <p className="mt-2 text-center text-[0.8125rem] text-[#63665F]">
               Ett utkast per område. Du ser over hvert oppdrag før det publiseres.

@@ -127,7 +127,7 @@ describe('M6b: another user sees only public listings', () => {
       { params: { id: OWNER }, userId: OTHER, query: {} },
       res()
     );
-    expect(Service.find.mock.calls[0][0].status).toEqual({ $in: ['open', 'active'] });
+    expect(Service.find.mock.calls[0][0].status).toEqual({ $in: ['open'] });
 
     await serviceController.getUserServices(
       { params: { id: OWNER }, userId: OWNER, query: {} },

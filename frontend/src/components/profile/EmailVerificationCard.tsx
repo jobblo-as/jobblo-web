@@ -41,7 +41,9 @@ export function EmailVerificationCard({
 
   if (!isOwnProfile || !user) return null;
 
-  if (user.emailVerified !== false) {
+  // Unknown (a user object without the field) is not "bekreftet": say nothing.
+  if (user.emailVerified === undefined) return null;
+  if (user.emailVerified) {
     return (
       <section
         data-testid="email-verification-card"

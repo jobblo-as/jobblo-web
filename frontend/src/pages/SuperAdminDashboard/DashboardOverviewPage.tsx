@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { statusLabel } from '../../constants/statuses';
 import { Link } from 'react-router-dom';
 import { Cell, Pie, PieChart } from 'recharts';
 import {
@@ -127,16 +128,7 @@ function DonutChart({ data }: { data: RoleDistribution }) {
 }
 
 // ─── Order status bars (dev CountBars) ───────────────────────────────────────
-const ORDER_STATUS_LABELS: Record<string, string> = {
-  pending: 'Venter',
-  accepted: 'Akseptert',
-  in_progress: 'Pågår',
-  completed: 'Fullført',
-  cancelled: 'Avbrutt',
-  paid: 'Betalt',
-  awaiting_payment: 'Venter betaling',
-  declined: 'Avslått',
-};
+// The shared order labels: the local map had no ready_for_review / disputed (shown raw).
 
 function OrderStatusChart({ data }: { data: OrderStatusDistribution }) {
   const entries = Object.entries(data).filter(([, v]) => (v ?? 0) > 0);
@@ -145,7 +137,7 @@ function OrderStatusChart({ data }: { data: OrderStatusDistribution }) {
     <div aria-label="Ordrestatus-fordeling">
       <CountBars
         counts={Object.fromEntries(
-          entries.map(([status, count]) => [ORDER_STATUS_LABELS[status] ?? status, count ?? 0])
+          entries.map(([status, count]) => [statusLabel(status), count ?? 0])
         )}
       />
     </div>

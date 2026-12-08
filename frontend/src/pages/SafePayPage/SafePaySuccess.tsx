@@ -7,9 +7,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { getCheckoutDetails, getCheckoutStatus, reconcileOrderPayment } from '../../api/safePayAPI';
 import { useUserStore } from '../../stores/userStore';
 import { CARD, MICRO_LABEL } from '../../theme/brand';
-
-// Order statuses that mean the money has been captured and is held in escrow.
-const PAID_ORDER_STATUSES = ['paid', 'in_progress', 'ready_for_review', 'completed'];
+import { isPaidOrder } from '../../constants/statuses';
 
 const SOLID =
   'flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#2E6641] text-[0.9375rem] font-semibold text-white transition-colors hover:bg-[#255335] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/25 active:scale-[0.995] disabled:opacity-60';
@@ -71,8 +69,11 @@ const SafePaySuccess: React.FC = () => {
     if (statusLoading || orderLoading) return 'verifying';
 
     const paidBySession = statusData?.payment_status === 'paid';
+    // A cancelled order can still say paymentStatus 'paid' while its refund runs; it is
+    // not a paid order (the checkout page shows its cancellation and refund instead).
     const paidByOrder =
-      order?.paymentStatus === 'paid' || PAID_ORDER_STATUSES.includes(order?.status);
+      order?.status !== 'cancelled' &&
+      (order?.paymentStatus === 'paid' || isPaidOrder(order?.status));
     if (paidBySession || paidByOrder) return 'paid';
 
     // A source answered and said "not paid yet" — genuinely pending.
@@ -92,6 +93,13 @@ const SafePaySuccess: React.FC = () => {
       isProvider: String(order.providerId?._id ?? order.providerId) === uid,
     };
   }, [order, user]);
+
+  // Cancelled or declined: the checkout page explains why and shows the refund.
+  useEffect(() => {
+    if (order?._id && ['cancelled', 'declined'].includes(order.status)) {
+      navigate(`/safepay/checkout/${order._id}`, { replace: true });
+    }
+  }, [order?._id, order?.status, navigate]);
 
   useEffect(() => {
     // Only shout when we genuinely could not check. A confirmed "not paid yet" is a
@@ -160,6 +168,17 @@ const SafePaySuccess: React.FC = () => {
   // there. The CTA now follows the order's actual state.
   const readyForApproval = order?.status === 'ready_for_review';
   const isCompleted = order?.status === 'completed';
+  // A disputed order waits for the dispute, not for either party (scan3 W-9).
+  const isDisputed = order?.status === 'disputed';
+  const providerNextStep = isDisputed
+    ? 'Oppdraget er i tvist. Utbetalingen venter til tvisten er avgjort.'
+    : isCompleted
+      ? 'Oppdraget er fullført.'
+      : order?.status === 'ready_for_review'
+        ? 'Arbeidet er meldt ferdig og venter på kundens godkjenning.'
+        : order?.status === 'in_progress'
+          ? 'Oppdraget er betalt via SafePay, og arbeidet er i gang.'
+          : 'Oppdraget er betalt via SafePay. Du kan starte arbeidet når du er klar.';
 
   return (
     <div className="min-h-screen bg-[#EFF0EA] px-4 py-10 sm:px-6">
@@ -177,7 +196,7 @@ const SafePaySuccess: React.FC = () => {
           </h1>
           <p className="mx-auto mt-2.5 max-w-sm text-[0.875rem] leading-relaxed text-[#63665F]">
             {isProvider
-              ? 'Oppdraget er betalt via SafePay. Du kan starte arbeidet når du er klar.'
+              ? providerNextStep
               : 'Beløpet holdes av Jobblo og utbetales til utføreren når arbeidet er gjort og du har godkjent det.'}
           </p>
 
@@ -201,8 +220,9 @@ const SafePaySuccess: React.FC = () => {
 
             {isCustomer && orderId && !readyForApproval && !isCompleted && (
               <p className="rounded-2xl bg-[#F4F6F0] px-4 py-3 text-[0.8125rem] leading-relaxed text-[#63665F]">
-                Neste steg er utførerens. Du kan godkjenne og utbetale så snart arbeidet er meldt
-                ferdig — vi varsler deg.
+                {isDisputed
+                  ? 'Oppdraget er i tvist. Beløpet holdes av Jobblo til tvisten er avgjort.'
+                  : 'Neste steg er utførerens. Du kan godkjenne og utbetale så snart arbeidet er meldt ferdig — vi varsler deg.'}
               </p>
             )}
 

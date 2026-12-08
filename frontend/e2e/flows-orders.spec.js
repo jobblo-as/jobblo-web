@@ -13,8 +13,8 @@ const ORDER_ID = '64d000000000000000000001';
 const CHAT_ID = '64e000000000000000000001';
 const customer = { ...USERS.user, lastName: 'Kunde' };
 const provider = { ...USERS.provider, lastName: 'Utfører', averageRating: 4.5 };
-// The customer pays the price; the 3 % fee comes out of the provider's payout.
-const calculation = { basePrice: 3000, fee: 90, total: 3000, providerNet: 2910 };
+// The customer pays the 3 % on top; the provider gets the full price (since 2026-11-24).
+const calculation = { basePrice: 3000, fee: 90, customerFee: 90, total: 3090, providerNet: 3000 };
 const order = (status, over = {}) => ({
   _id: ORDER_ID,
   status,
@@ -66,12 +66,15 @@ test('customer picks an applicant: contract is created and checkout opens', asyn
     applicantId: provider._id,
     requestId: 'req-1',
   });
-  await expect(page.getByRole('button', { name: /Bekreft og betal 3 000 kr/ })).toBeVisible();
-  await expect(page.getByTestId('safepay-fee-note')).toContainText(
-    'Du betaler ikke noe ekstra. SafePay-gebyret på 3 % (90 kr) trekkes fra utbetalingen'
-  );
-  await page.getByTestId('safepay-fee-note').scrollIntoViewIfNeeded();
-  await shot(page, 'safepay-checkout-uten-tillegg');
+  await expect(page.getByRole('button', { name: /Bekreft og betal 3 090 kr/ })).toBeVisible();
+  // VAT included; no fixed "3 %" in the label, the 29 kr floor can apply.
+  const fee = page.getByText('SafePay-gebyr (inkl. mva)');
+  await expect(fee).toBeVisible();
+  await expect(fee.locator('..')).toContainText('90 kr');
+  await expect(page.getByTestId('safepay-fee-note')).toHaveCount(0);
+  await expect(page.getByText(/mottar\s+3\s000 kr først/)).toBeVisible();
+  await fee.scrollIntoViewIfNeeded();
+  await shot(page, 'safepay-checkout-gebyr-paa-toppen');
   expect(errors).toEqual([]);
 });
 
@@ -152,11 +155,46 @@ test('SafePay checkout sends the customer to Stripe', async ({ page }) => {
   });
   await page.goto(`/safepay/checkout/${ORDER_ID}`);
   await expect(page.getByText(SERVICE.title).first()).toBeVisible();
+  // Who needs what: the customer needs no Stripe account (cards; no Vipps in SafePay).
+  const noStripe = page.getByTestId('safepay-no-stripe');
+  await expect(noStripe).toHaveText(
+    'Du trenger ikke Stripe-konto. Betal med kort, eller Apple Pay og Google Pay der det er tilgjengelig.'
+  );
+  await expect(noStripe).not.toContainText('Vipps');
+  if (process.env.E2E_SHOTS) {
+    await noStripe.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/safepay-checkout-no-stripe.png` });
+  }
   await page.getByRole('button', { name: /Bekreft og betal/ }).click();
   await page.waitForURL('**/mock-stripe-checkout');
   expect(calls.find((c) => c.pathname === '/api/safepay-checkout/create-session').body).toEqual({
     orderId: ORDER_ID,
   });
+  expect(errors).toEqual([]);
+});
+
+test('SafePay checkout names Vipps only when the server offers it', async ({ page }) => {
+  const errors = watchErrors(page);
+  await mockApi(page, {
+    as: 'user',
+    routes: {
+      [`GET /api/safepay-checkout/details/${ORDER_ID}`]: () => ({
+        order: order('awaiting_payment'),
+        calculation,
+        paymentMethods: ['card', 'vipps'],
+      }),
+    },
+  });
+  await page.goto(`/safepay/checkout/${ORDER_ID}`);
+  await expect(page.getByText('Kort eller Vipps', { exact: true })).toBeVisible();
+  const noStripe = page.getByTestId('safepay-no-stripe');
+  await expect(noStripe).toHaveText(
+    'Du trenger ikke Stripe-konto. Betal med kort eller Vipps, eller Apple Pay og Google Pay der det er tilgjengelig.'
+  );
+  if (process.env.E2E_SHOTS) {
+    await noStripe.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/safepay-checkout-vipps.png` });
+  }
   expect(errors).toEqual([]);
 });
 
@@ -195,7 +233,7 @@ test('a cancelled, refunded order shows why and the refund, never a payment butt
   await page.goto(`/safepay/checkout/${ORDER_ID}`);
   const card = page.getByTestId('safepay-cancelled');
   await expect(card).toContainText('Oppdragstakeren startet ikke oppdraget innen fristen.');
-  await expect(card).toContainText('Full refusjon (3 000 kr) er bekreftet');
+  await expect(card).toContainText('Full refusjon (3 090 kr) er bekreftet');
   await expect(page.getByRole('button', { name: /Bekreft og betal/ })).toHaveCount(0);
   await shot(page, 'safepay-checkout-kansellert');
   expect(errors).toEqual([]);
@@ -311,7 +349,7 @@ test('customer approves the delivered job with a rating', async ({ page }) => {
     },
   });
   await page.goto(`/safepay/approval/${ORDER_ID}`);
-  const approve = page.getByRole('button', { name: /Godkjenn jobb og utbetal 2910 kr/ });
+  const approve = page.getByRole('button', { name: /Godkjenn jobb og utbetal 3000 kr/ });
   await approve.click();
   await expect(
     page.getByText('Vennligst gi en helhetlig vurdering (1-5 stjerner)').first()

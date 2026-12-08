@@ -58,7 +58,7 @@ const FAQ_ITEMS: FAQ[] = [
     question: 'Hva koster det å bruke Jobblo?',
     answer: MEMBERSHIP_ENABLED
       ? 'Det er gratis å komme i gang. Du kan oppgradere til et medlemskap for flere kontakter, bedre synlighet og ekstra funksjoner.'
-      : 'Det er gratis å komme i gang. Ved betaling med SafePay trekkes et gebyr på 3 % fra utbetalingen til oppdragstakeren – oppdragsgiver betaler bare oppdragsbeløpet.',
+      : 'Det er gratis å komme i gang. Ved betaling med SafePay betaler oppdragsgiver et gebyr på 3 % (minst 29 kr, inkl. mva) i tillegg til oppdragsbeløpet – oppdragstakeren får hele beløpet.',
     search: 'pris koste medlemskap planer',
   },
   {

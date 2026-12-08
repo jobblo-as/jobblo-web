@@ -12,17 +12,20 @@ const Service = require('../models/Service');
 const User = require('../models/User');
 const { getStripeConfiguration, getStripeForMode } = require('../config/stripe');
 const { resolveStripeCustomer } = require('./stripe/customers');
+const { createCheckoutSession } = require('./stripe/vippsCheckout');
 const { logApplicationError } = require('../utils/errorLogger');
 
-// ponytail: fixed price, mirrored in frontend components/CreateJobForm/PackageStep.tsx. Move to the
-// admin plans page if it ever needs changing without a deploy.
-const URGENT_PRICE_NOK = 39;
-// How long Hast lasts: HAST_DURATION_MINUTES, else 3 days (live). A few minutes makes the expiry testable locally.
-const DEFAULT_URGENT_MINUTES = 3 * 24 * 60;
-const urgentDurationMs = () => {
-  const minutes = Number(process.env.HAST_DURATION_MINUTES);
-  return (Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_URGENT_MINUTES) * 60 * 1000;
-};
+// Price and duration are admin settings (services/config/settings.js: URGENT_PRICE_NOK,
+// URGENT_DURATION_MINUTES; the duration defaults to HAST_DURATION_MINUTES, else 3 days).
+// Each purchase keeps its own amountMinor, so a new price only applies to new checkouts.
+const settings = require('./config/settings');
+const URGENT_PRICE_NOK = 39; // the default; the live value is the setting
+const urgentDurationMs = () => settings.getSettingSync('URGENT_DURATION_MINUTES') * 60 * 1000;
+/** What this purchase costs (its own amount), else the current price. */
+const priceOf = async (purchase) =>
+  Number.isSafeInteger(purchase?.amountMinor)
+    ? purchase.amountMinor / 100
+    : settings.getSetting('URGENT_PRICE_NOK');
 /** The urgent mark for a job, from now for the configured duration. */
 const urgentMark = (now = new Date()) => ({
   urgent: true,
@@ -84,10 +87,14 @@ async function createUrgentCheckout({ userId, serviceId, returnUrls }, overrides
   // Paid already and not used yet (e.g. the app reloaded before publishing): no second charge.
   if (prepaid) {
     const unused = await deps.Model.findOne({ userId, status: 'paid', serviceId: null })
-      .select('_id')
+      .select('_id amountMinor')
       .lean();
     if (unused)
-      return { alreadyPaid: true, purchaseId: String(unused._id), priceNok: URGENT_PRICE_NOK };
+      return {
+        alreadyPaid: true,
+        purchaseId: String(unused._id),
+        priceNok: await priceOf(unused),
+      };
   }
 
   // Prepaid: back to the same form ("Nesten ferdig"), which reloads its saved draft.
@@ -131,11 +138,11 @@ async function createUrgentCheckout({ userId, serviceId, returnUrls }, overrides
       sameJob &&
       samePage(previous.success_url, successUrl)
     )
-      return { url: previous.url, sessionId: previous.id, priceNok: URGENT_PRICE_NOK };
+      return { url: previous.url, sessionId: previous.id, priceNok: await priceOf(open) };
     if (previous?.status === 'complete') {
       // Paid while we were not looking: record it rather than charge again.
       await confirmUrgentSession(previous, deps.Model);
-      return { alreadyPaid: true, purchaseId: String(open._id), priceNok: URGENT_PRICE_NOK };
+      return { alreadyPaid: true, purchaseId: String(open._id), priceNok: await priceOf(open) };
     }
     // Another job or way back: close that Checkout so it can no longer be paid, then start anew.
     if (previous?.status === 'open')
@@ -145,13 +152,14 @@ async function createUrgentCheckout({ userId, serviceId, returnUrls }, overrides
       { $set: { status: 'expired' } }
     );
   }
+  const priceNok = await settings.getSetting('URGENT_PRICE_NOK');
   let purchase;
   try {
     purchase = await deps.Model.create({
       userId,
       serviceId: prepaid ? null : serviceId,
       stripeMode: config.mode,
-      amountMinor: URGENT_PRICE_NOK * 100,
+      amountMinor: priceNok * 100,
       expiresAt: new Date(now.getTime() + (CHECKOUT_MINUTES + 1) * 60 * 1000),
     });
   } catch (error) {
@@ -172,7 +180,8 @@ async function createUrgentCheckout({ userId, serviceId, returnUrls }, overrides
   };
   let session;
   try {
-    session = await stripe.checkout.sessions.create(
+    session = await createCheckoutSession(
+      stripe,
       {
         mode: 'payment',
         customer: customerId,
@@ -196,7 +205,8 @@ async function createUrgentCheckout({ userId, serviceId, returnUrls }, overrides
         success_url: successUrl,
         cancel_url: cancelUrl,
       },
-      { idempotencyKey: `jobblo-urgent:${purchase._id}` }
+      { idempotencyKey: `jobblo-urgent:${purchase._id}` },
+      { log: 'urgent' }
     );
   } catch (error) {
     await deps.Model.updateOne(
@@ -207,7 +217,7 @@ async function createUrgentCheckout({ userId, serviceId, returnUrls }, overrides
     throw fail(503, 'STRIPE_UNAVAILABLE', 'Kunne ikke starte betalingen. Prøv igjen.');
   }
   await deps.Model.updateOne({ _id: purchase._id }, { $set: { checkoutSessionId: session.id } });
-  return { url: session.url, sessionId: session.id, priceNok: URGENT_PRICE_NOK };
+  return { url: session.url, sessionId: session.id, priceNok: purchase.amountMinor / 100 };
 }
 
 /**

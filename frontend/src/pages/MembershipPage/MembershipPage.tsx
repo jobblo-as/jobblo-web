@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
@@ -31,6 +31,15 @@ import type { Plan } from '../../features/plans/types';
 import { CARD, MICRO_LABEL } from '../../theme/brand';
 import { BackLink } from '../../components/Ui/BackLink';
 import { errorBody } from '../../utils/getErrorMessage';
+import {
+  VIPPS_OPEN_STATUSES,
+  cancelVippsSubscription,
+  getMyVippsSubscription,
+  refreshVippsSubscription,
+  type VippsSubscription,
+} from '../../api/subscriptionVippsAPI';
+import { useOnPageRestore } from '../../hooks/useOnPageRestore';
+import { isPlanSyncing, planSyncRetry, PLAN_SYNC_TEXT } from '../../utils/subscriptionSync';
 
 type MySubscription = {
   plan: string;
@@ -144,11 +153,18 @@ export default function MembershipPage() {
   // The live subscription, joined with what Stripe currently believes. This is what makes
   // "si opp når som helst" true rather than a claim — until now the only way to stop a
   // renewal was to ask support to do it from the Stripe dashboard.
-  const { data: mySub } = useQuery<MySubscription | null>({
+  const {
+    data: mySub,
+    failureReason: mySubFailure,
+    isFetching: mySubFetching,
+  } = useQuery<MySubscription | null>({
     queryKey: ['my-subscription'],
     queryFn: getMySubscription,
     staleTime: 30_000,
+    ...planSyncRetry,
   });
+  // A plan change the webhook has not recorded yet: say so, and offer no checkout meanwhile.
+  const planSyncing = mySubFetching && isPlanSyncing(mySubFailure);
 
   const { data: billingHistory } = useQuery<BillingHistory>({
     queryKey: ['subscription-billing-history'],
@@ -157,11 +173,91 @@ export default function MembershipPage() {
     staleTime: 60_000,
   });
 
+  // A plan paid with Vipps (Recurring agreement) made before 2026-12-08: new plans are card only
+  // (client decision), so this only shows, checks and cancels an agreement that already exists.
+  const { data: vippsSub } = useQuery<VippsSubscription | null>({
+    queryKey: ['vipps-subscription'],
+    queryFn: getMyVippsSubscription,
+    staleTime: 30_000,
+  });
+  const hasVippsSubscription = !!vippsSub && VIPPS_OPEN_STATUSES.includes(vippsSub.status);
+  const location = useLocation();
+  const backFromVipps = new URLSearchParams(location.search).get('vipps') === 'return';
+  const [checkingVipps, setCheckingVipps] = useState(false);
+
+  // Back from Vipps: the server reads the agreement at Vipps (the redirect itself proves
+  // nothing). Approval and the first charge can take a moment, so it asks a few times.
+  useEffect(() => {
+    if (!backFromVipps) return;
+    let stopped = false;
+    setCheckingVipps(true);
+    (async () => {
+      // The last answer the server actually gave. A failed attempt used to reset this to
+      // null, so one network error at the end wrote "no subscription" into the cache and
+      // offered a second checkout over a pending or active one.
+      let latest: VippsSubscription | null = null;
+      let answered = false;
+      for (let attempt = 0; attempt < 10 && !stopped; attempt += 1) {
+        try {
+          latest = await refreshVippsSubscription();
+          answered = true;
+        } catch {
+          // keep the previous answer
+        }
+        if (latest && latest.status !== 'pending') break;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      if (stopped) return;
+      // A /me read started before the refresh must not land after it with the old status.
+      await queryClient.cancelQueries({ queryKey: ['vipps-subscription'] });
+      if (answered) queryClient.setQueryData(['vipps-subscription'], latest);
+      else void queryClient.invalidateQueries({ queryKey: ['vipps-subscription'] });
+      setCheckingVipps(false);
+      if (!answered) {
+        toast.error('Vi fikk ikke kontakt med Vipps. Sjekk status igjen om litt.');
+        navigate('/membership', { replace: true });
+        return;
+      }
+      if (latest?.status === 'active')
+        toast.success(`${latest.plan} er aktivt. Betales med Vipps.`);
+      else if (latest?.status === 'pending')
+        toast('Vi venter fortsatt på Vipps. Sjekk status igjen om litt.');
+      else if (latest) toast.error('Avtalen ble ikke godkjent i Vipps.');
+      navigate('/membership', { replace: true });
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, [backFromVipps, navigate, queryClient]);
+
+  const vippsCheckMutation = useMutation({
+    mutationFn: refreshVippsSubscription,
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({ queryKey: ['vipps-subscription'] });
+      queryClient.setQueryData(['vipps-subscription'], data);
+    },
+    onError: (err) => toast.error(errorBody(err)?.message || 'Kunne ikke sjekke Vipps-avtalen'),
+  });
+  const vippsCancelMutation = useMutation({
+    mutationFn: cancelVippsSubscription,
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({ queryKey: ['vipps-subscription'] });
+      queryClient.setQueryData(['vipps-subscription'], data);
+      toast.success(
+        data?.status === 'canceling'
+          ? 'Avtalen i Vipps er stoppet. Du beholder planen ut perioden.'
+          : 'Vipps-avtalen er avbrutt.'
+      );
+    },
+    onError: (err) => toast.error(errorBody(err)?.message || 'Kunne ikke si opp i Vipps'),
+  });
+
   const cancelMutation = useMutation({
     mutationFn: cancelSubscription,
     onSuccess: (data) => {
       toast.success(data?.message || 'Abonnementet avsluttes ved periodens slutt');
       queryClient.invalidateQueries({ queryKey: ['my-subscription'] });
+      queryClient.invalidateQueries({ queryKey: ['v2-contact-entitlements'] });
     },
     onError: (err) => toast.error(errorBody(err)?.message || 'Kunne ikke si opp abonnementet'),
   });
@@ -171,6 +267,7 @@ export default function MembershipPage() {
     onSuccess: (data) => {
       toast.success(data?.message || 'Abonnementet fortsetter');
       queryClient.invalidateQueries({ queryKey: ['my-subscription'] });
+      queryClient.invalidateQueries({ queryKey: ['v2-contact-entitlements'] });
     },
     onError: (err) => toast.error(errorBody(err)?.message || 'Kunne ikke gjenoppta abonnementet'),
   });
@@ -187,6 +284,8 @@ export default function MembershipPage() {
 
   const allowedPlanType: 'private' | 'business' = user?.role === 'company' ? 'business' : 'private';
   const [userType, setUserType] = useState<'private' | 'business'>(allowedPlanType);
+  // «The subscription starts at once» (angrerett): both purchase buttons wait for it.
+  const [startConsent, setStartConsent] = useState(false);
 
   useEffect(() => {
     setUserType(allowedPlanType);
@@ -200,14 +299,19 @@ export default function MembershipPage() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isRedirecting, setIsRedirecting] = useState(false);
+  // Back from Stripe: the plan buttons are usable again (scan3 W-11).
+  useOnPageRestore(() => setIsRedirecting(false));
 
   /** The plan the account is actually on, matched by name — what the backend stores. */
+  const vippsPlanId =
+    hasVippsSubscription && vippsSub?.status !== 'pending' ? vippsSub?.planId : null;
   const currentPlanId = useMemo(
     () =>
+      vippsPlanId ||
       mySub?.planId ||
       typePlans.find((p) => p.name === (mySub?.plan || user?.subscription))?._id ||
       null,
-    [mySub?.plan, mySub?.planId, typePlans, user?.subscription]
+    [vippsPlanId, mySub?.plan, mySub?.planId, typePlans, user?.subscription]
   );
 
   // Open on something rather than nothing: the plan they are on, else the cheapest paid
@@ -240,7 +344,22 @@ export default function MembershipPage() {
    * deliberately does not clear it: a subscription set to cancel is still active, and
    * still billing, until the period actually ends.
    */
+  // The Stripe card for a subscription that has ended (the legacy endpoint keeps sending it).
+  // A failed renewal (`unpaid` / `past_due` in Stripe) is reported as `expired`, but the
+  // subscription still exists and checkout refuses a new one (scan3 W-3): it is a payment to
+  // fix in «Administrer abonnement», not a plan to buy.
+  const liveStripeStatus = mySub?.stripeStatus?.toLowerCase();
+  const paymentFailed =
+    mySub?.status === 'past_due' || ['past_due', 'unpaid'].includes(liveStripeStatus ?? '');
+  const subEnded =
+    !paymentFailed &&
+    ['canceled', 'cancelled', 'incomplete_expired', 'expired'].includes(
+      mySub?.status?.toLowerCase() ?? ''
+    );
+
   const hasPaidSubscription = useMemo(() => {
+    // A Vipps plan (or one waiting for approval in Vipps) also blocks a second one.
+    if (hasVippsSubscription || planSyncing) return true;
     if (!mySub?.stripeSubscriptionId) return false;
     const settled = ['canceled', 'cancelled', 'incomplete_expired', 'expired'];
     const live = mySub.stripeStatus?.toLowerCase();
@@ -251,7 +370,7 @@ export default function MembershipPage() {
     if (live && live !== 'unknown') return !settled.includes(live);
     if (local) return !settled.includes(local);
     return true;
-  }, [mySub]);
+  }, [mySub, hasVippsSubscription, planSyncing]);
 
   /** Paid checkout is offered only where the server would actually accept it. */
   const canCheckout =
@@ -263,6 +382,9 @@ export default function MembershipPage() {
     !isFree &&
     !isCurrent &&
     hasPaidSubscription &&
+    // Plan changes are not offered for Vipps yet: stop, then pick a new plan after the month.
+    !hasVippsSubscription &&
+    !planSyncing &&
     !mySub?.pendingPlan;
   const {
     data: planChangePreview,
@@ -303,6 +425,7 @@ export default function MembershipPage() {
     onSuccess: (data) => {
       toast.success(data?.message || 'Planendringen er sendt til Stripe');
       queryClient.invalidateQueries({ queryKey: ['my-subscription'] });
+      queryClient.invalidateQueries({ queryKey: ['v2-contact-entitlements'] });
       queryClient.invalidateQueries({ queryKey: ['subscription-billing-history'] });
       queryClient.invalidateQueries({ queryKey: ['subscription-plan-change-preview'] });
     },
@@ -319,10 +442,13 @@ export default function MembershipPage() {
   const handleCheckout = async () => {
     // Re-assert the preconditions here rather than relying on the button being hidden.
     // `selectedPlan` is repeated because `canCheckout` does not narrow it for TypeScript.
-    if (!selectedPlan || !canCheckout) return;
+    if (!selectedPlan || !canCheckout || !startConsent) return;
     setIsRedirecting(true);
     try {
-      const res = await checkoutMutation.mutateAsync(selectedPlan._id);
+      const res = await checkoutMutation.mutateAsync({
+        planId: selectedPlan._id,
+        immediateStartConsent: true,
+      });
       if (!res?.url) throw new Error('Ingen betalingslenke i svaret');
       window.location.href = res.url;
     } catch (err) {
@@ -336,6 +462,7 @@ export default function MembershipPage() {
       // second attempt that cannot succeed.
       if (errorBody<{ code?: string }>(err)?.code === 'active_subscription_exists') {
         queryClient.invalidateQueries({ queryKey: ['my-subscription'] });
+        queryClient.invalidateQueries({ queryKey: ['v2-contact-entitlements'] });
       }
       // A plan retired since the catalogue was cached. `usePlans` holds it forever
       // (`staleTime: Infinity`), so it has to be asked again explicitly.
@@ -366,6 +493,15 @@ export default function MembershipPage() {
               <p className="mt-2 max-w-lg text-[0.9375rem] leading-relaxed text-[#63665F]">
                 Bytt plan når du vil, og si opp når som helst. Ingen bindingstid.
               </p>
+              {planSyncing && (
+                <p
+                  role="status"
+                  data-testid="plan-syncing"
+                  className="mt-3 max-w-lg rounded-xl border border-[#E6E7E1] bg-white px-4 py-3 text-[0.875rem] font-medium text-[#63665F]"
+                >
+                  {PLAN_SYNC_TEXT}
+                </p>
+              )}
 
               <div
                 role="tablist"
@@ -440,6 +576,13 @@ export default function MembershipPage() {
               </div>
             ) : (
               <div className="space-y-3">
+                {/* Client decision 2026-12-07: the prices are launch prices and may change. */}
+                <p
+                  data-testid="launch-prices"
+                  className="text-[0.75rem] font-semibold uppercase tracking-[0.12em] text-[#2E6641]"
+                >
+                  Lanseringspriser
+                </p>
                 {typePlans.map((plan) => {
                   const selected = selectedId === plan._id;
                   const free = plan.price === 0;
@@ -513,7 +656,7 @@ export default function MembershipPage() {
                             {free ? '0' : plan.price.toLocaleString('nb-NO')} kr
                           </p>
                           <p className="text-[0.75rem] text-[#9B9E96]">
-                            {free ? 'Alltid gratis' : 'per måned'}
+                            {free ? 'Alltid gratis' : 'per måned, inkl. mva'}
                           </p>
                         </div>
                       </div>
@@ -526,6 +669,128 @@ export default function MembershipPage() {
 
           {/* ══ RIGHT — subscription state + summary ═══════════════════════ */}
           <div className="space-y-4 lg:sticky lg:top-24">
+            {checkingVipps && (
+              <div
+                data-testid="vipps-checking"
+                className={`${CARD} flex items-center gap-3 p-5 text-[0.875rem] text-[#63665F]`}
+              >
+                <Loader2 size={16} className="animate-spin text-[#2E6641]" />
+                Sjekker avtalen hos Vipps…
+              </div>
+            )}
+
+            {hasVippsSubscription && vippsSub && !checkingVipps && (
+              <div
+                data-testid="vipps-subscription"
+                className={`${CARD} p-5 ${vippsSub.status === 'canceling' ? 'border-[#2E6641]/45' : ''}`}
+              >
+                <p className={MICRO_LABEL}>Ditt abonnement</p>
+                <p className="mt-2 text-[1rem] font-semibold tracking-[-0.02em] text-[#0B0B0B]">
+                  {vippsSub.plan}
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-[0.6875rem] font-semibold ${
+                      vippsSub.status === 'active'
+                        ? 'bg-[#EAF1E9] text-[#2E6641]'
+                        : vippsSub.status === 'pending'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-gray-100 text-gray-700'
+                    }`}
+                  >
+                    {vippsSub.status === 'active'
+                      ? 'Aktiv'
+                      : vippsSub.status === 'pending'
+                        ? 'Venter på godkjenning i Vipps'
+                        : 'Avsluttes ved periodens slutt'}
+                  </span>
+                  <span className="rounded-full bg-[#FF5B24]/10 px-2.5 py-1 text-[0.6875rem] font-semibold text-[#C2410C]">
+                    Vipps
+                  </span>
+                  {vippsSub.vippsMode === 'test' && (
+                    <span className="rounded-full bg-violet-100 px-2.5 py-1 text-[0.6875rem] font-semibold text-violet-800">
+                      TEST
+                    </span>
+                  )}
+                </div>
+                <p className="mt-3 text-[0.8125rem] text-[#63665F]">
+                  {vippsSub.priceNok.toLocaleString('nb-NO')} kr per måned, betales med Vipps
+                </p>
+
+                {vippsSub.status === 'pending' ? (
+                  <>
+                    <p className="mt-2 text-[0.8125rem] leading-relaxed text-[#63665F]">
+                      Godkjenn avtalen i Vipps-appen. Første måned trekkes når du godkjenner.
+                    </p>
+                    {vippsSub.confirmationUrl && (
+                      <a
+                        href={vippsSub.confirmationUrl}
+                        className="mt-4 flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[#FF5B24] text-[0.875rem] font-semibold text-white hover:bg-[#E64D18]"
+                      >
+                        <ExternalLink size={14} /> Åpne Vipps
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => vippsCheckMutation.mutate()}
+                      disabled={vippsCheckMutation.isPending}
+                      className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-full border border-[#E6E7E1] bg-white text-[0.875rem] font-semibold text-[#0B0B0B] hover:border-[#2E6641]/45 disabled:opacity-60"
+                    >
+                      {vippsCheckMutation.isPending ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <RotateCcw size={14} strokeWidth={2.2} />
+                      )}
+                      Sjekk status
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => vippsCancelMutation.mutate()}
+                      disabled={vippsCancelMutation.isPending}
+                      className="mt-2 h-10 w-full rounded-full text-[0.875rem] font-semibold text-[#63665F] hover:text-[#0B0B0B] disabled:opacity-60"
+                    >
+                      Avbryt avtalen
+                    </button>
+                  </>
+                ) : vippsSub.status === 'canceling' ? (
+                  <p className="mt-2 text-[0.8125rem] leading-relaxed text-[#63665F]">
+                    Sagt opp. Du har full tilgang til{' '}
+                    <span className="font-semibold text-[#0B0B0B]">
+                      {fullDate(vippsSub.currentPeriodEnd ?? undefined)}
+                    </span>
+                    , og blir ikke belastet igjen. Vil du fortsette etterpå, starter du et nytt
+                    abonnement.
+                  </p>
+                ) : (
+                  <>
+                    <p className="mt-2 text-[0.8125rem] leading-relaxed text-[#63665F]">
+                      Neste betaling{' '}
+                      <span className="font-semibold text-[#0B0B0B]">
+                        {fullDate(vippsSub.nextPaymentAt ?? undefined)}
+                      </span>{' '}
+                      trekkes i Vipps. Du ser og kan stoppe avtalen i Vipps-appen også.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            'Si opp abonnementet? Avtalen i Vipps stoppes, og du beholder tilgangen ut perioden du allerede har betalt for.'
+                          )
+                        )
+                          return;
+                        vippsCancelMutation.mutate();
+                      }}
+                      disabled={vippsCancelMutation.isPending}
+                      className="mt-4 h-10 w-full rounded-full text-[0.875rem] font-semibold text-[#63665F] transition-colors hover:text-[#0B0B0B] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/15 disabled:opacity-60"
+                    >
+                      {vippsCancelMutation.isPending ? 'Sier opp…' : 'Si opp abonnementet'}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Only shown once there is a real, paid subscription to act on. */}
             {mySub?.stripeSubscriptionId && (
               <div
@@ -538,20 +803,26 @@ export default function MembershipPage() {
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded-full px-2.5 py-1 text-[0.6875rem] font-semibold ${
-                      mySub.status === 'past_due'
+                      paymentFailed
                         ? 'bg-amber-100 text-amber-800'
                         : mySub.status === 'active'
                           ? 'bg-[#EAF1E9] text-[#2E6641]'
                           : 'bg-gray-100 text-gray-700'
                     }`}
                   >
-                    {mySub.status === 'past_due'
+                    {paymentFailed
                       ? 'Betaling forfalt'
-                      : mySub.cancelAtPeriodEnd
-                        ? 'Avsluttes ved periodens slutt'
-                        : mySub.status === 'active'
-                          ? 'Aktiv'
-                          : mySub.status}
+                      : subEnded
+                        ? mySub.status === 'expired' || mySub.status === 'incomplete_expired'
+                          ? 'Utløpt'
+                          : 'Avsluttet'
+                        : mySub.cancelAtPeriodEnd
+                          ? 'Avsluttes ved periodens slutt'
+                          : mySub.status === 'active'
+                            ? 'Aktiv'
+                            : mySub.status === 'pending'
+                              ? 'Venter på betaling'
+                              : 'Ukjent status'}
                   </span>
                   {mySub.stripeMode && (
                     <span
@@ -584,7 +855,12 @@ export default function MembershipPage() {
                   Administrer abonnement
                 </button>
 
-                {mySub.cancelAtPeriodEnd ? (
+                {subEnded ? (
+                  // Ended: no "fornyes automatisk" and no cancel or resume button.
+                  <p className="mt-2 text-[0.8125rem] leading-relaxed text-[#63665F]">
+                    Abonnementet er avsluttet. Velg en plan under for å starte et nytt.
+                  </p>
+                ) : mySub.cancelAtPeriodEnd ? (
                   <>
                     <p className="mt-2 text-[0.8125rem] leading-relaxed text-[#63665F]">
                       Sagt opp. Du har full tilgang til{' '}
@@ -614,7 +890,7 @@ export default function MembershipPage() {
                       <span className="font-semibold text-[#0B0B0B]">
                         {fullDate(mySub.currentPeriodEnd || mySub.renewalDate)}
                       </span>
-                      {mySub.status === 'past_due'
+                      {paymentFailed
                         ? '. Oppdater betalingsmåten for å beholde tilgangen.'
                         : ' — fornyes automatisk.'}
                     </p>
@@ -810,7 +1086,13 @@ export default function MembershipPage() {
                     </div>
                   ) : hasPaidSubscription ? (
                     <div className="mt-6 rounded-xl border border-[#E6E7E1] bg-[#F4F6F0] px-4 py-3.5">
-                      {mySub?.pendingPlan ? (
+                      {hasVippsSubscription ? (
+                        <p className="text-[0.8125rem] leading-relaxed text-[#63665F]">
+                          {vippsSub?.status === 'pending'
+                            ? 'Du har en Vipps-avtale som venter på godkjenning. Godkjenn eller avbryt den først.'
+                            : 'Planbytte er ikke tilgjengelig med Vipps ennå. Si opp abonnementet, og velg ny plan når perioden er over.'}
+                        </p>
+                      ) : mySub?.pendingPlan ? (
                         <p className="text-[0.8125rem] leading-relaxed text-[#63665F]">
                           En endring til {mySub?.pendingPlan?.plan} er allerede planlagt til{' '}
                           {fullDate(mySub?.pendingPlan?.effectiveAt)}. Administrer eller avbryt den
@@ -877,33 +1159,63 @@ export default function MembershipPage() {
                       )}
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={isFree ? () => navigate('/home') : handleCheckout}
-                      disabled={isRedirecting}
-                      className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#2E6641] text-[0.9375rem] font-semibold text-white transition-colors hover:bg-[#255335] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/25 active:scale-[0.995] disabled:opacity-60"
-                    >
-                      {isRedirecting ? (
-                        <>
-                          <Loader2 size={16} className="animate-spin" /> Sender deg til betaling…
-                        </>
-                      ) : isFree ? (
-                        <>
-                          <Sparkles size={15} strokeWidth={2.2} /> Kom i gang gratis
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck size={15} strokeWidth={2.2} />
-                          {/*
-                           * Always "Start abonnement" now. The old label branched on
-                           * `currentPlanId`, which is only the plan *name* — so a user on
-                           * the free default plan was told they were "switching", and a
-                           * paying user was offered a switch that does not exist.
-                           */}
-                          Start abonnement
-                        </>
+                    <>
+                      {!isFree && (
+                        // Client decision 2026-12-07: the buyer agrees that the subscription
+                        // starts at once (angrerett). Wording to be reviewed by the lawyer.
+                        <label
+                          data-testid="subscription-start-consent"
+                          className="mt-6 flex cursor-pointer items-start gap-3 rounded-2xl border border-[#E6E7E1] bg-[#FBFCF8] p-4 text-[0.8125rem] leading-relaxed text-[#3C3F38]"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={startConsent}
+                            onChange={(e) => setStartConsent(e.target.checked)}
+                            className="mt-0.5 size-4 shrink-0 accent-[#2E6641]"
+                          />
+                          <span>
+                            Jeg ber om at abonnementet starter med en gang, og er kjent med at
+                            angreretten bortfaller når tjenesten er levert. Abonnementet kan sies
+                            opp når som helst og varer ut betalt periode, uten refusjon for
+                            gjenstående tid.{' '}
+                            <Link
+                              to="/sale-subscription-terms"
+                              target="_blank"
+                              className="font-semibold text-[#2E6641] underline underline-offset-2"
+                            >
+                              Salgs- og abonnementsvilkår
+                            </Link>
+                          </span>
+                        </label>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={isFree ? () => navigate('/home') : handleCheckout}
+                        disabled={isRedirecting || (!isFree && !startConsent)}
+                        className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#2E6641] text-[0.9375rem] font-semibold text-white transition-colors hover:bg-[#255335] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/25 active:scale-[0.995] disabled:opacity-60"
+                      >
+                        {isRedirecting ? (
+                          <>
+                            <Loader2 size={16} className="animate-spin" /> Sender deg til betaling…
+                          </>
+                        ) : isFree ? (
+                          <>
+                            <Sparkles size={15} strokeWidth={2.2} /> Kom i gang gratis
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck size={15} strokeWidth={2.2} />
+                            {/*
+                             * Always "Start abonnement" now. The old label branched on
+                             * `currentPlanId`, which is only the plan *name* — so a user on
+                             * the free default plan was told they were "switching", and a
+                             * paying user was offered a switch that does not exist.
+                             */}
+                            Start abonnement
+                          </>
+                        )}
+                      </button>
+                    </>
                   )}
 
                   <p className="mt-3 text-center text-[0.75rem] leading-relaxed text-[#9B9E96]">

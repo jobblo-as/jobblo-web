@@ -50,7 +50,6 @@ const DISPUTE_STATUS_LABELS: Record<string, string> = {
   evidence_submitted: 'Dokumentasjon mottatt',
   resolved: 'Løst',
   closed: 'Avsluttet',
-  rejected: 'Avvist',
   cancelled: 'Kansellert',
 };
 
@@ -63,8 +62,40 @@ const ACTIVE_DISPUTE_STATUSES = [
   'evidence_submitted',
 ];
 
-export const disputeStatusLabel = (status?: string | null): string =>
-  (status && DISPUTE_STATUS_LABELS[status]) || 'Ukjent status';
+/**
+ * The waiting states name the party from the viewer's side: "Venter på deg som oppdragsgiver"
+ * was shown to the provider too.
+ */
+export const disputeStatusLabel = (status?: string | null, viewer?: DisputeViewerRole): string => {
+  if (status === 'waiting_for_customer')
+    return viewer === 'customer' ? 'Venter på deg' : 'Venter på oppdragsgiveren';
+  if (status === 'waiting_for_provider')
+    return viewer === 'provider' ? 'Venter på deg' : 'Venter på oppdragstakeren';
+  return (status && DISPUTE_STATUS_LABELS[status]) || 'Ukjent status';
+};
+
+const DISPUTE_OUTCOME_LABELS: Record<string, string> = {
+  release_to_provider: 'Utbetalt til oppdragstakeren',
+  full_refund_to_customer: 'Full refusjon til oppdragsgiveren',
+  partial_refund: 'Delvis refusjon',
+  split_payment: 'Beløpet er delt',
+  cancel_without_payment: 'Kansellert uten betaling',
+  no_action: 'Ingen endring',
+};
+/** A resolution's outcome in words, never the raw enum. */
+export const disputeOutcomeLabel = (outcome?: string | null): string =>
+  (outcome && DISPUTE_OUTCOME_LABELS[outcome]) || 'Avgjort';
+
+/**
+ * Order statuses a dispute may be opened from, as the backend (safePayStateService
+ * DISPUTE_ELIGIBLE_STATUSES). The approval page offered "Opprett en tvist" on any status and
+ * the provider page left out `completed`; both now ask here. Never on a direct hire.
+ */
+const DISPUTE_ELIGIBLE_ORDER_STATUSES = ['paid', 'in_progress', 'ready_for_review', 'completed'];
+export const canOpenDispute = (order?: { status?: string; paymentMethod?: string } | null) =>
+  !!order?.status &&
+  order.paymentMethod !== 'direct' &&
+  DISPUTE_ELIGIBLE_ORDER_STATUSES.includes(order.status);
 
 export const isDisputeActive = (status?: string | null): boolean =>
   !!status && ACTIVE_DISPUTE_STATUSES.includes(status);

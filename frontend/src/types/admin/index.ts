@@ -27,7 +27,7 @@ export interface AdminUser {
   email: string;
   phone?: string;
   role: UserRole;
-  accountStatus: 'active' | 'inactive' | 'verified';
+  accountStatus: 'active' | 'inactive' | 'verified' | 'deactivated';
   verified: boolean;
   isTrusted?: boolean;
   avatarUrl?: string;

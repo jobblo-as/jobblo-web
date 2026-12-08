@@ -61,9 +61,15 @@ const STATUS_OPTIONS = [
   { label: 'Aktiv', value: 'active' },
   { label: 'Inaktiv', value: 'inactive' },
   { label: 'Verifisert', value: 'verified' },
+  { label: 'Slettet (anonymisert)', value: 'deactivated' },
 ];
 
 /** Step-up (emailed code) is only needed to grant Super Admin. */
+/** An account that can sign in: 'active' or 'verified'. */
+const isLiveAccount = (u: AdminUser) => ['active', 'verified'].includes(u.accountStatus);
+/** Deleted and anonymised: no verify, no role (the server refuses both). */
+const isAnonymised = (u: AdminUser) => u.accountStatus === 'deactivated' || !!u.isDeleted;
+
 export default function UsersPage() {
   return (
     <StepUpProvider>
@@ -176,7 +182,7 @@ function UsersPageContent() {
         return (
           <div className="flex items-center gap-1">
             {/* Verify */}
-            {!u.verified && (
+            {!u.verified && !isAnonymised(u) && (
               <Button
                 size="xs"
                 variant="outline"
@@ -187,23 +193,29 @@ function UsersPageContent() {
                 Verifiser
               </Button>
             )}
-            {/* Toggle status */}
-            {!isSelf && (
+            {/* Toggle status. 'verified' is an active account too: it used to get "Aktiver",
+                which downgraded it to 'active' and left no way to deactivate it. An
+                anonymised ('deactivated') account has no toggle. */}
+            {!isSelf && u.accountStatus !== 'deactivated' && (
               <Button
                 size="xs"
-                variant={u.accountStatus === 'active' ? 'destructive' : 'outline'}
+                variant={isLiveAccount(u) ? 'destructive' : 'outline'}
                 onClick={() => {
-                  if (u.accountStatus === 'active') setStatusTarget(u);
-                  else statusMutation.mutate({ id: u._id, accountStatus: 'active' });
+                  if (isLiveAccount(u)) setStatusTarget(u);
+                  else
+                    statusMutation.mutate({
+                      id: u._id,
+                      accountStatus: u.verified ? 'verified' : 'active',
+                    });
                 }}
                 disabled={statusMutation.isPending}
-                aria-label={`${u.accountStatus === 'active' ? 'Deaktiver' : 'Aktiver'} ${u.name}`}
+                aria-label={`${isLiveAccount(u) ? 'Deaktiver' : 'Aktiver'} ${u.name}`}
               >
-                {u.accountStatus === 'active' ? 'Deaktiver' : 'Aktiver'}
+                {isLiveAccount(u) ? 'Deaktiver' : 'Aktiver'}
               </Button>
             )}
-            {/* Change role — not allowed for self */}
-            {!isSelf && (
+            {/* Change role: not for self, nor for a deleted account (server 404). */}
+            {!isSelf && !isAnonymised(u) && (
               <Select
                 value={u.role}
                 onValueChange={(newRole) => {
@@ -220,7 +232,10 @@ function UsersPageContent() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent align="end">
-                  {CHANGE_ROLE_OPTIONS.map((r) => (
+                  {/* A deactivated account cannot be made Super Admin (server 400). */}
+                  {CHANGE_ROLE_OPTIONS.filter(
+                    (r) => r.value !== 'superAdmin' || isLiveAccount(u) || u.role === 'superAdmin'
+                  ).map((r) => (
                     <SelectItem key={r.value} value={r.value}>
                       {r.label}
                     </SelectItem>

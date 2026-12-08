@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Eye, EyeOff, Loader2 } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLoginMutation } from '@/hooks/useLoginMutation';
+import { afterLoginRoute } from '@/features/auth/afterLogin';
 import SocialSignInButtons from '@/components/auth/SocialSignInButtons';
 import { TC, tc } from '../../src/theme/colors';
 
@@ -23,6 +24,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
 
 export default function LoginScreen() {
   const router = useRouter();
+  const nextRoute = afterLoginRoute(useLocalSearchParams<{ next?: string }>().next);
   const loginMutation = useLoginMutation();
   const [showPassword, setShowPassword] = useState(false);
   const [form, setForm] = useState({ email: '', password: '' });
@@ -65,7 +67,12 @@ export default function LoginScreen() {
     loginMutation.mutate(
       { email: form.email.trim().toLowerCase(), password: form.password },
       {
-        onSuccess: () => router.replace('/(app)'),
+        onSuccess: () => {
+          router.replace('/(app)');
+          // Asked for from a logged-out screen (welcome «Sett opp utbetaling»): open it on top of
+          // home, so back still leads home.
+          if (nextRoute) router.push(nextRoute);
+        },
       }
     );
   };

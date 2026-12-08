@@ -19,7 +19,12 @@ import {
   Loader2,
   Star,
 } from 'lucide-react';
-import { useSafePayDetail, useSafePayTimeline, useSafePayChat } from '../../hooks/admin/safepay';
+import {
+  useSafePayDetail,
+  useSafePayTimeline,
+  useSafePayChat,
+  useRetryTimeoutRefund,
+} from '../../hooks/admin/safepay';
 import type { AdminChatMessage } from '../../api/admin/safepay';
 import {
   AdminStatusBadge,
@@ -75,6 +80,27 @@ function Row({
         )}
         {copy && <CopyButton value={copy} />}
       </span>
+    </div>
+  );
+}
+
+/** Stripe failed the automatic start-deadline refund: the admin authorizes one new attempt. */
+function RetryTimeoutRefund({ orderId }: { orderId: string }) {
+  const retry = useRetryTimeoutRefund(orderId);
+  return (
+    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <p>Stripe avviste refusjonen. Kunden har ikke fått pengene tilbake.</p>
+      <Button
+        className="mt-2"
+        size="sm"
+        disabled={retry.isPending}
+        data-testid="retry-timeout-refund"
+        onClick={() => {
+          if (window.confirm('Starte en ny refusjon av hele beløpet til kunden?')) retry.mutate();
+        }}
+      >
+        {retry.isPending ? 'Prøver …' : 'Prøv refusjon igjen'}
+      </Button>
     </div>
   );
 }
@@ -434,7 +460,9 @@ export default function SafePayDetailPage() {
     } | null;
   };
   const { order, payment, safePayHistory, dispute, chatMeta } = d;
-  const fee = order.agreedPrice ? Math.round(order.agreedPrice * 0.03) : 0;
+  // The server's figures (the order's own fee %, fee on top or not); this page computed 3 %
+  // itself and took it off both sides.
+  const fee = order.fee ?? 0;
   const checklist = order.checklist ?? [];
   const checkedCount = checklist.filter((i) => i.checked).length;
   const checklistPct =
@@ -523,20 +551,20 @@ export default function SafePayDetailPage() {
                   : undefined
               }
             />
-            <Row label="Jobblo-gebyr (3%)" value={`${fee.toLocaleString('nb-NO')} NOK`} />
+            <Row label="Jobblo-gebyr" value={`${fee.toLocaleString('nb-NO')} NOK`} />
             <Row
               label="Kunden betaler"
               value={
-                order.agreedPrice != null
-                  ? `${(order.agreedPrice + fee).toLocaleString('nb-NO')} NOK`
+                order.customerTotal != null
+                  ? `${order.customerTotal.toLocaleString('nb-NO')} NOK`
                   : undefined
               }
             />
             <Row
               label="Tilbyder får (intern)"
               value={
-                order.agreedPrice != null
-                  ? `${(order.agreedPrice - fee).toLocaleString('nb-NO')} NOK`
+                order.providerNet != null
+                  ? `${order.providerNet.toLocaleString('nb-NO')} NOK`
                   : undefined
               }
             />
@@ -625,6 +653,9 @@ export default function SafePayDetailPage() {
                 value={new Date(order.providerConnectDeadlineAt).toLocaleString('nb-NO')}
               />
               <Row label="Oppfølging" badge={order.providerConnectTimeout?.status ?? 'venter'} />
+              {order.providerConnectTimeout?.status === 'failed' && (
+                <RetryTimeoutRefund orderId={order._id} />
+              )}
               {order.providerConnectTimeout?.originalPaymentAmountMinor != null && (
                 <Row
                   label="Opprinnelig innbetaling"

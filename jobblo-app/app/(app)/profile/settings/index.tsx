@@ -26,6 +26,7 @@ import {
   Sparkles,
   Trash2,
   UserRound,
+  Users,
   Wallet,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -119,6 +120,12 @@ const GROUPS: { title: string; rows: Row[] }[] = [
         description: 'Stripe Connect-oppsett',
         icon: Wallet,
         href: '/profile/settings/payout',
+      },
+      {
+        label: 'Kontakter',
+        description: 'Kontakter igjen og søknader',
+        icon: Users,
+        href: '/profile/settings/contacts',
       },
       ...(MEMBERSHIP_ENABLED
         ? ([

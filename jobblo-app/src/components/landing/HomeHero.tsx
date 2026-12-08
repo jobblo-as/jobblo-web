@@ -160,9 +160,10 @@ export function HomeHero() {
           style={{ marginTop: 14, color: tc('#63665F', 'muted'), fontSize: 16, lineHeight: 24 }}
         >
           Beskriv oppdraget, få tilbud fra folk i nærheten, og betal først når jobben er godkjent.{' '}
-          <Text style={{ color: TC.brandText, fontWeight: '700' }}>Gratis å legge ut</Text> —{' '}
+          <Text style={{ color: TC.brandText, fontWeight: '700' }}>Gratis å legge ut</Text>.{' '}
+          {/* The fee is SafePay's only: a job paid directly costs nothing. */}
           <Text style={{ color: TC.brandText, fontWeight: '700' }}>
-            3 % når jobben faktisk blir gjort
+            3 % kun når du bruker SafePay
           </Text>
           .
         </Text>

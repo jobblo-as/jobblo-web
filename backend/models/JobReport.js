@@ -49,6 +49,16 @@ const jobReportSchema = new mongoose.Schema(
     resolutionNote: { type: String, maxlength: 1000 },
     resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     resolvedAt: { type: Date },
+    // Every status change, so reopening a closed report no longer erases its decision.
+    history: [
+      {
+        _id: false,
+        status: { type: String, enum: VALID_STATUSES },
+        note: { type: String, maxlength: 1000 },
+        by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        at: { type: Date },
+      },
+    ],
   },
   { timestamps: true }
 );

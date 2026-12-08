@@ -217,6 +217,32 @@ describe('AI pricing rules (jobblo-pricing-config.json)', () => {
     ).toEqual([2400, 4500]);
   });
 
+  it('a few walls are priced per m² of wall, not per wall (client, 2026-12-07)', () => {
+    const paint = (raw, userText) => {
+      const c = fill(raw, { categoryName: 'Maling', userText });
+      return [c.priceMin, c.priceMax];
+    };
+    // 25 m² × 80–150 + paint once 800–1 500.
+    expect(
+      paint({ jobType: 'Male noen vegger', quantities: { wallM2: 25 } }, 'male 25 m2 vegg')
+    ).toEqual([2800, 5250]);
+    // The model put the wall area in m2: an area stated for walls is the wall area.
+    expect(
+      paint({ jobType: 'Male noen vegger', quantities: { m2: 25 } }, 'male 25 m2 vegg')
+    ).toEqual([2800, 5250]);
+    // A stated area wins over the wall count; the 1 000 kr minimum still holds.
+    expect(
+      paint(
+        { jobType: 'Male noen vegger', quantities: { walls: 3, wallM2: 12 } },
+        'male 3 vegger, 12 m2'
+      )
+    ).toEqual([1800, 3300]);
+    // A misread huge area is capped (2 000 m²), not priced in the millions.
+    expect(
+      paint({ jobType: 'Male noen vegger', quantities: { wallM2: 1e9 } }, 'male vegg')[1]
+    ).toBeLessThanOrEqual(2000 * 150 + 1500);
+  });
+
   it('walls in named rooms, and whole rooms, still price per room', () => {
     const paint = (raw, userText) => {
       const c = fill(raw, { categoryName: 'Maling', userText });
@@ -236,6 +262,7 @@ describe('AI pricing rules (jobblo-pricing-config.json)', () => {
 
   it('the prompt and the schema know walls', () => {
     expect(buildSchema('gpt-4o-mini').schema.properties.quantities.required).toContain('walls');
+    expect(buildSchema('gpt-4o-mini').schema.properties.quantities.required).toContain('wallM2');
   });
 
   it('"ikke i helgen" does not add the weekend rate', () => {

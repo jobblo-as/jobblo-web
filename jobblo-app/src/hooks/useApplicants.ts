@@ -65,7 +65,7 @@ export function useCreateSafePayContractMutation() {
       const invalidations = [
         queryClient.invalidateQueries({ queryKey: queryKeys.applicants.detailRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.applicants.overview }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.applications.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.applications.root }),
         queryClient.invalidateQueries({ queryKey: queryKeys.jobs.detail(variables.serviceId) }),
       ];
 

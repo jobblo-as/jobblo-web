@@ -12,29 +12,31 @@
  * are customer-only and would render an access wall.
  */
 
+import { customerOrderScreen } from './orderStatus';
+
 interface OrderRouteSubject {
   _id?: string;
   customerId?: unknown;
   providerId?: unknown;
   paymentStatus?: string;
   status?: string;
+  paymentMethod?: string;
+  serviceId?: unknown;
 }
 
-const APPROVABLE_STATUSES = ['ready_for_review', 'completed'];
-const PAID_STATUSES = [
-  'paid',
-  'in_progress',
-  'ready_for_review',
-  'waiting_for_approval',
-  'completed',
-];
+/** What a direct hire needs to find its place: the job it belongs to. */
+export interface OrderRouteDirect {
+  paymentMethod?: string;
+  serviceId?: unknown;
+}
 
 /** Object hrefs, so `router.push(...)` needs no cast at the call site. */
 export type OrderRoute =
   | { pathname: '/(app)/safepay/checkout/[orderId]'; params: { orderId: string } }
   | { pathname: '/(app)/safepay/approval/[orderId]'; params: { orderId: string } }
   | { pathname: '/(app)/safepay/success'; params: { orderId: string } }
-  | { pathname: '/(app)/provider/orders/[orderId]'; params: { orderId: string } };
+  | { pathname: '/(app)/provider/orders/[orderId]'; params: { orderId: string } }
+  | { pathname: '/(app)/job-applicants/[serviceId]'; params: { serviceId: string } };
 
 const idOf = (value: unknown): string | null => {
   if (typeof value === 'string') return value.trim() || null;
@@ -45,31 +47,33 @@ const idOf = (value: unknown): string | null => {
   return null;
 };
 
-/**
- * The customer's destination for an order.
- *
- * `waiting_for_approval` is treated as paid rather than approvable: the customer has not
- * been asked to act yet, so they land on the status screen, not the approval form.
- */
+/** The customer's destination for an order (decided by customerOrderScreen). */
 export function customerOrderRoute(
   orderId: string,
   status?: string,
-  paymentStatus?: string
+  paymentStatus?: string,
+  direct?: OrderRouteDirect
 ): OrderRoute {
   const id = orderId.trim();
-
-  // Cancelled (e.g. provider never started): the contract screen shows reason + refund status.
-  if (status === 'cancelled') {
-    return { pathname: '/(app)/safepay/checkout/[orderId]', params: { orderId: id } };
+  // A direct hire (no SafePay) has no checkout, status or approval screen: its «betalt og
+  // ferdig» and cancel live in the job's applicants screen. It used to open the SafePay
+  // screens, and the approval one offered a dispute the server refuses.
+  const serviceId = direct?.paymentMethod === 'direct' ? idOf(direct.serviceId) : null;
+  if (serviceId) {
+    return { pathname: '/(app)/job-applicants/[serviceId]', params: { serviceId } };
   }
-  if (status && APPROVABLE_STATUSES.includes(status)) {
+  // The decision lives in orderStatus.ts (one status list; `disputed` opens the status
+  // screen now, it used to fall through to the checkout).
+  const screen = customerOrderScreen(status, paymentStatus);
+  if (screen === 'approval') {
     return { pathname: '/(app)/safepay/approval/[orderId]', params: { orderId: id } };
   }
-  if (paymentStatus === 'paid' || (status && PAID_STATUSES.includes(status))) {
+  if (screen === 'success') {
     // `/(app)/safepay/success` reads `orderId` from the query string. The
     // `/safepay/success/[orderId]` path exists only as a deep-link alias that redirects here.
     return { pathname: '/(app)/safepay/success', params: { orderId: id } };
   }
+  // Cancelled (the screen shows reason + refund status) or still awaiting payment.
   return { pathname: '/(app)/safepay/checkout/[orderId]', params: { orderId: id } };
 }
 
@@ -83,10 +87,11 @@ export function orderRouteForRole(
   orderId: string,
   isCustomer: boolean,
   status?: string,
-  paymentStatus?: string
+  paymentStatus?: string,
+  direct?: OrderRouteDirect
 ): OrderRoute {
   return isCustomer
-    ? customerOrderRoute(orderId, status, paymentStatus)
+    ? customerOrderRoute(orderId, status, paymentStatus, direct)
     : providerOrderRoute(orderId);
 }
 
@@ -107,7 +112,7 @@ export function resolveOrderRoute(order: unknown, userId?: string | null): Order
   if (!populated || !userId) return null;
 
   if (idOf(populated.customerId) === String(userId)) {
-    return customerOrderRoute(orderId, populated.status, populated.paymentStatus);
+    return customerOrderRoute(orderId, populated.status, populated.paymentStatus, populated);
   }
 
   if (idOf(populated.providerId) === String(userId)) {

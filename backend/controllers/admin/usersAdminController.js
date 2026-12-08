@@ -50,9 +50,12 @@ const getUsers = asyncHandler(async (req, res) => {
 
   if (
     req.query.accountStatus &&
-    ['active', 'inactive', 'verified'].includes(req.query.accountStatus)
+    // 'deactivated': accounts the users deleted themselves (anonymised), now findable.
+    ['active', 'inactive', 'verified', 'deactivated'].includes(req.query.accountStatus)
   ) {
     query.accountStatus = req.query.accountStatus;
+    // Anonymised accounts are also isDeleted; the filter would otherwise always be empty.
+    if (req.query.accountStatus === 'deactivated') delete query.isDeleted;
   }
 
   if (req.query.verified === 'true') query.verified = true;
@@ -253,15 +256,16 @@ const updateUserStatus = asyncHandler(async (req, res) => {
     return sendError(res, 'Du kan ikke endre din egen kontostatus.', 403);
   }
 
-  const user = await User.findByIdAndUpdate(
-    id,
+  // Never on an account the user deleted themselves (anonymised): that used to revive it.
+  const user = await User.findOneAndUpdate(
+    { _id: id, accountStatus: { $ne: 'deactivated' } },
     accountStatus === 'inactive'
       ? { accountStatus, deactivatedAt: new Date(), deactivatedBy: req.user._id }
       : { accountStatus, deactivatedAt: null, deactivatedBy: null },
     { new: true }
   ).select(SENSITIVE_SELECT);
 
-  if (!user) return sendError(res, 'Bruker ikke funnet.', 404);
+  if (!user) return sendAnonymisedOrMissing(res, id);
 
   if (accountStatus === 'inactive') await Session.deleteMany({ userId: id });
 
@@ -288,13 +292,22 @@ const verifyUser = asyncHandler(async (req, res) => {
   const id = parseObjectId(req.params.id);
   if (!id) return sendError(res, 'Ugyldig bruker-ID.', 400);
 
-  const user = await User.findByIdAndUpdate(
-    id,
-    { verified: true, accountStatus: 'verified' },
-    { new: true }
-  ).select(SENSITIVE_SELECT);
-
-  if (!user) return sendError(res, 'Bruker ikke funnet.', 404);
+  // Verifying is not reactivating: `accountStatus` moves to 'verified' only from 'active'.
+  // It used to be set whatever it was, so verifying a deactivated ('inactive') account
+  // let it log in again.
+  // Nor is an anonymised (deleted) account verified: it is no longer a person.
+  const target = await User.findById(id).select('isDeleted accountStatus').lean();
+  if (!target) return sendError(res, 'Bruker ikke funnet.', 404);
+  if (target.isDeleted || target.accountStatus === 'deactivated') {
+    return sendError(res, 'En slettet (anonymisert) konto kan ikke verifiseres.', 409);
+  }
+  const found = await User.findOneAndUpdate(
+    { _id: id, isDeleted: { $ne: true }, accountStatus: { $ne: 'deactivated' } },
+    { verified: true }
+  ).select('_id');
+  if (!found) return sendError(res, 'En slettet (anonymisert) konto kan ikke verifiseres.', 409);
+  await User.updateOne({ _id: id, accountStatus: 'active' }, { accountStatus: 'verified' });
+  const user = await User.findById(id).select(SENSITIVE_SELECT);
 
   await logActivity({
     adminId: req.user._id,
@@ -360,18 +373,31 @@ const softDeleteUser = asyncHandler(async (req, res) => {
   return sendSuccess(res, {}, 'Bruker deaktivert. Historiske data er beholdt.');
 });
 
+/** 409 for an anonymised (self-deleted) account, else 404. */
+async function sendAnonymisedOrMissing(res, id) {
+  const existing = await User.findById(id).select('accountStatus').lean();
+  if (existing?.accountStatus === 'deactivated') {
+    return sendError(
+      res,
+      'Brukeren slettet kontoen selv og er anonymisert. Statusen kan ikke endres.',
+      409
+    );
+  }
+  return sendError(res, 'Bruker ikke funnet.', 404);
+}
+
 const reactivateUser = asyncHandler(async (req, res) => {
   const id = parseObjectId(req.params.id);
   if (!id) return sendError(res, 'Ugyldig bruker-ID.', 400);
   if (id.equals(req.user._id))
     return sendError(res, 'Du kan ikke endre din egen kontostatus.', 403);
 
-  const user = await User.findByIdAndUpdate(
-    id,
+  const user = await User.findOneAndUpdate(
+    { _id: id, accountStatus: { $ne: 'deactivated' } },
     { accountStatus: 'active', deactivatedAt: null, deactivatedBy: null },
     { new: true }
   ).select(SENSITIVE_SELECT);
-  if (!user) return sendError(res, 'Bruker ikke funnet.', 404);
+  if (!user) return sendAnonymisedOrMissing(res, id);
   await Session.deleteMany({ userId: id });
   return sendSuccess(res, { user }, 'Bruker aktivert. Logg inn på nytt.');
 });
@@ -384,13 +410,27 @@ const restoreUser = asyncHandler(async (req, res) => {
   const id = parseObjectId(req.params.id);
   if (!id) return sendError(res, 'Ugyldig bruker-ID.', 400);
 
-  const user = await User.findByIdAndUpdate(
-    id,
+  // Only an archived account comes back. One the user deleted themselves was anonymised
+  // ('deactivated': name, e-mail and profile wiped, financial history kept); restoring it
+  // revived an empty "Slettet bruker" account that could be signed in to.
+  const user = await User.findOneAndUpdate(
+    { _id: id, isDeleted: true, accountStatus: { $ne: 'deactivated' } },
     { isDeleted: false, deletedAt: null, accountStatus: 'active' },
     { new: true }
   ).select(SENSITIVE_SELECT);
 
-  if (!user) return sendError(res, 'Bruker ikke funnet.', 404);
+  if (!user) {
+    const existing = await User.findById(id).select('isDeleted accountStatus').lean();
+    if (!existing) return sendError(res, 'Bruker ikke funnet.', 404);
+    if (existing.accountStatus === 'deactivated') {
+      return sendError(
+        res,
+        'Brukeren slettet kontoen selv og er anonymisert. Den kan ikke gjenopprettes.',
+        409
+      );
+    }
+    return sendError(res, 'Brukeren er ikke slettet.', 409);
+  }
 
   await logActivity({
     adminId: req.user._id,

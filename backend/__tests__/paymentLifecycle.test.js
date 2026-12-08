@@ -13,6 +13,7 @@ jest.mock('../models/StripeTransferRecord', () => ({
   findOne: jest.fn(() => ({ lean: jest.fn().mockResolvedValue(null) })),
 }));
 jest.mock('../models/StripePaymentIncident', () => ({
+  find: jest.fn(() => ({ lean: jest.fn().mockResolvedValue([]) })),
   findOneAndUpdate: jest.fn().mockResolvedValue({ _id: 'incident_1' }),
   findOne: jest.fn(() => ({ sort: () => ({ lean: jest.fn().mockResolvedValue(null) }) })),
   updateMany: jest.fn(),
@@ -22,6 +23,7 @@ jest.mock('../models/StripeFinancialOperation', () => ({
   findOne: jest.fn(),
   updateOne: jest.fn(),
 }));
+jest.mock('../models/Dispute', () => ({ exists: jest.fn().mockResolvedValue(null) }));
 jest.mock('../config/stripe', () => ({ getStripeForMode: jest.fn() }));
 jest.mock('../utils/errorLogger', () => ({ logApplicationError: jest.fn() }));
 
@@ -30,10 +32,12 @@ const Payment = require('../models/Payment');
 const Payout = require('../models/Payout');
 const StripePaymentIncident = require('../models/StripePaymentIncident');
 const StripeFinancialOperation = require('../models/StripeFinancialOperation');
+const Dispute = require('../models/Dispute');
 const { getStripeForMode } = require('../config/stripe');
 const {
   recordStripePaymentLifecycle,
   recordRejectedSafePayPayment,
+  rematchEarlyChargebacks,
 } = require('../services/stripe/paymentLifecycle');
 
 const order = {
@@ -250,6 +254,41 @@ it('restores a frozen order only after Stripe reports a favorable dispute outcom
   );
 });
 
+it('a won chargeback leaves the order frozen while a Jobblo dispute is still open', async () => {
+  // Bug 4 (2026-12-02): both share the `disputed` status, and the won chargeback used to
+  // restore the order (and the Payment) under an admin dispute that was still running.
+  dispute.status = 'won';
+  Order.findById.mockResolvedValue({ ...order, status: 'disputed' });
+  Payment.findOne.mockResolvedValue({ ...payment, status: 'disputed' });
+  StripePaymentIncident.findOne.mockReturnValue({
+    sort: () => ({
+      lean: jest.fn().mockResolvedValue({ previousOrderStatus: 'in_progress' }),
+    }),
+  });
+  Dispute.exists.mockResolvedValueOnce({ _id: 'jobblo_dispute_1' });
+
+  await recordStripePaymentLifecycle({
+    id: 'evt_dispute_won_open_jobblo',
+    type: 'charge.dispute.closed',
+    livemode: false,
+    data: { object: dispute },
+  });
+
+  expect(Dispute.exists).toHaveBeenCalledWith({
+    orderId: 'order_1',
+    status: { $nin: ['resolved', 'closed', 'cancelled'] },
+  });
+  expect(StripePaymentIncident.updateMany).toHaveBeenCalledWith(
+    { stripeDisputeId: 'dp_test_1' },
+    { $set: { status: 'reconciled', disputeStatus: 'won' } }
+  );
+  expect(Payment.updateOne).not.toHaveBeenCalledWith(
+    expect.objectContaining({ status: 'disputed' }),
+    expect.anything()
+  );
+  expect(Order.updateOne).not.toHaveBeenCalled();
+});
+
 it('reconciles a successful internally approved refund from its signed Stripe refund event', async () => {
   const refund = {
     id: 're_test_1',
@@ -409,4 +448,63 @@ it('records internal duplicate-payment recovery as an incident only after Stripe
     }),
     expect.any(Object)
   );
+});
+
+describe('a chargeback that arrives before the payment is confirmed', () => {
+  const early = {
+    _id: 'incident_early',
+    eventId: 'evt_dispute_early',
+    eventType: 'charge.dispute.created',
+    kind: 'unmatched',
+    status: 'manual_review',
+    paymentIntentId: 'pi_test_1',
+    stripeObjectId: 'dp_test_1',
+    livemode: false,
+  };
+  const earlyFound = (rows) =>
+    StripePaymentIncident.find.mockReturnValueOnce({ lean: jest.fn().mockResolvedValue(rows) });
+
+  it('is replayed once the payment exists and freezes the order', async () => {
+    earlyFound([early]);
+
+    await expect(rematchEarlyChargebacks(order, 'pi_test_1')).resolves.toBe(1);
+
+    expect(StripePaymentIncident.find).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'unmatched', paymentIntentId: 'pi_test_1' })
+    );
+    // Read back from Stripe, not trusted from the stored row.
+    expect(stripe.disputes.retrieve).toHaveBeenCalledWith('dp_test_1');
+    expect(StripePaymentIncident.findOneAndUpdate).toHaveBeenCalledWith(
+      { eventId: 'evt_dispute_early:rematch' },
+      expect.objectContaining({
+        $setOnInsert: expect.objectContaining({ kind: 'charge_dispute', orderId: 'order_1' }),
+      }),
+      expect.anything()
+    );
+    expect(Order.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: 'order_1' }), {
+      $set: { status: 'disputed' },
+    });
+    expect(Payment.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: 'payment_1' }), {
+      $set: { status: 'disputed' },
+    });
+    expect(StripePaymentIncident.updateOne).toHaveBeenCalledWith(
+      { _id: 'incident_early', status: 'manual_review' },
+      { $set: expect.objectContaining({ status: 'reconciled', orderId: 'order_1' }) }
+    );
+  });
+
+  it('stays in manual review when the replay still cannot match it', async () => {
+    earlyFound([early]);
+    Payment.findOne.mockResolvedValue(null);
+
+    await expect(rematchEarlyChargebacks(order, 'pi_test_1')).resolves.toBe(0);
+
+    expect(Order.updateOne).not.toHaveBeenCalled();
+    expect(StripePaymentIncident.updateOne).not.toHaveBeenCalled();
+  });
+
+  it('does nothing without a payment intent', async () => {
+    await expect(rematchEarlyChargebacks(order, null)).resolves.toBe(0);
+    expect(StripePaymentIncident.find).not.toHaveBeenCalled();
+  });
 });

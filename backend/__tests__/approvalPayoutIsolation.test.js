@@ -42,6 +42,7 @@ const order = () => ({
   providerId: 'prov',
   chatId: 'chat1',
   agreedPrice: 1000,
+  checkoutAmountMinor: 103000, // charged price + 3 %: the provider gets the full price
   status: 'ready_for_review',
   paymentStatus: 'paid',
   serviceId: { _id: 'svc', title: 'Maling' },
@@ -100,12 +101,22 @@ it.each([
       orderId: ORDER_ID,
       releaseSource: 'customer_approve',
       grossAmount: 1000,
-      platformFee: 30,
+      platformFee: 0,
     })
   );
   expect(res.code).toBe(200);
   expect(logApplicationError).toHaveBeenCalledWith(
     expect.objectContaining({ errorCode: 'APPROVAL_SIDE_EFFECT_FAILED' })
+  );
+});
+
+it('an order charged the price only (before 2026-11-24) still has the 3 % taken from the payout', async () => {
+  const old = { ...order(), checkoutAmountMinor: 100000 };
+  Order.findById.mockReturnValue(populated(old));
+  Order.findOneAndUpdate.mockReturnValue(populated({ ...old, status: 'completed' }));
+  await approve();
+  expect(releasePayoutToProvider).toHaveBeenCalledWith(
+    expect.objectContaining({ grossAmount: 1000, platformFee: 30 })
   );
 });
 

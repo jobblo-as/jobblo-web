@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Info, MoreHorizontal, Pencil, Share2, Trash2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Info, Loader2, MoreHorizontal, Pencil, Share2, Trash2, Zap } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,10 +21,13 @@ import {
   AlertDialogTitle,
 } from '../Ui/alert-dialog';
 import { shareListing } from '../../utils/shareListing';
+import { getPromotionConfig } from '../../api/promotionAPI';
+import { useStartPromotionMutation } from '../../hooks/useStartPromotionMutation';
+import { dateFormatter } from '../../utils/dateFormatter';
 import type { ListingCapabilities } from '../../features/services/types';
 
 /**
- * Rediger / Del annonse / Slett, behind one overflow button.
+ * Rediger / Del annonse / Fremhev annonsen / Slett, behind one overflow button.
  *
  * Before this the two management actions were scattered across the card: a pencil in a
  * translucent grey pill floating over the photo, and a red circular bin sitting next to
@@ -52,7 +56,14 @@ interface ListingOwnerActionsProps {
   /** Rendered on a photo rather than a panel — swaps to the translucent plate. */
   onPhoto?: boolean;
   className?: string;
+  /** For «Fremhev annonsen» (paid with Stripe): only an open job can be promoted. */
+  status?: string;
+  promoted?: boolean;
+  promotedUntil?: string | null;
 }
+
+// The job statuses the server promotes (backend services/promotion OPEN_STATUSES).
+const PROMOTABLE = ['open', 'pending'];
 
 /** Matches `PHOTO_ACTION` / `FIELD_ICON_BUTTON` geometry, sized up for touch. */
 const TRIGGER_BASE =
@@ -67,9 +78,23 @@ export const ListingOwnerActions = ({
   editPath,
   onPhoto = false,
   className = '',
+  status,
+  promoted,
+  promotedUntil,
 }: ListingOwnerActionsProps) => {
   const navigate = useNavigate();
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // «Fremhev annonsen»: straight to the payment; it returns to the job page, which confirms it.
+  const { data: promotion } = useQuery({
+    queryKey: ['promotionConfig'],
+    queryFn: getPromotionConfig,
+    staleTime: 5 * 60 * 1000,
+  });
+  const promote = useStartPromotionMutation(serviceId);
+  const promotedNow =
+    !!promoted && (!promotedUntil || new Date(promotedUntil).getTime() > Date.now());
+  const canPromote = !!promotion?.enabled && (!status || PROMOTABLE.includes(status));
 
   // Absent capabilities means an endpoint that does not compute them yet (the public
   // listing shape). Allow the action and let the server be the authority — it enforces
@@ -119,6 +144,26 @@ export const ListingOwnerActions = ({
             <Share2 size={15} strokeWidth={2} className="shrink-0 text-[#63665F]" />
             Del annonse
           </DropdownMenuItem>
+
+          {promotedNow ? (
+            <DropdownMenuItem disabled>
+              <Zap size={15} strokeWidth={2} className="shrink-0 text-[#2E6641]" />
+              {promotedUntil
+                ? `Fremhevet til ${dateFormatter.format(promotedUntil, "d. MMM 'kl.' HH:mm")}`
+                : 'Fremhevet'}
+            </DropdownMenuItem>
+          ) : (
+            canPromote && (
+              <DropdownMenuItem disabled={promote.isPending} onSelect={() => promote.mutate()}>
+                {promote.isPending ? (
+                  <Loader2 size={15} className="shrink-0 animate-spin text-[#63665F]" />
+                ) : (
+                  <Zap size={15} strokeWidth={2} className="shrink-0 text-[#63665F]" />
+                )}
+                Fremhev annonsen · {promotion?.priceNok} kr
+              </DropdownMenuItem>
+            )
+          )}
 
           <DropdownMenuSeparator />
 

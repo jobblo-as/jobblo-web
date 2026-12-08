@@ -3,6 +3,7 @@ import { useBugReport } from '../../../features/bugReport/store';
 import { ShieldCheck } from 'lucide-react';
 import jobbloWordmark from '../../../assets/images/Login/jobblo-wordmark.png';
 import { AppleMark, BankIdMark, StripeMark, VippsMark } from '../../landing/paymentMarks';
+import { usePublicSettings } from '../../../features/plans/hooks';
 import { CONTAINER, MICRO_LABEL } from '../../../theme/brand';
 
 /**
@@ -29,6 +30,7 @@ const COLUMNS: { title: string; links: { name: string; to: string }[] }[] = [
       { name: 'Finn oppdrag', to: '/search/job/all' },
       { name: 'Legg ut oppdrag', to: '/publish-job' },
       { name: 'Oppussingskalkulator', to: '/oppussingskalkulator' },
+      { name: 'Oppussingsprosjekter', to: '/oppussing' },
       { name: 'Oppdragstakere', to: '/oppdragstakere' },
       { name: 'Medlemskap', to: '/membership' },
     ],
@@ -57,18 +59,21 @@ const COLUMNS: { title: string; links: { name: string; to: string }[] }[] = [
 ];
 
 /**
- * The same four marks as the landing page's trust bar, in the same brand colours.
+ * The same marks as the landing page's trust bar, in the same brand colours. Vipps only once
+ * Vipps payment is live, by the admin switch «Vis Vipps-logo» (it was shown on every page while
+ * nothing could be paid with it).
  * Each mark is `fill-current`, so the colour is set on the wrapper rather than baked in.
  */
-const PAYMENT_MARKS = [
+const paymentMarks = (vippsLive: boolean) => [
   { name: 'Apple Pay', colour: '#000000', mark: <AppleMark /> },
   { name: 'BankID', colour: '#39134C', mark: <BankIdMark /> },
-  { name: 'Vipps', colour: '#FF5B24', mark: <VippsMark /> },
+  ...(vippsLive ? [{ name: 'Vipps', colour: '#FF5B24', mark: <VippsMark /> }] : []),
   { name: 'Stripe', colour: '#635BFF', mark: <StripeMark /> },
 ];
 
 const Footer = () => {
   const currentYear = new Date().getFullYear();
+  const PAYMENT_MARKS = paymentMarks(usePublicSettings().VIPPS_PAYMENT_LIVE);
 
   return (
     <footer className="mt-auto w-full border-t border-[#E6E7E1] bg-[#F4F6F0]">

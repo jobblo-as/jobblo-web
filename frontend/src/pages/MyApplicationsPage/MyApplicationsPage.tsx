@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 const MyApplicationsPage: React.FC = () => {
   const navigate = useNavigate();
   useEffect(() => {
-    navigate('/my-applicants', { replace: true });
+    navigate('/my-applicants?tab=mine-soknader', { replace: true });
   }, [navigate]);
   return null;
 };

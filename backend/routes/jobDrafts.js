@@ -4,6 +4,7 @@ const JobDraft = require('../models/JobDraft');
 const { authenticate } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 const { deleteListingImage } = require('../utils/azureUpload');
+const { parseProject } = require('../services/renovation/project');
 
 const router = express.Router();
 router.use(authenticate);
@@ -64,13 +65,20 @@ router.post('/', async (req, res, next) => {
   try {
     const { json, title, error } = parseBody(req.body);
     if (error) return res.status(400).json({ error });
+    // The renovation planner's plan ("Legg ut og få tilbud"); only on create, never on edit.
+    let renovation;
+    if (req.body?.renovation !== undefined) {
+      const parsed = parseProject(req.body.renovation);
+      if (parsed.error) return res.status(400).json({ error: parsed.error });
+      renovation = parsed.project;
+    }
     // ponytail: count-then-insert can let two parallel creates pass at 19; harmless overshoot of one.
     if ((await JobDraft.countDocuments({ user: req.user._id })) >= MAX_DRAFTS)
       return res.status(409).json({
         error: `Du kan ha maks ${MAX_DRAFTS} utkast. Slett et gammelt først.`,
         code: 'DRAFT_LIMIT',
       });
-    const draft = await JobDraft.create({ user: req.user._id, title, data: json });
+    const draft = await JobDraft.create({ user: req.user._id, title, data: json, renovation });
     res
       .status(201)
       .json({ draft: { _id: draft._id, title: draft.title, updatedAt: draft.updatedAt } });

@@ -182,13 +182,14 @@
       "jobTypes": [
         {
           "name": "Male noen vegger",
-          "en": "Paint a few walls, not a whole room (per wall 800–1 500)",
+          "en": "Paint a few walls, not a whole room (per m² of wall 80–150; a wall is ~10 m² when only the count is given)",
           "hours": [2, 5],
           "range": [1500, 4000],
           "perUnit": {
-            "per": "wall",
-            "price": [800, 1500],
-            "unitMinimum": 1000
+            "per": "wallM2",
+            "price": [80, 150],
+            "unitMinimum": 1000,
+            "m2PerWall": 10
           }
         },
         {

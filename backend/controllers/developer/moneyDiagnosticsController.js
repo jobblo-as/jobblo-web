@@ -155,7 +155,9 @@ const getSafePay = asyncHandler(async (req, res) => {
         issues,
       })),
       rules: {
+        // Orders from before Order.autoReleaseAt; newer ones: the admin setting in hours.
         autoReleaseDays: jobs.config().autoReleaseDays,
+        autoReleaseHours: require('../../services/safepay/autoRelease').releaseHours(),
         abandonedOrderHours: jobs.config().abandonedOrderHours,
       },
       records: rows,

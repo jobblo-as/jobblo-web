@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight,
   Users,
@@ -26,8 +26,11 @@ import { ContractViewModal } from '../../components/SafePay/ContractViewModal';
 import { toast } from 'react-hot-toast';
 import { CARD, CARD_INTERACTIVE, MICRO_LABEL, PILL_PRIMARY } from '../../theme/brand';
 import { BackLink } from '../../components/Ui/BackLink';
+import { PayoutReminder } from '../../components/SafePay/PayoutReminder';
 import { JobsEmptyState } from '../../components/JobsEmptyState';
 import { errorBody } from '../../utils/getErrorMessage';
+import { nok } from '../../utils/money';
+import { isPaidOrder, statusLabel } from '../../constants/statuses';
 
 /**
  * Søkeroversikt — both sides of an application in one place.
@@ -82,8 +85,9 @@ const ORDER_STATUS: Record<string, { label: string; tone: Tone }> = {
   ready_for_review: { label: 'Til godkjenning', tone: 'quiet' },
   completed: { label: 'Fullført', tone: 'closed' },
   disputed: { label: 'Tvist', tone: 'action' },
-  refunded: { label: 'Refundert', tone: 'closed' },
   cancelled: { label: 'Kansellert', tone: 'closed' },
+  // `refunded` is a paymentStatus, never an order status; `accepted` (a direct hire) is one.
+  accepted: { label: 'Avtalt uten SafePay', tone: 'moving' },
 };
 
 const APP_STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -142,7 +146,12 @@ function FlowRail({ app }: { app: any }) {
   const steps = [
     { key: 'applied', label: 'Søkt', done: true },
     { key: 'selected', label: 'Valgt', done: app.status === 'accepted' || !!app.order },
-    { key: 'paid', label: 'Betalt', done: app.order?.paymentStatus === 'paid' },
+    // A disputed order is paid (it stopped the rail at "Valgt" before).
+    {
+      key: 'paid',
+      label: 'Betalt',
+      done: app.order?.paymentStatus === 'paid' || isPaidOrder(app.order?.status),
+    },
     {
       key: 'working',
       label: 'Under arbeid',
@@ -151,8 +160,11 @@ function FlowRail({ app }: { app: any }) {
     { key: 'done', label: 'Fullført', done: app.order?.status === 'completed' },
   ];
 
-  const doneCount = steps.filter((s) => s.done).length;
-  const current = steps[Math.min(doneCount, steps.length - 1)];
+  // Counted from the start, the label is the last step reached (it counted any done step
+  // and named the next one, so a running job read "Fullført").
+  const firstOpen = steps.findIndex((s) => !s.done);
+  const doneCount = firstOpen === -1 ? steps.length : firstOpen;
+  const current = steps[Math.max(doneCount - 1, 0)];
 
   return (
     <div className="mt-4">
@@ -225,7 +237,11 @@ const ACTION_PRIMARY =
 // ── Main component ─────────────────────────────────────────────────────────────
 const MyApplicantsOverview: React.FC = () => {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'mine-sokere' | 'mine-soknader'>('mine-sokere');
+  // ?tab=mine-soknader opens the applicant's own applications (links from notifications).
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<'mine-sokere' | 'mine-soknader'>(
+    searchParams.get('tab') === 'mine-soknader' ? 'mine-soknader' : 'mine-sokere'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [appStatusFilter, setAppStatusFilter] = useState('');
 
@@ -458,8 +474,9 @@ const MyApplicantsOverview: React.FC = () => {
               />
             ) : (
               filteredServices.map((service: any) => {
+                // Unknown listing statuses get the shared Norwegian label, never the raw value.
                 const status = SERVICE_STATUS[service.status] || {
-                  label: service.status,
+                  label: statusLabel(service.status),
                   tone: 'quiet' as Tone,
                 };
                 const awaitingChoice = service.applicantCount > 0 && !service.selectedWorker;
@@ -487,6 +504,16 @@ const MyApplicantsOverview: React.FC = () => {
                         <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                           <Badge tone={status.tone}>{status.label}</Badge>
                           {awaitingChoice && <Badge tone="action">Velg utfører</Badge>}
+                          {service.order?.status === 'disputed' && (
+                            <Badge tone="action">Tvist</Badge>
+                          )}
+                          {service.order?.status === 'cancelled' && (
+                            <Badge tone="closed">
+                              {service.order.paymentMethod === 'direct'
+                                ? 'Avtalen er avlyst'
+                                : 'Ordren er kansellert'}
+                            </Badge>
+                          )}
                         </div>
 
                         <h3 className="line-clamp-1 text-[1rem] font-semibold tracking-[-0.02em] text-[#0B0B0B]">
@@ -506,13 +533,13 @@ const MyApplicantsOverview: React.FC = () => {
                               </span>
                             </>
                           )}
-                          {kr(service.price) && (
+                          {kr(service.price != null ? nok(service, 'price') : undefined) && (
                             <>
                               <span aria-hidden="true" className="text-[#9B9E96]">
                                 ·
                               </span>
                               <span className="font-semibold tabular-nums text-[#0B0B0B]">
-                                {kr(service.price)}
+                                {kr(service.price != null ? nok(service, 'price') : undefined)}
                               </span>
                             </>
                           )}
@@ -570,6 +597,7 @@ const MyApplicantsOverview: React.FC = () => {
         ) : (
           /* ══ TAB 2 — Mine søknader (applicant) ═════════════════════════════ */
           <div className="space-y-3">
+            <PayoutReminder />
             {filteredApps.length === 0 && !searchQuery && !appStatusFilter ? (
               <JobsEmptyState
                 title="Du har ikke søkt på noe ennå"
@@ -589,10 +617,13 @@ const MyApplicantsOverview: React.FC = () => {
               />
             ) : (
               filteredApps.map((app: any) => {
-                const appStatus = APP_STATUS[app.status] || {
-                  label: app.status,
-                  tone: 'quiet' as Tone,
-                };
+                // `declined` + withdrawnAt is the applicant's own withdrawal.
+                const appStatus = app.withdrawnAt
+                  ? { label: 'Trukket', tone: 'closed' as Tone }
+                  : APP_STATUS[app.status] || {
+                      label: app.status,
+                      tone: 'quiet' as Tone,
+                    };
                 const orderStatus = app.order?.status ? ORDER_STATUS[app.order.status] : null;
                 const orderId = app.order?._id;
                 const canStart = app.order?.status === 'paid';
@@ -653,7 +684,13 @@ const MyApplicantsOverview: React.FC = () => {
 
                         <div className="shrink-0 text-right">
                           <p className="text-[1rem] font-bold tabular-nums tracking-[-0.02em] text-[#0B0B0B]">
-                            {kr(app.order?.agreedPrice ?? app.service?.price) || '—'}
+                            {kr(
+                              app.order?.agreedPrice != null
+                                ? nok(app.order, 'agreedPrice')
+                                : app.service?.price != null
+                                  ? nok(app.service, 'price')
+                                  : undefined
+                            ) || '—'}
                           </p>
                           {app.order?.agreedPrice != null &&
                             app.order.agreedPrice !== app.service?.price && (

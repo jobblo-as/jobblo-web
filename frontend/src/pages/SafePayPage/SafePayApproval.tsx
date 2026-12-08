@@ -19,7 +19,7 @@ import {
   Loader2,
   Image as ImageIcon,
 } from 'lucide-react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   approveCheckout,
   getCheckoutDetails,
@@ -34,11 +34,12 @@ import { ContractViewModal } from '../../components/SafePay/ContractViewModal';
 import { useUserStore } from '../../stores/userStore';
 import { DisputePanel } from '../../components/SafePay/DisputePanel';
 import { useDispute } from '../../features/disputes/hooks';
-import { disputeReasonOptions } from '../../constants/disputes';
+import { canOpenDispute, disputeReasonOptions, isDisputeActive } from '../../constants/disputes';
 import { statusLabel } from '../../constants/statuses';
 import { compressImages } from '../../utils/compressImage';
 import { getErrorMessage, errorBody } from '../../utils/getErrorMessage';
 import { isAxiosError } from 'axios';
+import { nok } from '../../utils/money';
 
 /** Matches MAX_REVIEW_PHOTOS in backend/utils/reviewPhotos.js. */
 const MAX_REVIEW_PHOTOS = 6;
@@ -301,6 +302,7 @@ const SafePayApproval: React.FC = () => {
   // ── Dispute state ────────────────────────────────────────────────────────
   // Read path (F-47): opening a dispute used to produce a toast and nothing else.
   const { data: dispute, refetch: refetchDispute } = useDispute(orderId);
+  const queryClient = useQueryClient();
   const [showDisputeDialog, setShowDisputeDialog] = useState(false);
   const [disputeForm, setDisputeForm] = useState({
     reasonCategory: '',
@@ -355,6 +357,9 @@ const SafePayApproval: React.FC = () => {
       });
       toast.success('Tvisten er opprettet. Du finner status og meldinger på denne siden.');
       refetchDispute();
+      // The server moved the order to `disputed`; the cached one still said ready_for_review
+      // and kept "Godkjenn jobb og utbetal" live (the approve then failed).
+      void queryClient.invalidateQueries({ queryKey: ['safepay-checkout', orderId] });
       setShowDisputeDialog(false);
       setDisputeForm({ reasonCategory: '', title: '', description: '' });
       setDisputeTouched({ reasonCategory: false, title: false, description: false });
@@ -604,13 +609,16 @@ const SafePayApproval: React.FC = () => {
   const statusView = JOB_STATUS_VIEW[orderData.status] || FALLBACK_STATUS_VIEW;
   // Approval is live only from `ready_for_review` — the same rule the backend enforces
   // in SafePayCheckoutController.approveAndPayout.
-  const canApproveNow = statusView.approvable && !isSuccess;
+  // ...and never while a dispute is open (the backend refuses: "Kan ikke godkjenne under
+  // aktiv tvist").
+  const canApproveNow = statusView.approvable && !isSuccess && !isDisputeActive(dispute?.status);
   // Mirrors safepayController.updateChecklistItem's EDITABLE_ORDER_STATUSES, so the
   // customer can tick items off while the work is still running without the request
   // coming back 409.
   const canEditChecklist =
     !isSuccess &&
-    !dispute &&
+    // Only a running dispute locks it (the server's rule); a settled one used to lock it for good.
+    !isDisputeActive(dispute?.status) &&
     ['paid', 'in_progress', 'ready_for_review'].includes(orderData.status);
 
   // ── Proof-of-work evidence from the provider ─────────────────────────────
@@ -668,7 +676,7 @@ const SafePayApproval: React.FC = () => {
                 paidOut ? 'text-[#8FBF9A]' : 'text-[#63665F]'
               }`}
             >
-              {Number(calculation.providerNet).toLocaleString('nb-NO')} kr
+              {nok(calculation, 'providerNet').toLocaleString('nb-NO')} kr
             </p>
             <p
               className={`mt-1 text-[0.6875rem] font-semibold uppercase tracking-[0.14em] ${
@@ -730,7 +738,12 @@ const SafePayApproval: React.FC = () => {
           serviceId={orderData.serviceId._id}
         />
 
-        <DisputePanel orderId={orderId} dispute={dispute} viewerRole="customer" />
+        <DisputePanel
+          orderId={orderId}
+          dispute={dispute}
+          viewerRole="customer"
+          jobPrice={nok(orderData, 'agreedPrice')}
+        />
 
         {/* Contract view link */}
         <div className="flex justify-end mb-2">
@@ -1293,18 +1306,25 @@ const SafePayApproval: React.FC = () => {
               <div className="space-y-3 mb-6">
                 <div className="flex justify-between text-[13px] border-b border-black/5 pb-2">
                   <span className="text-gray-500">Oppdragsbeløp</span>
-                  <span className="text-gray-900 font-bold">{calculation.basePrice} kr</span>
+                  <span className="text-gray-900 font-bold">
+                    {nok(calculation, 'basePrice')} kr
+                  </span>
                 </div>
-                <div className="flex justify-between text-[13px] border-b border-black/5 pb-2">
-                  <span className="text-gray-500">SafePay-gebyr (3%)</span>
-                  <span className="text-gray-900 font-bold">- {calculation.fee} kr</span>
-                </div>
+                {/* Only orders charged before 2026-11-24 have the fee taken from the payout. */}
+                {nok(calculation, 'providerNet') < nok(calculation, 'basePrice') && (
+                  <div className="flex justify-between text-[13px] border-b border-black/5 pb-2">
+                    <span className="text-gray-500">SafePay-gebyr (3%)</span>
+                    <span className="text-gray-900 font-bold">
+                      - {nok(calculation, 'basePrice') - nok(calculation, 'providerNet')} kr
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center pt-1">
                   <span className="text-gray-900 font-bold">
                     {orderData.providerId.name} mottar
                   </span>
                   <span className="text-[22px] font-bold text-custom-green">
-                    {calculation.providerNet} kr
+                    {nok(calculation, 'providerNet')} kr
                   </span>
                 </div>
               </div>
@@ -1329,14 +1349,15 @@ const SafePayApproval: React.FC = () => {
               disabled={!checklist.every((item) => item.checked) && !showSkipDialog}
               className="w-full bg-custom-green text-white rounded-full py-4 text-[15px] font-bold flex items-center justify-center gap-2 hover:bg-[#255335] transition-all shadow-lg mt-6 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <CircleCheck size={20} /> Godkjenn jobb og utbetal {calculation.providerNet} kr
+              <CircleCheck size={20} /> Godkjenn jobb og utbetal {nok(calculation, 'providerNet')}{' '}
+              kr
             </Button>
           ) : (
             <div className="mt-6 flex gap-3 rounded-2xl bg-[#F4F6F0] p-4 text-left">
               <Clock size={16} className="mt-0.5 shrink-0 text-[#63665F]" />
               <p className="text-[13px] leading-relaxed text-[#63665F]">
                 {isOrderCompleted
-                  ? `Jobben er godkjent og ${calculation.providerNet} kr er utbetalt til ${orderData.providerId.name}.`
+                  ? `Jobben er godkjent og ${nok(calculation, 'providerNet')} kr er utbetalt til ${orderData.providerId.name}.`
                   : statusView.body}
               </p>
             </div>
@@ -1368,7 +1389,9 @@ const SafePayApproval: React.FC = () => {
             </div>
           )}
 
-          {!dispute && (
+          {/* `dispute` is the newest one of any status: after a settled one (e.g. no_action, work
+              goes on) the customer must be able to open a new one, as the server allows. */}
+          {!isDisputeActive(dispute?.status) && canOpenDispute(orderData) && (
             <div className="text-center mt-5">
               <button
                 type="button"

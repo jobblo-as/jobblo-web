@@ -41,6 +41,7 @@ const STATUS_OPTIONS = [
   { label: 'Venter betaling', value: 'awaiting_payment' },
   { label: 'Betalt', value: 'paid' },
   { label: 'Pågår', value: 'in_progress' },
+  { label: 'Venter på godkjenning', value: 'ready_for_review' },
   { label: 'Fullført', value: 'completed' },
   { label: 'Avbrutt', value: 'cancelled' },
   { label: 'Tvist', value: 'disputed' },
@@ -50,6 +51,7 @@ const PAYMENT_OPTIONS = [
   { label: 'Ubetalt', value: 'unpaid' },
   { label: 'Venter', value: 'pending' },
   { label: 'Betalt', value: 'paid' },
+  { label: 'Delvis refundert', value: 'partially_refunded' },
   { label: 'Refundert', value: 'refunded' },
 ];
 

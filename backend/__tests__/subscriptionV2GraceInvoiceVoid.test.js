@@ -23,6 +23,7 @@ const ON = {
   SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
 };
 const OFF = {
+  SUBSCRIPTION_V2_GRACE_EXPIRY_INVOICE_VOID_ENABLED: 'false',
   SUBSCRIPTION_V2_GRACE_PERIOD_ENABLED: 'true',
   SUBSCRIPTION_V2_RECOVERY_JOB_ENABLED: 'true',
 };
@@ -198,8 +199,9 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('gate', () => {
-  test('defaults OFF and does nothing at all while off', async () => {
-    expect(graceExpiryInvoiceVoidEnabled({})).toBe(false);
+  test('defaults ON, and does nothing at all when set to "false"', async () => {
+    expect(graceExpiryInvoiceVoidEnabled({})).toBe(true);
+    expect(graceExpiryInvoiceVoidEnabled(OFF)).toBe(false);
     await expect(run({}, OFF)).resolves.toEqual({ skipped: 'disabled' });
     expect(stripe.invoices.retrieve).not.toHaveBeenCalled();
     expect(voidOp()).toBeUndefined();

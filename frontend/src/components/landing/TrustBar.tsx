@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { AppleMark, BankIdMark, StripeMark, ToyenUnlimitedMark, VippsMark } from './paymentMarks';
+import { usePublicSettings } from '../../features/plans/hooks';
 
 /**
  * The strip under the hero: the payment and identity systems Jobblo runs on, moving.
@@ -27,27 +28,41 @@ import { AppleMark, BankIdMark, StripeMark, ToyenUnlimitedMark, VippsMark } from
  * holds still for anyone who has asked for reduced motion.
  */
 
-/** How many times the four systems repeat inside one track. */
-// Four marks plus their gaps run about 700 px; a track has to be at least as wide as the
-// viewport or the loop shows a bare stretch on a wide screen before it wraps.
-const REPEATS = 3;
+/**
+ * Only what works today (Abdi's payments task 1): Apple Pay and Stripe (SafePay checkout),
+ * BankID (log in). Vipps only once Vipps payment is live: the admin switch «Vis Vipps-logo»
+ * (public setting VIPPS_PAYMENT_LIVE; client decision 2026-12-07, off until Vipps on Stripe).
+ * Tøyen Unlimited only with an agreement: set this to true then.
+ */
+const TOYEN_AGREEMENT = false;
 
-const SYSTEMS: { name: string; colour: string; mark: ReactNode }[] = [
-  { name: 'Apple Pay', colour: '#000000', mark: <AppleMark /> },
-  { name: 'BankID', colour: '#39134C', mark: <BankIdMark /> },
-  { name: 'Vipps', colour: '#FF5B24', mark: <VippsMark /> },
-  { name: 'Stripe', colour: '#635BFF', mark: <StripeMark /> },
-  { name: 'Tøyen Unlimited', colour: '#111111', mark: <ToyenUnlimitedMark /> },
+type System = { name: string; colour: string; mark: ReactNode };
+const APPLE: System = { name: 'Apple Pay', colour: '#000000', mark: <AppleMark /> };
+const BANKID: System = { name: 'BankID', colour: '#39134C', mark: <BankIdMark /> };
+const VIPPS: System = { name: 'Vipps', colour: '#FF5B24', mark: <VippsMark /> };
+const STRIPE: System = { name: 'Stripe', colour: '#635BFF', mark: <StripeMark /> };
+const TOYEN: System = { name: 'Tøyen Unlimited', colour: '#111111', mark: <ToyenUnlimitedMark /> };
+
+const systemsFor = (vippsLive: boolean): System[] => [
+  APPLE,
+  BANKID,
+  ...(vippsLive ? [VIPPS] : []),
+  STRIPE,
+  ...(TOYEN_AGREEMENT ? [TOYEN] : []),
 ];
 
-function Track({ ariaHidden = false }: { ariaHidden?: boolean }) {
+// A track has to be at least as wide as the viewport or the loop shows a bare stretch on a wide
+// screen before it wraps: about 175 px per mark with its gap, so fewer marks repeat more often.
+const repeatsFor = (count: number) => Math.max(3, Math.ceil(2100 / (count * 175)));
+
+function Track({ systems, ariaHidden = false }: { systems: System[]; ariaHidden?: boolean }) {
   return (
     <div
       aria-hidden={ariaHidden || undefined}
       className="flex shrink-0 items-center gap-12 pr-12 sm:gap-18 sm:pr-18"
     >
-      {Array.from({ length: REPEATS }).flatMap((_, pass) =>
-        SYSTEMS.map((system) => (
+      {Array.from({ length: repeatsFor(systems.length) }).flatMap((_, pass) =>
+        systems.map((system) => (
           <span
             key={`${pass}-${system.name}`}
             title={system.name}
@@ -65,10 +80,12 @@ function Track({ ariaHidden = false }: { ariaHidden?: boolean }) {
 }
 
 export function TrustBar() {
+  const systems = systemsFor(usePublicSettings().VIPPS_PAYMENT_LIVE);
   return (
     <div
       role="group"
-      aria-label="Betaling og innlogging: Apple Pay, BankID, Vipps, Stripe, Tøyen Unlimited"
+      data-testid="trust-bar"
+      aria-label={`Betaling og innlogging: ${systems.map((s) => s.name).join(', ')}`}
       className="overflow-hidden border-y border-[#E6E7E1] bg-white py-6"
     >
       <div
@@ -77,8 +94,8 @@ export function TrustBar() {
         className="mask-[linear-gradient(to_right,transparent,#000_7%,#000_93%,transparent)]"
       >
         <div className="flex w-max animate-[jb-marquee_52s_linear_infinite] hover:paused motion-reduce:animate-none">
-          <Track />
-          <Track ariaHidden />
+          <Track systems={systems} />
+          <Track systems={systems} ariaHidden />
         </div>
       </div>
     </div>

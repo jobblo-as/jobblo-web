@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="ur">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Payments spec status</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --done-bg: #e3f4e6;
+        --done: #14532d;
+        --part-bg: #fdf1d6;
+        --part: #7a4b0a;
+        --diff-bg: #e4ecf8;
+        --diff: #2a4c86;
+        --miss-bg: #fde4df;
+        --miss: #8a1c12;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #101311;
+          --surface: #181c19;
+          --ink: #eef0ea;
+          --muted: #a3a79e;
+          --line: #2a2f2b;
+          --brand: #7fc79a;
+          --done-bg: #173322;
+          --done: #9be3b1;
+          --part-bg: #3a2d10;
+          --part: #f3cf86;
+          --diff-bg: #172540;
+          --diff: #a9c3f2;
+          --miss-bg: #3d1a15;
+          --miss: #f4a99c;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #101311;
+        --surface: #181c19;
+        --ink: #eef0ea;
+        --muted: #a3a79e;
+        --line: #2a2f2b;
+        --brand: #7fc79a;
+        --done-bg: #173322;
+        --done: #9be3b1;
+        --part-bg: #3a2d10;
+        --part: #f3cf86;
+        --diff-bg: #172540;
+        --diff: #a9c3f2;
+        --miss-bg: #3d1a15;
+        --miss: #f4a99c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 36px 0 12px;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: var(--muted);
+        margin-top: 16px;
+        font-size: 0.9rem;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-top: 24px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px 16px;
+      }
+      .card b {
+        display: block;
+        font-size: 1.8rem;
+        letter-spacing: -0.03em;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      .bar {
+        display: flex;
+        height: 10px;
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 16px;
+        background: var(--line);
+      }
+      .bar i {
+        display: block;
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 24px;
+      }
+      .filters button {
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        border-radius: 99px;
+        padding: 6px 14px;
+        font: inherit;
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+      .filters button[aria-pressed='true'] {
+        border-color: var(--brand);
+        color: var(--brand);
+        font-weight: 600;
+      }
+      .table {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) 110px minmax(0, 1.6fr);
+        gap: 12px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        align-items: start;
+      }
+      .row:first-child {
+        border-top: 0;
+      }
+      .row.head {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .req {
+        font-weight: 600;
+      }
+      .code {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 99px;
+        padding: 2px 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .done {
+        background: var(--done-bg);
+        color: var(--done);
+      }
+      .part {
+        background: var(--part-bg);
+        color: var(--part);
+      }
+      .diff {
+        background: var(--diff-bg);
+        color: var(--diff);
+      }
+      .miss {
+        background: var(--miss-bg);
+        color: var(--miss);
+      }
+      ol,
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 4px 18px 10px;
+      }
+      code {
+        font-size: 0.85em;
+        background: var(--bg);
+        padding: 1px 5px;
+        border-radius: 5px;
+      }
+      @media (max-width: 680px) {
+        .row {
+          grid-template-columns: 1fr;
+          gap: 6px;
+        }
+        .row.head {
+          display: none;
+        }
+        .two {
+          grid-template-columns: 1fr;
+        }
+      }
+      .facts {
+        margin: 0;
+        padding-left: 20px;
+      }
+      .facts li {
+        margin: 6px 0;
+      }
+      .est td,
+      .est th {
+        text-align: left;
+        padding: 8px 12px;
+        border-top: 1px solid var(--line);
+      }
+      .est {
+        width: 100%;
+        border-collapse: collapse;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .est th {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        border-top: 0;
+      }
+      a {
+        color: var(--brand);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Payments: SafePay, Stripe aur Vipps — kya hua, kya baqi</h1>
+      <p class="sub">
+        Abdi ka "Payments: SafePay, Stripe and Vipps" PDF (November 2026) code se milaya. Haal: 2
+        Dec 2026, update 8 Dec 2026 (Abdi ke 7 Dec ke faisle ke baad).
+      </p>
+      <div class="note">
+        <b>8 Dec update:</b> Abdi ne 7 Dec ko faisla diya: saari payments Stripe se. Promotion
+        (Fremheving) ab Stripe Checkout se (7 Dec), seedha Vipps nahi. Direct Vipps subscription
+        band (8 Dec): subscriptions sirf card. Vipps teen jagah (SafePay, Haster, Fremheving) ek
+        admin switch se aata hai, jab Stripe Vipps private preview approve kare. Poori list:
+        <code>docs/client-answers-2026-12-07.html</code>. Andaze ("time") mere andaze hain, naape
+        hue nahi.
+      </div>
+
+      <div class="cards" id="cards"></div>
+      <div class="bar" id="bar" aria-hidden="true"></div>
+
+      <div class="filters" role="group" aria-label="Filter">
+        <button type="button" data-f="all" aria-pressed="true">Sab</button>
+        <button type="button" data-f="done" aria-pressed="false">✅ Ho chuka</button>
+        <button type="button" data-f="part" aria-pressed="false">⚠️ Aadha</button>
+        <button type="button" data-f="miss" aria-pressed="false">❌ Nahi hai</button>
+      </div>
+
+      <div id="sections"></div>
+
+      <h2>Abdi ke sawalon ke jawab (section 4)</h2>
+      <div class="two">
+        <div class="box">
+          <h3>Stripe aur Vipps (Norway)</h3>
+          <ul class="facts">
+            <li>
+              Stripe par Vipps <b>private preview</b> mein hai (abhi sab ke liye nahi). Access email
+              se maangna padta hai. Sirf <b>NOK</b> aur Norway ke customers.
+            </li>
+            <li>
+              Pehle reserve, baad mein capture: haan, lekin <b>sirf 7 din</b> (sirf bina-capture
+              hold par lagta hai). SafePay paisa foran capture karta hai, is liye ye had SafePay par
+              nahi lagti.
+            </li>
+            <li>
+              Stripe Connect ke saath chalta hai (destination, separate charges and transfers).
+              Refund aur dispute bhi.
+            </li>
+            <li>
+              Checkout mein sirf payment mode: <b>subscription mode mein nahi</b>. Mobile
+              PaymentSheet ka docs mein zikr nahi.
+            </li>
+            <li>Customer 5 minute mein Vipps app mein manzoor kare, warna attempt khatam.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h3>Vipps ePayment API (seedha Vipps)</h3>
+          <ul class="facts">
+            <li>
+              Reserve abhi, capture baad mein: haan. Capture ki muddat <b>14 se 180 din</b> (market
+              par depend); har payment ka <code>captureGuaranteedUntil</code> asli deadline batata
+              hai.
+            </li>
+            <li>
+              Lekin ye paisa Stripe ke SafePay ledger mein nahi aata: SafePay ke liye alag nizam
+              banana padega (payout, refund, dispute sab).
+            </li>
+            <li>
+              Promotion (Fremheving) 7 Dec tak isi API se tha. Ab nayi promotion Stripe Checkout se
+              hoti hai; ye code sirf purani Vipps payments settle karta hai.
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div class="box" style="margin-top: 16px">
+        <h3>Nateeja</h3>
+        <ul class="facts">
+          <li>
+            <b>SafePay mein Vipps: code tayyar, admin switch ke peeche</b> («Vipps i SafePay, Haster
+            og fremheving», 8 Dec se Haster aur Fremheving bhi isi switch se). SafePay paisa payment
+            par hi capture karke Jobblo ke Stripe balance mein rakhta hai, phir approval par
+            transfer: Stripe ki 7 din ki had (bina-capture hold) lagti hi nahi. Rukawat sirf Stripe
+            ka Vipps <b>private preview</b> access hai. (Pehle yahan 7 din ki wajah likhi thi: wo
+            ghalat thi.)
+          </li>
+          <li>
+            <b>Promotion:</b> 7 Dec se Stripe Checkout (Haster jaisa, paisa foran). Vipps usi admin
+            switch se, Stripe approval ke baad.
+          </li>
+          <li>
+            <b>Subscriptions:</b> sirf card (Abdi, 7 Dec). Direct Vipps subscription (Recurring API)
+            8 Dec ko band: naya start nahi hota; pehle ke chalte rehte hain.
+          </li>
+          <li>
+            <b>Direct payment:</b> Vipps person-to-person parties khud karte hain; Jobblo ko kuch
+            nahi karna, sirf option ka naam dikhana hai.
+          </li>
+        </ul>
+      </div>
+
+      <h2>Time ka andaza (har section)</h2>
+      <table class="est">
+        <tr>
+          <th>Kaam</th>
+          <th>Andaza</th>
+          <th>Note</th>
+        </tr>
+        <tr>
+          <td>1. Landing page ke 5 text badlaav</td>
+          <td>~0.5 din</td>
+          <td>Sirf text aur ek button; logo strip mein Vipps/Tøyen shart ke saath.</td>
+        </tr>
+        <tr>
+          <td>1. App/job flow: payment step ke text, app mein Stripe check pehle, reminder</td>
+          <td>1–2 din</td>
+          <td>Web + app; app ka ApplyModal abhi "ready" maan leta hai.</td>
+        </tr>
+        <tr>
+          <td>3. Direct payment: PDF wala exact warning text, options (Vipps, bank, kontant)</td>
+          <td>~0.5 din</td>
+          <td>Flow pehle se bana hai.</td>
+        </tr>
+        <tr>
+          <td>2. Vipps SafePay, Haster aur Fremheving mein</td>
+          <td>ho chuka (admin switch)</td>
+          <td>
+            SAFEPAY_VIPPS_ENABLED («Priser og grenser»); Stripe preview access ke baad pehle test
+            mode, phir on.
+          </td>
+        </tr>
+        <tr>
+          <td>2. Vipps subscriptions mein (Vipps Recurring API)</td>
+          <td>nahi karna</td>
+          <td>Abdi (7 Dec): subscriptions sirf card. 8 Dec ko naya start band kiya.</td>
+        </tr>
+      </table>
+
+      <h2>Aage kya</h2>
+      <div class="two">
+        <div class="box">
+          <h3>Abdi ka faisla / jawab chahiye</h3>
+          <ol>
+            <li>Tøyen Unlimited ke saath agreement hai? (Na ho to logo hatana.)</li>
+            <li>
+              <s>Vipps subscriptions ke liye chahiye, ya abhi sirf card?</s> Jawab (7 Dec): sirf
+              card.
+            </li>
+            <li>
+              Stripe se Vipps preview access maangna, phir Stripe dashboard mein Vipps on, phir test
+              mode mein ek SafePay aur ek Haster payment, phir admin «Priser og grenser» par «Vipps
+              i SafePay, Haster og fremheving» aur «Vis Vipps-logo» on. (Owner ka kaam; abhi Stripe
+              mein Vipps on nahi.)
+            </li>
+          </ol>
+        </div>
+        <div class="box">
+          <h3>Bina faisle ke abhi ho sakta hai</h3>
+          <ul>
+            <li>Landing page ke 5 text badlaav. <b>Ho chuka (2 Dec).</b></li>
+            <li>
+              Payment step ke text (customer / provider), app mein Stripe check pehle, reminder.
+              <b>Ho chuka (2 Dec).</b>
+            </li>
+            <li>
+              Direct payment ka exact warning text aur options.
+              <b>Ho chuka (2 Dec; 8 Dec job post par bhi).</b>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>Sources</h2>
+      <ul>
+        <li><a href="https://docs.stripe.com/payments/vipps">Stripe docs: Vipps</a></li>
+        <li>
+          <a href="https://edge-docs.stripe.com/payments/vipps/accept-a-payment"
+            >Stripe docs: Accept a Vipps payment</a
+          >
+        </li>
+        <li>
+          <a href="https://github.com/stripe/stripe-ios/issues/5760"
+            >stripe-ios issue #5760 (Vipps in PaymentSheet)</a
+          >
+        </li>
+        <li>
+          <a href="https://developer.vippsmobilepay.com/docs/APIs/epayment-api/"
+            >Vipps MobilePay ePayment API</a
+          >
+        </li>
+      </ul>
+    </main>
+
+    <script>
+      // [requirement, status, what the code does]
+      const SECTIONS = [
+        [
+          '1. Landing page',
+          [
+            [
+              'SafePay section: provider ke liye line + "Sett opp utbetaling" button',
+              'done',
+              'Web (SafePayExplainer): 3 steps ke neeche PDF wali line aur button → /settings/payout (login nahi to pehle login, phir wapas); e2e landing-payout-setup. App (welcome screen, SafePayExplainer): wahi line aur button → login (next=payout) → home + payout settings; email/password login par, Google/Apple/Vipps login par home. Phone par abhi nahi chalaya.',
+            ],
+            [
+              'Step 04 "Få betalt trygt": "Sett opp utbetaling med Stripe via Jobblo …"',
+              'done',
+              'Web aur app HowItWorks: "Sett opp utbetaling med Stripe via Jobblo. Pengene holdes trygt og utbetales når jobben er godkjent." e2e landing-payout-setup. App phone par abhi nahi dekha.',
+            ],
+            [
+              'Hero: "Gratis å legge ut. 3 % kun når du bruker SafePay."',
+              'done',
+              'Web aur app HomeHero: "Gratis å legge ut. 3 % kun når du bruker SafePay." (dono links waise hi: Publish-job, Medlemskap). e2e landing-payout-setup. App phone par abhi nahi dekha.',
+            ],
+            [
+              'Logo strip: sirf jo aaj chalta hai; Vipps tab jab live ho; Tøyen sirf agreement ho to',
+              'done',
+              'Web aur app TrustBar: Apple Pay, BankID, Stripe. Vipps logo admin switch «Vis Vipps-logo» (VIPPS_PAYMENT_LIVE) se aata hai, jab Vipps live ho (7 Dec se). Tøyen: web mein TOYEN_AGREEMENT = false (agreement par true). e2e landing-payout-setup.',
+            ],
+            [
+              'CTA: "Gratis å registrere seg."',
+              'done',
+              'Web aur app CTABand: "Gratis å registrere seg." e2e landing-payout-setup.',
+            ],
+          ],
+        ],
+        [
+          '1. App aur job flow',
+          [
+            [
+              'Payment step: customer ko Stripe nahi chahiye (kort, Apple Pay, Google Pay, Vipps)',
+              'done',
+              'Web aur app SafePay checkout: "Du trenger ikke Stripe-konto. Betal med kort, eller Apple Pay og Google Pay der det er tilgjengelig." Vipps tab dikhta hai jab admin switch on ho (Stripe approval ke baad). Apple/Google Pay Stripe dashboard par depend: confirm baqi. e2e flows-orders.',
+            ],
+            [
+              'Payment step: provider ko SafePay ke liye payout setup chahiye',
+              'done',
+              'Web apply dialog (OrderRequestModal) aur app ApplyModal: "For å motta SafePay-betalinger må du ha satt opp utbetaling." + ✓ jab tayyar, warna "Sett opp utbetaling". e2e payout-provider. Provider order page (web + app) par "Fullfør Stripe Connect" box ab pehle se dikhta hai, Start dabane ke baad nahi.',
+            ],
+            [
+              'Profile: Stripe status (Not set up / Pending / Ready) + button',
+              'done',
+              'Web PayoutSettingsView aur app settings/payout: "Ikke tilkoblet", "Venter på verifisering", "Handling kreves", "Klar for utbetalinger", button ke saath. 8 Dec: profile par bhi, web card «Utbetaling med Stripe» (Ikke satt opp / Venter / Klar for utbetalinger + button) aur app «Utbetalinger» row par status.',
+            ],
+            [
+              'Reminder agar setup nahi hua',
+              'done',
+              'PayoutReminder (web Mine søknader tab, app my-applications): "Du har ikke satt opp utbetaling ennå" + Sett opp utbetaling; sirf jab status pata ho aur ready na ho. e2e payout-provider.',
+            ],
+            [
+              'SafePay chuna aur Stripe nahi: payment se pehle guide karo',
+              'done',
+              'Web: SafePay job par apply se pehle check + modal; Jeg ønsker SafePay par link. App: ApplyModal connectStatus ab required (pehle default ready), naya text + Sett opp utbetaling. Backend phir bhi rokta hai.',
+            ],
+          ],
+        ],
+        [
+          '2. Vipps as a payment method',
+          [
+            [
+              'Promotion Vipps se',
+              'done',
+              'Badla (Abdi, 7 Dec): promotion ab Stripe Checkout se, seedha Vipps nahi. Vipps usi admin switch se jo SafePay ka hai (8 Dec), Stripe approval ke baad. Purana Vipps ePayment code sirf purani payments settle karta hai.',
+            ],
+            [
+              'SafePay jobs Vipps se',
+              'part',
+              'Code tayyar (Stripe): admin switch SAFEPAY_VIPPS_ENABLED on par checkout card + vipps, preview API version; paisa card ki tarah foran capture, approval par transfer. Checkout par "Kort eller Vipps" sirf jab server de. Baqi: Stripe private preview access + dashboard mein on. Backend test + e2e flows-orders.',
+            ],
+            [
+              'Subscriptions Vipps se',
+              'done',
+              'Band (Abdi 7 Dec: subscriptions sirf card; 8 Dec: start route aur web button hataye, pehle ke agreements chalte rehte hain). Pehle: bana (2026-12-02), Vipps Recurring API directly (Stripe ke andar nahi): Membership par «Betal med Vipps», pehla mahina approve par, har agla mahina 3 din pehle charge, fail par plan khatam, si opp par mahine ke aakhir tak. Admin Abonnenter (Betaling: Vipps) aur Nøkkeltall mein. Flag SUBSCRIPTION_VIPPS_ENABLED (default off). Baqi: sales unit par Recurring activate, webhook register (--recurring), asli Vipps test; app; plan badalna Vipps par abhi nahi.',
+            ],
+            [
+              'Check: Stripe Vipps support karta hai?',
+              'done',
+              'Haan, private preview: NOK, Norway, manual capture 7 din, Connect, refund/dispute (neeche).',
+            ],
+            [
+              'Check: Vipps API reserve/capture, kitni der',
+              'done',
+              'Haan: 14–180 din, captureGuaranteedUntil (neeche).',
+            ],
+          ],
+        ],
+        [
+          '3. Direct payment',
+          [
+            [
+              'Payment step par SafePay ya "Pay directly"',
+              'done',
+              '"Velg uten SafePay" (web + app), SafePay recommended.',
+            ],
+            [
+              'Direct: Jobblo se koi paisa nahi, koi fee nahi',
+              'done',
+              'Order paymentMethod direct: na checkout, na payout, na fee. Fix 2026-12-02: direct job par apply ab Stripe ke baghair hota hai (pehle route middleware har apply rokta tha); test applyWithoutPayout.',
+            ],
+            [
+              'Customer job "paid" mark kare, dono review de sakein',
+              'done',
+              'Owner "complete-direct" se poora mark karta hai; review completed order par.',
+            ],
+            [
+              'Options dikhana: Vipps person-to-person, bank transfer, kontant',
+              'done',
+              'Web + app (2026-12-02): "Dere kan betale med Vipps, bankoverføring eller kontant." Mine søkere (direct note, card, panel), direct order page, app DirectOrderActions aur checkout. e2e direct-hire.',
+            ],
+            [
+              'Exact warning: "Ved direkte betaling har du ikke SafePay-beskyttelse …"',
+              'done',
+              'PDF ka poora jumla (fix 2026-12-02): "Ved direkte betaling har du ikke SafePay-beskyttelse. Avtalen og betalingen er mellom dere, og Jobblo er ikke part i den." Direct panels par, aur SafePay job par Velg uten SafePay se pehle confirm (web + app). 8 Dec: job post karte waqt SafePay switch off par bhi (web PackageStep, app ReviewStep).',
+            ],
+          ],
+        ],
+      ];
+
+      const LABEL = { done: '✅ Ho chuka', part: '⚠️ Aadha', miss: '❌ Nahi hai' };
+      const COLOR = { done: 'var(--done)', part: 'var(--part)', miss: 'var(--miss)' };
+      const all = SECTIONS.flatMap(([, rows]) => rows);
+      const count = (s) => all.filter((r) => r[1] === s).length;
+      const esc = (t) =>
+        t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+      document.getElementById('cards').innerHTML =
+        `<div class="card"><b>${all.length}</b><span>Kul requirements</span></div>` +
+        ['done', 'part', 'miss']
+          .map(
+            (s) =>
+              `<div class="card"><b>${count(s)}</b><span>${LABEL[s]} · ${Math.round((count(s) / all.length) * 100)}%</span></div>`
+          )
+          .join('');
+      document.getElementById('bar').innerHTML = ['done', 'part', 'miss']
+        .map(
+          (s) => `<i style="width:${(count(s) / all.length) * 100}%;background:${COLOR[s]}"></i>`
+        )
+        .join('');
+
+      const render = (filter) => {
+        document.getElementById('sections').innerHTML = SECTIONS.map(([title, rows]) => {
+          const shown = rows.filter((r) => filter === 'all' || r[1] === filter);
+          if (!shown.length) return '';
+          return `<h2>${esc(title)}</h2><div class="table" role="table">
+        <div class="row head" role="row"><div>PDF requirement</div><div>Haal</div><div>Code mein kya hai</div></div>
+        ${shown
+          .map(
+            ([req, s, note]) => `<div class="row" role="row">
+          <div class="req">${esc(req)}</div>
+          <div><span class="pill ${s}">${LABEL[s]}</span></div>
+          <div class="code">${esc(note || '—')}</div></div>`
+          )
+          .join('')}
+      </div>`;
+        }).join('');
+      };
+      render('all');
+      document.querySelectorAll('.filters button').forEach((b) =>
+        b.addEventListener('click', () => {
+          document
+            .querySelectorAll('.filters button')
+            .forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+          render(b.dataset.f);
+        })
+      );
+    </script>
+  </body>
+</html>

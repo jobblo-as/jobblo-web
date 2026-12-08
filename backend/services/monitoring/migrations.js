@@ -205,6 +205,40 @@ const MIGRATIONS = [
       };
     },
   },
+  {
+    script: 'backfill-minor-amounts.js',
+    title: 'Backfill øre twins (*Minor) of the kroner amounts',
+    kind: 'data',
+    reversible: true,
+    run: 'node scripts/backfill-minor-amounts.js (report), then --apply --confirm-db=<database name> after a backup',
+    async detect() {
+      // Missing twins (records older than the models' dual-write) and twins that disagree
+      // with kroner. Both must be zero before the money code trusts øre alone (minorOf step 2).
+      const {
+        TARGETS,
+        missingFilter,
+        mismatchFilter,
+      } = require('../../scripts/backfill-minor-amounts');
+      let missing = 0;
+      let mismatched = 0;
+      for (const [name, pairs] of TARGETS) {
+        const collection = require(`../../models/${name}`).collection;
+        for (const [kr, minor] of pairs) {
+          missing += await collection.countDocuments(missingFilter(kr, minor), { maxTimeMS: 3000 });
+          mismatched += await collection.countDocuments(mismatchFilter(kr, minor), {
+            maxTimeMS: 3000,
+          });
+        }
+      }
+      return {
+        pending: missing + mismatched > 0,
+        detail:
+          missing + mismatched
+            ? `${missing} amount(s) without an øre twin, ${mismatched} with a twin that disagrees.`
+            : 'Every amount has a matching øre twin.',
+      };
+    },
+  },
 ];
 
 const MIGRATION_LIKE = /^(migrate|fix|dedupe|merge|backfill|archive)[-_a-z0-9]*\.js$/i;

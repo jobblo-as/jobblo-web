@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
+import { isPaidOrder } from '../utils/orderStatus';
 import { createSafePaySession, getSafePayCheckout } from '../services/safepay.service';
 import { getSafePaySessionStatus } from '../services/safepay.service';
 import type { SafePayCheckoutResponse, SafePaySessionStatusResponse } from '../types/SafePay';
@@ -16,11 +17,10 @@ export function useSafePayCheckout(orderId: string) {
 
   useEffect(() => {
     const order = query.data?.order;
-    if (!order || !['paid', 'in_progress', 'ready_for_review', 'completed'].includes(order.status))
-      return;
+    if (!order || !isPaidOrder(order.status)) return;
     void queryClient.invalidateQueries({ queryKey: queryKeys.applicants.detailRoot });
     void queryClient.invalidateQueries({ queryKey: queryKeys.applicants.overview });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.applications.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.applications.root });
     void queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.all });
   }, [query.data, queryClient]);
 
@@ -58,7 +58,7 @@ export function useSafePaySessionStatus(sessionId: string) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.safepay.checkout(data.orderId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.applicants.detailRoot });
     void queryClient.invalidateQueries({ queryKey: queryKeys.applicants.overview });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.applications.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.applications.root });
     void queryClient.invalidateQueries({ queryKey: queryKeys.providerOrders.all });
   }, [query.data, queryClient]);
 

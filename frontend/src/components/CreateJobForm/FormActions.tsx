@@ -6,7 +6,7 @@ interface FormActionsProps {
   handleBack: () => void;
   handleCancel: () => void;
   handleNext: () => void;
-  handleFinalSubmit: () => void;
+  handleFinalSubmit: () => void | Promise<unknown>;
   setShowPreview: (show: boolean) => void;
   isSubmitting?: boolean;
   /** The last button's text when it does not publish yet (new job → "Nesten ferdig"). */

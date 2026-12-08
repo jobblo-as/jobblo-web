@@ -45,13 +45,25 @@ export const useJobs = ({
   enabled = true,
 }: UseJobsParams) => {
   return useQuery({
+    // Every filter sent to the server is in the key: locations, area codes, price and
+    // radius were not, so changing one of them returned the cached, wrongly filtered page.
     queryKey: queryKeys.jobs.list({
       page,
       limit,
       categories,
+      locations,
+      countyCodes,
+      municipalityCodes,
+      areaCodes,
       search,
       sort,
+      userId,
       urgent,
+      minPrice,
+      maxPrice,
+      lat,
+      lng,
+      radius,
     }),
     queryFn: () =>
       jobsService.fetchJobs({

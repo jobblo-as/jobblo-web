@@ -415,3 +415,71 @@ describe('Hast paid but never published: refunded', () => {
     console.error.mockRestore();
   });
 });
+
+describe('Vipps switch («Vipps i SafePay, Haster og fremheving»)', () => {
+  const User = require('../models/User');
+  const saved = process.env.SAFEPAY_VIPPS_ENABLED;
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (saved === undefined) delete process.env.SAFEPAY_VIPPS_ENABLED;
+    else process.env.SAFEPAY_VIPPS_ENABLED = saved;
+  });
+
+  const checkout = async (create) => {
+    jest.spyOn(User, 'findById').mockResolvedValue({ _id: userId });
+    const chain = { select: () => chain, lean: async () => null };
+    const Model = {
+      findOne: jest.fn(() => chain),
+      updateMany: jest.fn(async () => ({})),
+      updateOne: jest.fn(async () => ({})),
+      create: jest.fn(async (doc) => ({ _id: purchaseId, ...doc })),
+    };
+    const stripe = { checkout: { sessions: { create: jest.fn(create) } } };
+    const out = await urgent.createUrgentCheckout(
+      { userId },
+      {
+        Model,
+        getStripeConfiguration: async () => ({ keyModeValid: true, testMode: true, mode: 'test' }),
+        getStripeForMode: async () => stripe,
+        resolveStripeCustomer: async () => 'cus_1',
+      }
+    );
+    return { out, create: stripe.checkout.sessions.create };
+  };
+  const made = async () => ({ id: 'cs_test_new', url: 'https://checkout.stripe.test/new' });
+
+  test('off: Hast Checkout as before (the Dashboard decides the methods)', async () => {
+    delete process.env.SAFEPAY_VIPPS_ENABLED;
+    const { out, create } = await checkout(made);
+    expect(out).toMatchObject({
+      url: 'https://checkout.stripe.test/new',
+      sessionId: 'cs_test_new',
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0]).not.toHaveProperty('payment_method_types');
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: `jobblo-urgent:${purchaseId}` });
+  });
+
+  test('on: Hast Checkout offers cards + Vipps on the preview API version', async () => {
+    process.env.SAFEPAY_VIPPS_ENABLED = 'true';
+    const { create } = await checkout(made);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].payment_method_types).toEqual(['card', 'vipps']);
+    expect(create.mock.calls[0][1].apiVersion).toMatch(/vipps_preview/);
+  });
+
+  test('on, Stripe refuses Vipps: the buyer still gets a Checkout, without Vipps', async () => {
+    process.env.SAFEPAY_VIPPS_ENABLED = 'true';
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { out, create } = await checkout(async (params) => {
+      if (params.payment_method_types)
+        throw Object.assign(new Error('vipps not enabled'), { type: 'StripeInvalidRequestError' });
+      return made();
+    });
+    expect(out).toMatchObject({ sessionId: 'cs_test_new' });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1][1]).toEqual({
+      idempotencyKey: `jobblo-urgent:${purchaseId}:no-vipps`,
+    });
+  });
+});

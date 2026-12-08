@@ -72,6 +72,17 @@ export type PhotoQuality = 'ok' | 'blurry' | 'dark' | 'unclear';
 /** A photo taken or picked now; an edited job's saved photos are https URLs on the server. */
 export const isLocalPhoto = (photo: { uri: string }) => !/^https?:\/\//i.test(photo.uri);
 
+/**
+ * Is the form still on the listing a draft save started for? Not when the user opened another
+ * draft ("Dine utkast") or started an edit meanwhile; that save must then leave the form alone.
+ */
+export function stillSameListing(
+  savedFrom: { draftId: string | null },
+  now: { draftId: string | null; editId: string | null }
+): boolean {
+  return !now.editId && now.draftId === savedFrom.draftId;
+}
+
 export function photosForText<T extends { uri: string }>(
   photos: T[],
   quality: Record<string, PhotoQuality | undefined>

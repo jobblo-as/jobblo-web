@@ -33,10 +33,11 @@ const SORT_OPTIONS = [
   {
     // Hast (39 kr, a paid «Haster» mark for a few days) puts a job at the top of the default
     // order, as FINN's top-of-results placement. Price sorts keep pure price order: there
-    // the user asked for price. Served by the { status, urgent, createdAt } index.
+    // the user asked for price. A paid promotion (Vipps, services/promotion) comes next, before
+    // the rest. Served by the { status, urgent, promoted, createdAt } index.
     value: 'newest',
     label: 'Nyeste først',
-    sort: { urgent: -1, createdAt: -1 },
+    sort: { urgent: -1, promoted: -1, createdAt: -1 },
   },
   {
     value: 'price_low',
@@ -50,13 +51,13 @@ const SORT_OPTIONS = [
   },
   {
     /**
-     * Same as `newest` (paid «Haster» first, then newest): there is no relevance signal
+     * Same as `newest` (paid «Haster» first, then promoted, then newest): there is no relevance signal
      * to rank on — the search path builds regex `$or` conditions rather than a `$text`
      * query, so there is no `textScore` to sort by. Give it real behaviour when there is.
      */
     value: 'relevant',
     label: 'Mest relevant',
-    sort: { urgent: -1, createdAt: -1 },
+    sort: { urgent: -1, promoted: -1, createdAt: -1 },
   },
 ];
 

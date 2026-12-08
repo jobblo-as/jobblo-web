@@ -1,4 +1,5 @@
 const GlobalConfig = require('../../models/GlobalConfig');
+const settings = require('../../services/config/settings');
 const UpcomingFeature = require('../../models/UpcomingFeature');
 const { sendSuccess, sendError, asyncHandler } = require('../../utils/apiResponse');
 const { logActivity } = require('../../services/admin/activityService');
@@ -95,7 +96,15 @@ const getConfigByKey = asyncHandler(async (req, res) => {
 const updateConfig = asyncHandler(async (req, res) => {
   const input = readConfigInput(req.body || {});
   if (input.error) return sendError(res, input.error, 400);
-  const { key, value, description } = input;
+  const { key, description } = input;
+  let { value } = input;
+  // Business settings (SafePay %, Haster price…) have bounds: the same check as the settings page.
+  const isSetting = Boolean(settings.DEFINITIONS[key]);
+  if (isSetting) {
+    const checked = settings.validateSetting(key, value);
+    if (checked.error) return sendError(res, checked.error, 400);
+    value = checked.value;
+  }
   // "Ny innstilling" must not silently overwrite an existing key.
   if (req.body?.create === true && (await GlobalConfig.exists({ key })))
     return sendError(res, 'Denne nøkkelen finnes allerede. Rediger den i stedet.', 409);
@@ -106,7 +115,7 @@ const updateConfig = asyncHandler(async (req, res) => {
     return sendError(res, 'Connect-fristen må være et heltall mellom 1 og 30 dager.', 400);
   }
   const previous =
-    key === SAFEPAY_CONNECT_DEADLINE_KEY
+    key === SAFEPAY_CONNECT_DEADLINE_KEY || isSetting
       ? await GlobalConfig.findOne({ key }).select('value').lean()
       : null;
   const config = await GlobalConfig.findOneAndUpdate(
@@ -123,11 +132,12 @@ const updateConfig = asyncHandler(async (req, res) => {
     description: `${req.body?.create === true ? 'Created' : 'Updated'} config key: ${key}`,
     metadata: {
       key,
-      ...(key === SAFEPAY_CONNECT_DEADLINE_KEY
+      ...(key === SAFEPAY_CONNECT_DEADLINE_KEY || isSetting
         ? { previousValue: previous?.value ?? null, newValue: value }
         : {}),
     },
   });
+  if (isSetting) await settings.refreshSettings();
   return sendSuccess(res, { key: config.key, value: config.value }, 'Config updated.');
 });
 
@@ -146,6 +156,7 @@ const deleteConfig = asyncHandler(async (req, res) => {
     description: `Deleted config key: ${key}`,
     metadata: { key },
   });
+  if (settings.DEFINITIONS[key]) await settings.refreshSettings(); // back to its default
   return sendSuccess(res, { key }, 'Config deleted.');
 });
 

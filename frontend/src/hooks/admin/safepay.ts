@@ -96,19 +96,6 @@ export const useAssignDispute = () => {
   });
 };
 
-export const useUpdateDisputeStatus = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, status, note }: { id: string; status: string; note?: string }) =>
-      safePayApi.updateDisputeStatus(id, status, note),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'disputes'] });
-      toast.success('Status oppdatert.');
-    },
-    onError: () => toast.error('Kunne ikke oppdatere status.'),
-  });
-};
-
 export const useResolveDispute = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -119,13 +106,35 @@ export const useResolveDispute = () => {
       id: string;
       payload: Parameters<typeof safePayApi.resolveDispute>[1];
     }) => safePayApi.resolveDispute(id, payload),
-    onSuccess: () => {
+    onSuccess: ({ pending, message }) => {
       qc.invalidateQueries({ queryKey: ['admin', 'disputes'] });
       qc.invalidateQueries({ queryKey: ['admin', 'safepay'] });
+      qc.invalidateQueries({ queryKey: ['admin', 'orders'] });
+      if (pending) {
+        toast(message || 'Refusjonen behandles fortsatt av Stripe. Tvisten er ikke løst ennå.');
+        return;
+      }
       toast.success('Tvist løst.');
     },
     onError: (e: { response?: { data?: { message?: string } } }) =>
       toast.error(e?.response?.data?.message ?? 'Kunne ikke løse tvist.'),
+  });
+};
+
+export const useRetryTimeoutRefund = (orderId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => safePayApi.retryTimeoutRefund(orderId),
+    onSuccess: ({ result, message }) => {
+      qc.invalidateQueries({ queryKey: ['admin', 'safepay'] });
+      if (result === 'refunded' || result === 'pending') toast.success(message);
+      else toast.error(message);
+    },
+    onError: (err: unknown) => {
+      const data = (err as { response?: { data?: { message?: string; error?: string } } })?.response
+        ?.data;
+      toast.error(data?.message || data?.error || 'Kunne ikke starte ny refusjon.');
+    },
   });
 };
 
@@ -134,11 +143,21 @@ export const useReopenDispute = () => {
   return useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       safePayApi.reopenDispute(id, reason),
+    // Reopening puts the order and its payment back to `disputed`: the SafePay and Orders
+    // pages showed the old status until a reload.
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'disputes'] });
+      for (const key of [
+        ['admin', 'disputes'],
+        ['admin', 'safepay'],
+        ['admin', 'orders'],
+        ['admin', 'order-detail'],
+      ])
+        qc.invalidateQueries({ queryKey: key });
       toast.success('Tvist gjenåpnet.');
     },
-    onError: () => toast.error('Kunne ikke gjenåpne tvist.'),
+    // The server says why (money already moved, another active dispute, payout in review).
+    onError: (e: { response?: { data?: { message?: string } } }) =>
+      toast.error(e?.response?.data?.message ?? 'Kunne ikke gjenåpne tvist.'),
   });
 };
 

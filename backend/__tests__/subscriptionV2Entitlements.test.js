@@ -5,6 +5,7 @@ const {
   resolveEntitlements,
   consumeApplicationContact,
   releaseContact,
+  FREE_PRIVATE_JOB_PRICE_LIMIT,
 } = require('../services/subscriptions/v2Entitlements');
 
 const userId = new mongoose.Types.ObjectId();
@@ -13,9 +14,44 @@ const planId = new mongoose.Types.ObjectId();
 const start = new Date('2026-10-01T00:00:00.000Z');
 const end = new Date('2026-11-01T00:00:00.000Z');
 
+/**
+ * In-memory ExtraContactPurchase for the application path: rows are { serviceId, status,
+ * quantity?, consumedCount? }. A row has a contact left while paid and consumedCount < quantity.
+ */
+function purchaseModel(rows = []) {
+  const left = (r) => r.status === 'paid' && (r.consumedCount ?? 0) < (r.quantity ?? 1);
+  const chain = (value) => ({
+    sort() {
+      return this;
+    },
+    select() {
+      return this;
+    },
+    lean: async () => value,
+  });
+  return {
+    rows,
+    find: jest.fn((filter) => chain(filter.billingPeriodStart ? [] : rows.filter(left))),
+    findOne: jest.fn((filter) => chain(filter.$expr ? rows.find(left) || null : null)),
+    findOneAndUpdate: jest.fn(async (filter) => {
+      const row = rows.find(
+        (r) => left(r) && (!filter.serviceId || String(r.serviceId) === String(filter.serviceId))
+      );
+      if (!row) return null;
+      row.consumedCount = (row.consumedCount ?? 0) + 1;
+      if (row.consumedCount >= (row.quantity ?? 1)) row.status = 'consumed';
+      return row;
+    }),
+    exists: jest.fn(async () => null),
+  };
+}
+
 function query(value) {
   return {
     lean: async () => value,
+    select() {
+      return this;
+    },
     then: (resolve, reject) => Promise.resolve(value).then(resolve, reject),
   };
 }
@@ -176,6 +212,12 @@ function fixture({
     SubscriptionModel,
     UsageModel,
     GlobalConfigModel: { findOne: jest.fn(() => query({ value: false })) },
+    ExtraContactModel: purchaseModel(),
+    // No plan paid with Vipps.
+    VippsSubscriptionModel: {
+      findOne: jest.fn(() => query(null)),
+      exists: jest.fn(async () => null),
+    },
     stripeForMode: jest.fn(async (testMode) => {
       expect(testMode).toBe(true);
       return stripe;
@@ -240,8 +282,8 @@ function addPrivateV2UsageFixture(f) {
 }
 
 describe('Subscription V2 entitlements and usage periods', () => {
-  test('the feature flag is off unless explicitly enabled', () => {
-    expect(enabled({})).toBe(false);
+  test('the feature flag is on unless explicitly "false"', () => {
+    expect(enabled({})).toBe(true);
     expect(enabled({ SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'false' })).toBe(false);
     expect(enabled({ SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'true' })).toBe(true);
   });
@@ -822,7 +864,7 @@ describe('Subscription V2 entitlements and usage periods', () => {
       {
         userId,
         jobRequestId: new mongoose.Types.ObjectId(),
-        servicePrice: 9999,
+        servicePrice: 4999,
       },
       {
         ...f.overrides,
@@ -844,7 +886,7 @@ describe('Subscription V2 entitlements and usage periods', () => {
       },
       {
         ...f.overrides,
-        env: {},
+        env: { SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'false' },
       }
     );
 
@@ -887,7 +929,7 @@ describe('Subscription V2 entitlements and usage periods', () => {
       {
         userId,
         jobRequestId: new mongoose.Types.ObjectId(),
-        servicePrice: 9999,
+        servicePrice: 4999,
       },
       {
         ...f.overrides,
@@ -918,7 +960,7 @@ describe('Subscription V2 entitlements and usage periods', () => {
         },
         {
           ...f.overrides,
-          env: {},
+          env: { SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'false' },
         }
       )
     ).rejects.toMatchObject({
@@ -976,36 +1018,18 @@ describe('Subscription V2 entitlements and usage periods', () => {
     expect(current.remainingIncludedContacts).toBe(0);
   });
 
-  describe('paid extra contacts in the application path', () => {
+  describe('bought extra contacts (the balance) in the application path', () => {
     const serviceId = new mongoose.Types.ObjectId();
-    const purchaseModel = (rows) => ({
-      findOneAndUpdate: jest.fn(async (filter, update) => {
-        const row = rows.find(
-          (r) => String(r.serviceId) === String(filter.serviceId) && r.status === filter.status
-        );
-        if (!row) return null;
-        Object.assign(row, update.$set);
-        return row;
-      }),
-      exists: jest.fn(async () => null),
-      countDocuments: jest.fn(async () => 0),
-      findOne: jest.fn(() => ({
-        sort() {
-          return this;
-        },
-        select() {
-          return this;
-        },
-        lean: async () => null,
-      })),
-    });
-
-    test('a paid extra contact for this job is used before the included allowance', async () => {
-      const f = fixture();
-      const { usage } = addPrivateV2UsageFixture(f);
+    const noIncludedLeft = (f, usage) => {
+      usage.consumedIncludedContacts = usage.includedContacts;
+      // Like MongoDB's $expr guard: no included contact left, no update.
+      f.UsageModel.findOneAndUpdate.mockImplementation(async (filter) =>
+        filter.$expr ? null : usage
+      );
       f.UsageModel.updateOne = jest.fn(async () => ({ matchedCount: 1 }));
-      const rows = [{ serviceId, status: 'paid' }];
-      const result = await consumeApplicationContact(
+    };
+    const apply = (f, rows) =>
+      consumeApplicationContact(
         { userId, jobRequestId: new mongoose.Types.ObjectId(), servicePrice: 12000, serviceId },
         {
           ...f.overrides,
@@ -1013,38 +1037,164 @@ describe('Subscription V2 entitlements and usage periods', () => {
           ExtraContactModel: purchaseModel(rows),
         }
       );
-      expect(result).toMatchObject({ newlyConsumed: true, extra: true });
-      expect(rows[0].status).toBe('consumed');
-      expect(usage.consumedIncludedContacts).toBe(0); // included allowance untouched
-    });
 
-    test('the quota error carries the extra-contact offer for this job', async () => {
+    test('included contacts go first; a bought one is kept for later', async () => {
       const f = fixture();
       const { usage } = addPrivateV2UsageFixture(f);
-      usage.consumedIncludedContacts = usage.includedContacts;
-      // Like MongoDB's $expr guard: no included contact left, no update.
-      f.UsageModel.findOneAndUpdate.mockImplementation(async (filter) =>
-        filter.$expr ? null : usage
+      const rows = [{ serviceId, status: 'paid', quantity: 3 }];
+      const result = await apply(f, rows);
+      expect(result).toMatchObject({ newlyConsumed: true });
+      expect(result).not.toHaveProperty('extra');
+      expect(usage.consumedIncludedContacts).toBe(1);
+      expect(rows[0]).toMatchObject({ status: 'paid' });
+      expect(rows[0].consumedCount).toBeUndefined();
+    });
+
+    test('with no included contact left, one contact comes off the balance', async () => {
+      const f = fixture();
+      const { usage } = addPrivateV2UsageFixture(f);
+      noIncludedLeft(f, usage);
+      const rows = [{ status: 'paid', quantity: 2 }];
+      await expect(apply(f, rows)).resolves.toMatchObject({ newlyConsumed: true, extra: true });
+      expect(rows[0]).toMatchObject({ status: 'paid', consumedCount: 1 });
+      expect(f.UsageModel.updateOne).toHaveBeenCalledWith(
+        { _id: usage._id },
+        expect.objectContaining({ $inc: { consumedExtraContacts: 1 } }),
+        {}
       );
+    });
+
+    test('no included and no balance: the quota error carries the offer', async () => {
+      const f = fixture();
+      const { usage } = addPrivateV2UsageFixture(f);
+      noIncludedLeft(f, usage);
       f.paidPlan.entitlements = {
         ...f.paidPlan.entitlements,
         perContactPrice: 29,
         maxContact: 2,
         ContactUnlock: 60,
       };
-      await expect(
-        consumeApplicationContact(
-          { userId, jobRequestId: new mongoose.Types.ObjectId(), servicePrice: 12000, serviceId },
-          {
-            ...f.overrides,
-            env: { SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'true' },
-            ExtraContactModel: purchaseModel([]),
-          }
-        )
-      ).rejects.toMatchObject({
+      await expect(apply(f, [])).rejects.toMatchObject({
         code: 'CONTACT_LIMIT_REACHED',
-        extraContact: { available: true, priceNok: 29, maxPerPeriod: 2, cooldownMinutes: 60 },
+        extraContact: {
+          available: true,
+          priceNok: 29,
+          maxPerPeriod: 2,
+          maxQuantity: 2,
+          balance: 0,
+          cooldownMinutes: 60,
+        },
       });
     });
+  });
+});
+
+describe('free private contact below 5,000 kr (setting on)', () => {
+  const apply = async (servicePrice, { accountType = 'private', used = 0 } = {}) => {
+    const f = fixture({ accountType });
+    const { record, usage } = addPrivateV2UsageFixture(f);
+    record.planType = accountType;
+    usage.consumedIncludedContacts = used;
+    // Like the real $expr filter: no included contact left, no update.
+    const consume = f.UsageModel.findOneAndUpdate.getMockImplementation();
+    f.UsageModel.findOneAndUpdate.mockImplementation(async (filter, update) =>
+      filter.$expr && usage.consumedIncludedContacts >= usage.includedContacts
+        ? null
+        : consume(filter, update)
+    );
+    f.overrides.GlobalConfigModel.findOne.mockReturnValue(query({ value: true }));
+    const result = await consumeApplicationContact(
+      { userId, jobRequestId: new mongoose.Types.ObjectId(), servicePrice },
+      { ...f.overrides, env: { SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'true' } }
+    ).catch((error) => ({ error }));
+    return { result, usage };
+  };
+
+  test('the limit is 5,000', () => {
+    expect(FREE_PRIVATE_JOB_PRICE_LIMIT).toBe(5000);
+  });
+
+  test('4,999 kr is free; no contact is taken', async () => {
+    const { result, usage } = await apply(4999);
+    expect(result).toMatchObject({ exempt: true, newlyConsumed: false });
+    expect(usage.consumedIncludedContacts).toBe(0);
+  });
+
+  test('exactly 5,000 kr takes one contact', async () => {
+    const { result, usage } = await apply(5000);
+    expect(result).not.toHaveProperty('exempt');
+    expect(result).toMatchObject({ newlyConsumed: true });
+    expect(usage.consumedIncludedContacts).toBe(1);
+  });
+
+  test('balance 0: a 4,999 kr job is still free, a 5,000 kr job is refused', async () => {
+    expect((await apply(4999, { used: 5 })).result).toMatchObject({ exempt: true });
+    const { result, usage } = await apply(5000, { used: 5 });
+    expect(result.error).toBeDefined();
+    expect(result.error).toMatchObject({ status: 403 });
+    expect(usage.consumedIncludedContacts).toBe(5);
+  });
+
+  test('business pays a contact even for a small job', async () => {
+    const { result, usage } = await apply(1000, { accountType: 'business' });
+    expect(result).not.toHaveProperty('exempt');
+    expect(usage.consumedIncludedContacts).toBe(1);
+  });
+});
+
+describe('applying again to the same job costs no new contact', () => {
+  const reapply = async ({ earlierUsage = null, paidExtraEarlier = false } = {}) => {
+    const f = fixture();
+    const { usage } = addPrivateV2UsageFixture(f);
+    const lookups = [];
+    f.UsageModel.findOne = jest.fn((filter) => {
+      lookups.push(filter);
+      // The "earlier application" lookup filters on contactOperations; the period one does not.
+      return query(filter.contactOperations ? earlierUsage : usage);
+    });
+    const earlierRequestId = new mongoose.Types.ObjectId();
+    const result = await consumeApplicationContact(
+      {
+        userId,
+        jobRequestId: new mongoose.Types.ObjectId(),
+        servicePrice: 12000,
+        serviceId: new mongoose.Types.ObjectId(),
+        previousJobRequestIds: [earlierRequestId],
+      },
+      {
+        ...f.overrides,
+        UsageModel: f.UsageModel,
+        ExtraContactModel: {
+          exists: jest.fn(async () => (paidExtraEarlier ? { _id: 'x' } : null)),
+          findOneAndUpdate: jest.fn(async () => null),
+        },
+        env: { SUBSCRIPTION_V2_ENTITLEMENTS_ENABLED: 'true' },
+      }
+    );
+    return { result, usage, lookups, earlierRequestId };
+  };
+
+  it('an earlier application to this job used an included contact: reused, nothing charged', async () => {
+    const { result, usage, lookups, earlierRequestId } = await reapply({
+      earlierUsage: { _id: new mongoose.Types.ObjectId() },
+    });
+    expect(result).toMatchObject({ reused: true, newlyConsumed: false });
+    expect(usage.consumedIncludedContacts).toBe(0);
+    expect(lookups.some((l) => JSON.stringify(l).includes(`job-request:${earlierRequestId}`))).toBe(
+      true
+    );
+  });
+
+  it('an earlier application to this job used a bought contact: reused too', async () => {
+    const { result, usage } = await reapply({ paidExtraEarlier: true });
+    expect(result).toMatchObject({ reused: true, newlyConsumed: false });
+    expect(usage.consumedIncludedContacts).toBe(0);
+  });
+
+  it('no contact was used for this job before: charged as usual', async () => {
+    const { result, usage } = await reapply();
+    expect(result.reused).toBeUndefined();
+    expect(result.newlyConsumed).toBe(true);
+    expect(usage.consumedIncludedContacts).toBe(1);
   });
 });

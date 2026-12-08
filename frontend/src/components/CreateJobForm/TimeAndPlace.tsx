@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { MapPin, Calendar, Clock, Info, AlertCircle, Loader2 } from 'lucide-react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../Ui/select';
+import { DatePicker } from '../Ui/DatePicker';
 import { LocationPickerMap } from './LocationPickerMap';
 import { AddressSearchField } from './AddressSearchField';
 import { addressAt, type AddressHit } from '../../api/geonorge';
@@ -289,16 +290,14 @@ export const TimeAndPlace: React.FC<TimeAndPlaceProps> = ({
             >
               Fra dato
             </label>
-            <input
+            <DatePicker
               id="job-from-date"
-              title="Velg fra dato"
-              type="date"
+              label="Fra dato"
               value={fromDate ? fromDate.split('T')[0] : ''}
               // Same rule as the app: optional, and a chosen day is today or later.
               min={today}
-              onChange={(e) => setFromDate(e.target.value)}
-              className={`w-full px-4 md:px-6 py-3 md:py-4 rounded-xl border bg-white text-sm md:text-base outline-none transition-all cursor-pointer
-                ${errors?.fromDate ? 'border-red-500 focus:border-red-500 focus:ring-4 focus:ring-red-500/5' : 'border-gray-200 focus:border-[#2D7A4D] focus:ring-4 focus:ring-[#2D7A4D]/5'}`}
+              onChange={setFromDate}
+              invalid={!!errors?.fromDate}
             />
             {errors?.fromDate && (
               <p className="mt-1 text-red-500 text-[10px] md:text-xs font-bold flex items-center gap-1.5 animate-in fade-in slide-in-from-top-1">
@@ -313,15 +312,13 @@ export const TimeAndPlace: React.FC<TimeAndPlaceProps> = ({
             >
               Til dato
             </label>
-            <input
+            <DatePicker
               id="job-to-date"
-              title="Velg til dato"
-              type="date"
+              label="Til dato"
               value={toDate ? toDate.split('T')[0] : ''}
               min={fromDate ? fromDate.split('T')[0] : today}
-              onChange={(e) => setToDate(e.target.value)}
-              className={`w-full px-4 md:px-6 py-3 md:py-4 rounded-xl border bg-white text-sm md:text-base outline-none transition-all cursor-pointer
-                ${errors?.toDate ? 'border-red-500 focus:border-red-500 focus:ring-4 focus:ring-red-500/5' : 'border-gray-200 focus:border-[#2D7A4D] focus:ring-4 focus:ring-[#2D7A4D]/5'}`}
+              onChange={setToDate}
+              invalid={!!errors?.toDate}
             />
             {errors?.toDate && (
               <p className="mt-1 text-red-500 text-[10px] md:text-xs font-bold flex items-center gap-1.5 animate-in fade-in slide-in-from-top-1">

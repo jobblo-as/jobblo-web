@@ -55,9 +55,9 @@ const DISPUTE_EVENTS = Object.freeze(['dispute_opened', 'dispute_updated', 'disp
  * Names that are still emitted somewhere, or were emitted recently enough that a
  * client or a queued job may still produce them. Listened for, never newly emitted.
  *
- * `order_started` is the older spelling of `job_started`; it survives in
- * `safepayController.startJob`, which is currently unrouted (the live path is
- * `providerWorkController.startJob`) but has not been deleted.
+ * `order_started` is the older spelling of `job_started`, emitted by the unrouted
+ * `safepayController.startJob` (deleted 2026-12-02; the live path is
+ * `providerWorkController.startJob`). Still listened for from older queued events.
  * `ready_for_review` was the chat `systemData` spelling of `order_ready_for_review`.
  */
 const LEGACY_ALIASES = Object.freeze(['order_started', 'ready_for_review']);

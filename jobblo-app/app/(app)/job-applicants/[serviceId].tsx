@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, CalendarDays, Clock, MapPin, Users } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ApplicantCard } from '../../../src/components/domain/ApplicantCard';
+import { DirectOrderActions } from '../../../src/components/domain/DirectOrderActions';
 import { ApplicantCompareSection } from '../../../src/components/domain/ApplicantCompareSection';
 import { ApplicantOverviewSkeleton } from '../../../src/components/domain/ApplicantOverviewSkeleton';
 import {
@@ -28,6 +29,13 @@ import { useCreateOrGetChatMutation } from '../../../src/hooks/useCreateOrGetCha
 import { orderStatusLabel } from '../../../src/constants/orderStatus';
 import { customerOrderRoute, type OrderRoute } from '../../../src/utils/orderRoute';
 import { TC, tc } from '../../../src/theme/colors';
+import { nok } from '../../../src/utils/money';
+import { safePayLimitNote } from '../../../src/utils/safePayLimit';
+import { usePublicSettings } from '../../../src/hooks/usePublicSettings';
+import {
+  DIRECT_PAYMENT_METHODS,
+  DIRECT_PAYMENT_WARNING,
+} from '../../../src/constants/directPayment';
 
 const SORT_OPTIONS = [
   { value: 'createdAt', label: 'Nyeste først' },
@@ -114,6 +122,7 @@ export default function JobApplicantsScreen() {
   const archiveMutation = useToggleApplicantArchiveMutation();
   const declineMutation = useDeclineApplicantMutation();
   const contractMutation = useCreateSafePayContractMutation();
+  const { SAFEPAY_MAX_JOB_NOK, SAFEPAY_DIRECT_CHARGES_ENABLED } = usePublicSettings();
   const chatMutation = useCreateOrGetChatMutation();
   // No active order: find where the job ended (e.g. cancelled + refunded), so its steps and
   // the declined cards lead there.
@@ -194,11 +203,13 @@ export default function JobApplicantsScreen() {
     );
   };
 
-  const handleSelect = (application: (typeof applicants)[number]) => {
+  const handleSelect = (application: (typeof applicants)[number], direct = false) => {
     if (!validId(serviceId)) {
       Alert.alert('Kunne ikke velge søker', 'Oppdraget mangler en gyldig ID.');
       return;
     }
+    // A direct hire is handled in its own panel; it has no SafePay screen.
+    if (activeOrder?.paymentMethod === 'direct') return;
     if (activeOrder) {
       if (!validId(activeOrder._id)) {
         Alert.alert('Kunne ikke åpne kontrakten', 'Ordren mangler en gyldig ID.');
@@ -219,14 +230,28 @@ export default function JobApplicantsScreen() {
       Alert.alert('Kunne ikke velge søker', 'Søkeren mangler en gyldig ID.');
       return;
     }
+    // A renovation project is awarded through the accepted offer and its signed contract; the
+    // server refuses an award from here (RENOVATION_CONTRACT_REQUIRED), so go there instead.
+    if (service.isRenovation) {
+      router.push({ pathname: '/(app)/renovation-offers', params: { id: serviceId.trim() } });
+      return;
+    }
     contractMutation.mutate(
       {
         serviceId: serviceId.trim(),
         applicantId: application.applicant._id.trim(),
         requestId: application._id.trim(),
+        direct,
       },
       {
         onSuccess: ({ orderId }) => {
+          if (direct) {
+            Alert.alert(
+              'Avtale uten SafePay',
+              `Dere avtaler og betaler direkte. ${DIRECT_PAYMENT_METHODS}`
+            );
+            return;
+          }
           if (!validId(orderId)) {
             handleMutationError('velge søker', new Error('Mangler orderId fra serveren.'));
             return;
@@ -302,7 +327,7 @@ export default function JobApplicantsScreen() {
             </View>
             <View className="items-end">
               <Text className="text-[1.25rem] font-semibold text-[#8FBF9A]">
-                {formatPrice(service.price)}
+                {formatPrice(typeof service.price === 'number' ? nok(service, 'price') : undefined)}
               </Text>
               <Text className="mt-0.5 text-[0.8125rem] uppercase tracking-[0.08em] text-white/50">
                 Oppdragsbeløp
@@ -320,7 +345,14 @@ export default function JobApplicantsScreen() {
               {/* The only other way into the contract was the per-applicant "Se godkjenning"
                   button, which disappears when the list is empty, archived or filtered — so the
                   customer could have a `ready_for_review` order and no reachable approval CTA. */}
-              {activeOrderRoute ? (
+              {activeOrder.paymentMethod === 'direct' ? (
+                <DirectOrderActions
+                  orderId={activeOrder._id}
+                  status={activeOrder.status}
+                  paidAt={activeOrder.directPaidAt ?? null}
+                  onDone={() => void refetch()}
+                />
+              ) : activeOrderRoute ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => router.push(activeOrderRoute)}
@@ -367,6 +399,12 @@ export default function JobApplicantsScreen() {
                 key={application._id}
                 application={application}
                 activeOrder={activeOrder}
+                isRenovation={Boolean(service.isRenovation)}
+                safePayLimitNote={safePayLimitNote(
+                  nok(service, 'price'),
+                  SAFEPAY_MAX_JOB_NOK,
+                  SAFEPAY_DIRECT_CHARGES_ENABLED
+                )}
                 lastOrder={lastOrder ?? null}
                 isTop={index === 0}
                 isCompared={comparedApplicants.includes(application.applicant._id)}
@@ -402,6 +440,16 @@ export default function JobApplicantsScreen() {
                   )
                 }
                 onSelect={handleSelect}
+                onSelectDirect={(application) =>
+                  Alert.alert(
+                    'Velge uten SafePay?',
+                    [DIRECT_PAYMENT_WARNING, DIRECT_PAYMENT_METHODS].join('\n\n'),
+                    [
+                      { text: 'Avbryt', style: 'cancel' },
+                      { text: 'Velg uten SafePay', onPress: () => handleSelect(application, true) },
+                    ]
+                  )
+                }
                 onChat={handleChat}
               />
             ))}
@@ -417,9 +465,9 @@ export default function JobApplicantsScreen() {
           <ApplicantNextSteps
             activeOrderStatus={activeOrder?.status}
             jobDate={formatDate(service.date)}
-            payout={String((service.price ?? 0) - Math.round((service.price ?? 0) * 0.03))}
+            payout={String(nok(service, 'price'))}
           />
-          <SafePayInfoCard price={service.price ?? 0} />
+          <SafePayInfoCard price={nok(service, 'price')} />
           <ApplicantSelectionGuide />
         </View>
       </ScrollView>

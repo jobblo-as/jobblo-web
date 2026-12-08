@@ -16,6 +16,8 @@ const stubs = {
   '../utils/authStorage':
     'const m = globalThis.__storage = new Map(); export const authStorage = { getItem: async (k) => m.get(k) ?? null, setItem: async (k, v) => void m.set(k, v), removeItem: async (k) => void m.delete(k) };',
   '../monitoring/reporter': 'export const monitorAxios = () => {};',
+  'react-native': 'export const Alert = { alert: () => {} };',
+  '../utils/installId': 'export const getInstallId = async () => "check-install-id";',
 };
 registerHooks({
   resolve(specifier, context, next) {

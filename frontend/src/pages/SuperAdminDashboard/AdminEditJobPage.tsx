@@ -59,6 +59,8 @@ export default function AdminEditJobPage() {
     longitude: coords?.[0],
     categories: job.categories,
     urgent: job.urgent,
+    // Without it the form starts at "on" and saving would switch the owner's choice back.
+    safePayPreferred: (job as { safePayPreferred?: boolean }).safePayPreferred,
     equipment: job.equipment,
     fromDate: job.fromDate,
     toDate: job.toDate,

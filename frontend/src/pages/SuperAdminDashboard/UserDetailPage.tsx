@@ -21,13 +21,10 @@ import {
 import { ago, dateTime, money, num } from '@/lib/devFormat';
 import { fetchUserOverview, type AdminUserOverview } from '../../api/admin/details';
 import { useUrlFilters } from '../../features/developer/hooks';
-import {
-  ErrorState,
-  PageHeader,
-  Section,
-  StatCard,
-  StatusBadge,
-} from '../../components/developer/kit';
+import { ErrorState, PageHeader, Section, StatCard } from '../../components/developer/kit';
+// The admin badge (Norwegian labels): the developer one showed an open dispute as «New» and
+// other values raw.
+import { AdminStatusBadge } from '../../components/admin/AdminStatusBadge';
 import { DataTable, type Column } from '../../components/developer/DataTable';
 import { Avatar, AvatarFallback, AvatarImage } from '../../components/developer/ui/avatar';
 import { Badge } from '../../components/developer/ui/badge';
@@ -146,8 +143,8 @@ export default function UserDetailPage() {
       cell: (o) => <Badge variant="outline">{o.role === 'customer' ? 'Kunde' : 'Tilbyder'}</Badge>,
     },
     { key: 'other', header: 'Motpart', cell: (o) => <Person p={o.counterpart} /> },
-    { key: 'status', header: 'Status', cell: (o) => <StatusBadge status={o.status} /> },
-    { key: 'pay', header: 'Betaling', cell: (o) => <StatusBadge status={o.paymentStatus} /> },
+    { key: 'status', header: 'Status', cell: (o) => <AdminStatusBadge status={o.status} /> },
+    { key: 'pay', header: 'Betaling', cell: (o) => <AdminStatusBadge status={o.paymentStatus} /> },
     {
       key: 'price',
       header: 'Beløp',
@@ -177,7 +174,7 @@ export default function UserDetailPage() {
         <span className="block truncate text-xs text-muted-foreground">{c.lastMessage || '—'}</span>
       ),
     },
-    { key: 'status', header: 'Status', cell: (c) => <StatusBadge status={c.status} /> },
+    { key: 'status', header: 'Status', cell: (c) => <AdminStatusBadge status={c.status} /> },
     {
       key: 'at',
       header: 'Aktiv',
@@ -215,7 +212,11 @@ export default function UserDetailPage() {
                 </Link>
               ),
             },
-            { key: 'status', header: 'Status', cell: (x) => <StatusBadge status={x.status} /> },
+            {
+              key: 'status',
+              header: 'Status',
+              cell: (x) => <AdminStatusBadge status={x.status} />,
+            },
             {
               key: 'price',
               header: 'Pris',
@@ -294,7 +295,7 @@ export default function UserDetailPage() {
                 [
                   'Utbetalingsoppsett',
                   u.payoutOnboardingStatus ? (
-                    <StatusBadge status={u.payoutOnboardingStatus} />
+                    <AdminStatusBadge status={u.payoutOnboardingStatus} />
                   ) : null,
                 ],
                 ['Utbetalinger aktivert', u.payoutEnabled ? 'Ja' : 'Nei'],
@@ -305,7 +306,7 @@ export default function UserDetailPage() {
                   data.subscription ? (
                     <span>
                       {data.subscription.planId?.name || data.subscription.planType}{' '}
-                      <StatusBadge status={data.subscription.status} />
+                      <AdminStatusBadge status={data.subscription.status} />
                     </span>
                   ) : (
                     'Ingen'
@@ -334,7 +335,11 @@ export default function UserDetailPage() {
                   </Link>
                 ),
               },
-              { key: 'status', header: 'Status', cell: (x) => <StatusBadge status={x.status} /> },
+              {
+                key: 'status',
+                header: 'Status',
+                cell: (x) => <AdminStatusBadge status={x.status} />,
+              },
               {
                 key: 'net',
                 header: 'Netto',
@@ -393,7 +398,7 @@ export default function UserDetailPage() {
                       {String(d.openedBy) === u._id && (
                         <Badge variant="outline">åpnet av bruker</Badge>
                       )}
-                      <StatusBadge status={d.status} />
+                      <AdminStatusBadge status={d.status} />
                     </span>
                   </li>
                 ))}
@@ -412,7 +417,7 @@ export default function UserDetailPage() {
                   <li key={t._id} className="flex items-center justify-between gap-2 py-2 text-sm">
                     <span className="truncate">{t.subject}</span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <StatusBadge status={t.status} />
+                      <AdminStatusBadge status={t.status} />
                       <span className="text-xs text-muted-foreground">{ago(t.createdAt)}</span>
                     </span>
                   </li>
@@ -457,7 +462,7 @@ export default function UserDetailPage() {
               key: 'state',
               header: 'Status',
               cell: (x) => (
-                <StatusBadge
+                <AdminStatusBadge
                   status={!x.expiresAt || new Date(x.expiresAt) > new Date() ? 'active' : 'expired'}
                 />
               ),
@@ -547,7 +552,7 @@ export default function UserDetailPage() {
           <Facts
             rows={[
               ['Rolle', ROLE[u.role] || u.role],
-              ['Status', <StatusBadge key="s" status={status} />],
+              ['Status', <AdminStatusBadge key="s" status={status} />],
               ['E-post verifisert', u.verified ? 'Ja' : 'Nei'],
               [
                 'BankID',
@@ -601,7 +606,7 @@ export default function UserDetailPage() {
             <PageHeader title={[u.name, u.lastName].filter(Boolean).join(' ')} />
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
               <Badge variant="outline">{ROLE[u.role] || u.role}</Badge>
-              <StatusBadge status={status} />
+              <AdminStatusBadge status={status} />
               {u.verified && <Badge variant="secondary">Verifisert</Badge>}
               {u.identityVerification?.verifiedAt && <Badge variant="secondary">BankID</Badge>}
               <span className="flex items-center gap-1">

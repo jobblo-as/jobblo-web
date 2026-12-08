@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="ur">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Client jawab</title>
+    <style>
+      :root {
+        --bg: #f4f5f0;
+        --surface: #ffffff;
+        --ink: #0b0b0b;
+        --muted: #63665f;
+        --line: #e6e7e1;
+        --brand: #2e6641;
+        --hi-bg: #fde4df;
+        --hi: #8a1c12;
+        --md-bg: #fdf1d6;
+        --md: #7a4b0a;
+        --lo-bg: #e4ecf8;
+        --lo: #2a4c86;
+        --ok-bg: #e3f4e6;
+        --ok: #14532d;
+        --pause-bg: #ecebf3;
+        --pause: #4b4672;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #121411;
+          --surface: #1c1f1b;
+          --ink: #f2f3ee;
+          --muted: #b9bcb2;
+          --line: #2e322c;
+          --brand: #7dbe92;
+          --hi-bg: #3a2220;
+          --hi: #e8857b;
+          --md-bg: #3a3020;
+          --md: #e9c46a;
+          --lo-bg: #1f2a3a;
+          --lo: #9cbcf0;
+          --ok-bg: #1e3326;
+          --ok: #8fbf9a;
+          --pause-bg: #2a2838;
+          --pause: #c3bde8;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.55 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      h1 {
+        font-size: 28px;
+        line-height: 1.15;
+        margin: 0 0 6px;
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 34px 0 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 0 0 18px;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--brand);
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin: 14px 0;
+      }
+      .note.warn {
+        border-left-color: var(--md);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+        margin: 18px 0;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 14px;
+      }
+      .card b {
+        display: block;
+        font-size: 26px;
+        line-height: 1.1;
+      }
+      .card span {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 6px 16px;
+      }
+      .item {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .item:last-child {
+        border-bottom: 0;
+      }
+      .item .t {
+        font-weight: 650;
+      }
+      .item p {
+        margin: 4px 0 0;
+      }
+      .item .code {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 6px;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 2px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .pill.ok {
+        background: var(--ok-bg);
+        color: var(--ok);
+      }
+      .pill.md {
+        background: var(--md-bg);
+        color: var(--md);
+      }
+      .pill.hi {
+        background: var(--hi-bg);
+        color: var(--hi);
+      }
+      .pill.pause {
+        background: var(--pause-bg);
+        color: var(--pause);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      th {
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      code {
+        font:
+          13px ui-monospace,
+          SFMono-Regular,
+          Consolas,
+          monospace;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0 4px;
+        word-break: break-word;
+      }
+      ol.todo {
+        margin: 8px 0;
+        padding-left: 22px;
+      }
+      ol.todo li {
+        padding: 6px 0;
+      }
+      .num {
+        color: var(--muted);
+        font-weight: 700;
+        margin-right: 6px;
+      }
+      @media (max-width: 560px) {
+        h1 {
+          font-size: 23px;
+        }
+        th:nth-child(3),
+        td:nth-child(3) {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Client ke jawab: kya confirm hua</h1>
+      <p class="sub">
+        Payments, subscriptions, promotion, Vipps aur renovation planner ke sawalon ke jawab, 7 Dec
+        2026. Har jawab ke saath uska haal: <span class="pill ok">Ho gaya</span> code mein laga aur
+        test hua, <span class="pill md">Baqi</span> abhi karna hai,
+        <span class="pill hi">Aap ka kaam</span> sirf owner/client kar sakta hai.
+      </p>
+
+      <p class="note">
+        Aakhri update 8 Dec 2026 (upar «Abhi pending» dekho). Pichla: 7 Dec 2026. Sab tests green:
+        backend 2577, real-Mongo 259, e2e 70/70 + membership 11/11, web typecheck/lint 0, app tsc 0
+        aur 45/45 checks. Koi commit ya push nahi. App kisi phone par abhi test nahi hua.
+      </p>
+
+      <div class="cards">
+        <div class="card"><b>4</b><span>Jaisa hai waisa confirm</span></div>
+        <div class="card"><b>6 / 6</b><span>Code badlav ho gaye</span></div>
+        <div class="card"><b>1</b><span>Stripe setup: launch ke baad (limit lagi)</span></div>
+        <div class="card"><b>6</b><span>Launch ke baad tak ruka</span></div>
+        <div class="card"><b>5 / 5</b><span>Client ki list: hamari taraf se ho gaye</span></div>
+      </div>
+
+      <h2>⏳ Abhi pending (8 Dec tak ka haal)</h2>
+      <div class="box">
+        <div class="item">
+          <div class="t">
+            <span class="pill ok">Sab rules ho gaye 8 Dec</span> Paisa chhorne ke rules
+          </div>
+          <p>
+            <b>Ho gaya:</b> kaam "done" ke <b>48 ghante</b> baad khud payout, 24 ghante pehle
+            customer ko varsel. Dono admin «Priser og grenser» se badalte hain. Har order «done»
+            hote waqt apna waqt save karta hai; jo orders pehle se intezar mein the woh apne purane
+            14 din par hi hain (koi achanak payout nahi).
+          </p>
+          <p>
+            <b>Ho gaya 8 Dec:</b> dispute 30 din mein hal na ho to customer ko automatic refund
+            (bank chargeback khula ho to nahi, bank faisla karta hai); paisa 80 din se hold ho to
+            super admin ko alert; aur dono parties app mein payout, refund ya split ka proposal de
+            kar godta kar sakti hain, aur paisa usi waqt chalta hai (web + app). Saare din admin
+            «Priser og grenser» se badalte hain.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t">
+            <span class="pill ok">Code ho gaya 8 Dec</span> Stripe switch (point 2), admin switch ke
+            peeche (off)
+          </div>
+          <p>
+            Direct charges contractor ke apne account pe, Jobblo ki fee application fee, approve pe
+            platform payout. Accounts: Express Dashboard + nuqsan Stripe ka + manual payouts
+            (Standard nahi, wajah neeche). Switch on karne se pehle: Stripe se confirm, Connect
+            webhook secret, test mode mein poora flow. Detail:
+            <code>docs/direct-charges-plan-2026-12-08.md</code>.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="pill md">Hamara kaam</span> Scan 3 ke 47 khule bug</div>
+          <p>
+            <code>docs/state-machines-scan3-2026-12-03.html</code>: 50 mein se 3 fix (W-1, W-2,
+            P-2). Zaroori baqi: <b>A-1</b> chat restriction khud hat jati hai, <b>A-2</b> Stripe
+            incident se order phansta hai, <b>P-1</b> app direct hire ko SafePay screen par bhejti
+            hai (approval par dispute button hat gaya, routing baqi). Phir 22 darmiyani, 22 chhote.
+            <b>Update 8 Dec:</b> A-1, A-2 aur P-1 teeno fix ho gaye (ab 50 mein se 6 fix).
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="pill md">Hamara kaam</span> FINN fetch code band karna</div>
+          <p>
+            Client ne ijazat nahi di; planner ruka hua hai, lekin <code>fetchFinnListing</code> /
+            <code>backend/services/renovation/finn.js</code> abhi bhi maujood hai.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="pill ok">Ho gaya 8 Dec</span> Direct Vipps subscription</div>
+          <p>
+            Client: subscriptions card par. Direct Vipps subscription ka button (alag flag) off
+            rehna chahiye; chahein to code se hata dein.
+          </p>
+          <p class="code">
+            Web «Medlemskap» se «Betal med Vipps» button hata diya; naya Vipps subscription shuru
+            karne wala route (aur config route) code se band, env on bhi ho to naya nahi banta.
+            Pehle ke Vipps subscription (agar koi) chalte rahenge: dekhna, check, cancel, webhook,
+            mahana charge. Baqi code tab hatega jab koi Vipps subscription khula na ho (admin
+            «Finans»).
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="pill md">Chhota</span> App mein SafePay limit ka note</div>
+          <p>
+            Web søkere page pehle hi batata hai; app server ka message dikhati hai (kaam karta hai),
+            pehle se note nahi.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="pill hi">Aap / client</span> Bahar ke kaam</div>
+          <p>
+            Stripe Vipps preview apply · Stripe se poochna: Standard accounts par manual payouts
+            (Platform controls)? · Stripe mein inclusive 25 % tax rate + admin par ID · accountant
+            (3 % / 29 kr / MVA) · lawyer (terms, checkbox, contract) · app phone par test ·
+            renovation planner 8–13 launch ke baad.
+          </p>
+        </div>
+      </div>
+
+      <h2><span class="pill ok">Confirm</span> Jo jaisa hai waisa rahega</h2>
+      <div class="box">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Kya confirm hua</th>
+              <th>Abhi code mein</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>3</td>
+              <td>Pro-rata upgrade rakhna hai.</td>
+              <td>Laga hua hai.</td>
+            </tr>
+            <tr>
+              <td>4</td>
+              <td>Cancel par access paid period ke aakhir tak, koi partial refund nahi.</td>
+              <td>Laga hua hai; terms aur checkbox bhi ho gaye (neeche).</td>
+            </tr>
+            <tr>
+              <td>5</td>
+              <td>Plans aur contact limits launch ke liye final.</td>
+              <td>Premium 599 ho gaya (neeche).</td>
+            </tr>
+            <tr>
+              <td>7</td>
+              <td>Promotion: 15 NOK, 24 ghante.</td>
+              <td>Default bhi 15 kr / 24 h hai (<code>services/promotion/promotion.js</code>).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2><span class="pill ok">Ho gaya</span> Confirm hua aur code badal diya</h2>
+      <div class="box">
+        <div class="item">
+          <div class="t"><span class="num">1</span>SafePay fee + MVA (VAT)</div>
+          <p>
+            Jobblo AS April 2024 se MVA mein registered hai. SafePay fee <b>3% MVA samet</b>, aur
+            <b>kam se kam 29 NOK</b>. Customer ko jo keemat dikhe us mein MVA shamil ho.
+            Subscriptions par bhi MVA. Client accountant se confirm karega.
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 7 Dec</span> 3 % inkl. mva, minimum 29 kr (admin setting
+            <code>SAFEPAY_FEE_MIN_NOK</code>), order par snapshot, checkout par «herav mva». Plans
+            par «per måned, inkl. mva».
+          </p>
+          <p class="code">
+            <span class="pill hi">Aap ka kaam</span> Subscription invoice par MVA dikhane ke liye
+            Stripe mein inclusive 25 % tax rate banao aur uski ID admin «Priser og grenser» par
+            «Stripe mva-sats» mein daalo (test aur live alag); galat (exclusive) rate ko code khud
+            rok deta hai. Accountant ka confirm baqi.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">5</span>Premium 599 NOK, «launch prices» label</div>
+          <p>
+            Premium ki keemat 599 NOK. Keematon par "launch prices" label, taake baad mein badal
+            sakein.
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 7 Dec</span> Seed 599 (seed chalaya nahi). Plans ke upar
+            «Lanseringspriser» label, web + app. Database ki keemat admin panel se (wahan pehle se
+            599 likha hai).
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">4</span>Subscription terms aur checkbox</div>
+          <p>
+            Terms mein cancel ka rule likhna hai. Purchase par checkbox: user maanta hai ke
+            subscription <b>foran shuru</b> hoti hai. Wording lawyer check karega.
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 7 Dec</span> Terms update (mva, launch prices, cancel,
+            angrerett). Web + app par checkbox, tick ke bina khareed nahi; razamandi server par time
+            ke saath save.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">6</span>Promotion Vipps se Stripe par</div>
+          <p>
+            Seedha Vipps agreement launch ke liye nahi. Promotion bhi Stripe se chalegi, ek
+            integration kam. Vipps tab aayega jab Stripe use enable kare.
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 7 Dec</span> Promotion ab Stripe Checkout se (Haster
+            jaisa, paisa foran). Purane Vipps kharid waise hi settle hote hain. <b>8 Dec:</b> Vipps
+            sirf Dashboard se khud nahi aata (Stripe mein Vipps preview hai, us ka API header
+            chahiye), is liye Haster aur promotion bhi ab usi admin switch se Vipps lete hain jo
+            SafePay ka hai.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">6</span>Landing page se Vipps logo chhupana</div>
+          <p>Jab tak Vipps live na ho, logo nahi dikhna chahiye.</p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 7 Dec</span> Landing trust bar aur har page ke footer se
+            Vipps logo hata. Admin switch «Vis Vipps-logo» (web + app): Vipps live hone par on.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">2b</span>Vipps on Stripe (SafePay)</div>
+          <p>
+            SafePay ke saare payment methods Stripe se. Vipps on Stripe abhi "private preview" mein
+            hai: apply karna hai, ya client ko batana hai use kya karna hai.
+            <b>Charge-now-and-hold</b> use karna hai, authorize/capture nahi, kyunki Vipps
+            authorization sirf 7 din chalti hai. Subscriptions card par hi rahengi (Vipps on Stripe
+            recurring nahi karta).
+          </p>
+          <p class="code">
+            <span class="pill ok">Code tayyar</span> SafePay pehle se charge-now-and-hold karta hai;
+            Admin switch «Vipps i SafePay, Haster og fremheving» on hone par SafePay, Haster aur
+            promotion ke Stripe Checkout mein Kort + Vipps. Stripe Vipps na maane to SafePay sirf
+            kort se, Haster/promotion Vipps ke baghair chalte hain.
+          </p>
+          <p class="code">
+            <span class="pill hi">Aap ka kaam</span> Stripe se Vipps private preview ke liye apply
+            karna; approval ke baad pehle test mode mein ek SafePay aur ek Haster payment, phir
+            admin «Priser og grenser» par «Vipps i SafePay, Haster og fremheving» aur «Vis
+            Vipps-logo» switch on karna. Stripe abhi Vipps na maane to checkout khud sirf kort se
+            chalta hai.
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 8 Dec</span> Direct Vipps subscription ka naya start code
+            se band (upar dekhein). Server par <code>SUBSCRIPTION_VIPPS_ENABLED</code> phir bhi hata
+            dena behtar hai.
+          </p>
+        </div>
+      </div>
+
+      <h2>
+        <span class="pill hi">Faisla</span> Paisa hold karne ka tareeqa (point 2)
+        <span class="pill ok">Launch: 20 000 kr limit</span>
+      </h2>
+      <div class="box">
+        <div class="item">
+          <div class="t">Client ka pasandida setup (Jobblo par kam se kam zimmedari)</div>
+          <p>
+            Jobblo ke balance mein paisa rakhna, ya destination charges, Jobblo ko merchant bana
+            deta hai: refund aur chargeback ki zimmedari Jobblo par. Is liye:
+          </p>
+          <ul>
+            <li>Contractors ke liye <b>Standard connected accounts</b></li>
+            <li>
+              <b>Direct charges</b> contractor ke account par, Jobblo ki fee
+              <b>application fee</b> ke taur par
+            </li>
+            <li><b>Manual payouts</b> contractor ke account par, kaam approve hone par</li>
+            <li>
+              Saara paisa Norway ke liye Stripe ki <b>90 din</b> ki had ke andar payout ya refund
+            </li>
+          </ul>
+        </div>
+        <div class="item">
+          <div class="t">Faisla hamare estimate par</div>
+          <p>
+            <b>2 hafte se kam</b> → abhi switch karo. <b>Zyada</b> → maujooda setup ke saath launch,
+            har SafePay job par <b>max 20,000 NOK</b>, aur switch launch ke baad.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t">Paisa chhorne ke fixed rules (Jobblo khud faisla nahi karta)</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Kya hua</th>
+                <th>Natija</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Customer ne approve kiya</td>
+                <td>Payout</td>
+              </tr>
+              <tr>
+                <td>Kaam "done" ke baad 48 ghante koi shikayat nahi</td>
+                <td>Automatic payout</td>
+              </tr>
+              <tr>
+                <td>Dono app mein raazi (payout, refund ya split)</td>
+                <td>Jaisa tay hua</td>
+              </tr>
+              <tr>
+                <td>Dispute, 30 din tak sulah nahi</td>
+                <td>Customer ko automatic refund</td>
+              </tr>
+              <tr>
+                <td>Bank chargeback</td>
+                <td>
+                  Faisla bank ka; Jobblo sirf documents deta hai (contract, chat, photos, approvals)
+                  <span class="pill ok">Ho gaya 8 Dec</span>
+                </td>
+              </tr>
+              <tr>
+                <td>Case 80 din se khula</td>
+                <td>Admin ko alert</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="code">
+            <span class="pill ok">Ho gaya 8 Dec</span> Chargeback documents pack: admin
+            «Stripe-hendelser» mein har chargeback pe button «Last ned dokumentasjon» (dokumentasyon
+            download karo). Ek PDF: (1) avtale: kaam, tay shuda keemat, SafePay fee, dono parties;
+            (2) payment: kab, kitna, Stripe reference; (3) timeline: payment, start, done, approve
+            ya 48h auto-release, dispute aur us ka faisla, review; (4) poori chat time ke saath; (5)
+            photos (pehle/baad, review, chat, dispute). Phone number, bank account ya koi secret
+            nahi. Stripe ko khud nahi bhejta: admin PDF Stripe mein upload karta hai. Chargeback ke
+            dauran payout pehle se band rehta hai.
+          </p>
+          <p class="code">
+            Note: abhi code ke rules (auto-release ka waqt, admin ka dispute faisla) is se alag ho
+            sakte hain. Naye setup ke saath sab dobara milana hoga.
+          </p>
+          <p class="code">
+            <span class="pill ok">Estimate diya 7 Dec</span> Switch ka estimate <b>4–6 hafte</b> (2
+            hafte se zyada): ~7 900 lines paise ka code (checkout, payout, refunds, disputes,
+            incidents, webhooks, finance), 31 test files, Express se Standard par contractors ka
+            dobara onboarding, Connect webhooks, aur naye rules (dono ki razamandi se split, 30 din
+            par auto-refund, 80 din par alert).
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 7 Dec</span> Client ke rule ke mutabiq: launch maujooda
+            setup par, <b>har SafePay job max 20 000 kr</b>. Admin setting «Maks oppdragsbeløp med
+            SafePay» (0 = koi limit nahi, switch ke baad). Server teen jagah rokta hai (søkere se
+            kontrakt, chat se kontrakt, checkout); web par note aur SafePay button band. Bina
+            SafePay (direct) har keemat par chalta hai.
+          </p>
+          <p class="code">
+            <span class="pill hi">Stripe se poochna</span> Kya platform <b>Standard</b> (full
+            Dashboard) accounts par manual payouts chala sakta hai («Platform controls»)? Docs mein
+            saaf nahi; client ke plan ka bunyadi hissa isi par hai.
+          </p>
+          <p class="code">
+            <span class="pill ok">Faisla 8 Dec</span> Stripe docs: Standard contractor manual
+            schedule ke bawajood <b>khud payout</b> kar sakta hai, aur disconnect karne pe platform
+            ke controls reset. Is liye owner ne chuna: naya account <b>Express Dashboard</b> +
+            <code>losses.payments = stripe</code> (Jobblo merchant nahi) + manual payouts. Code
+            switch <code>SAFEPAY_DIRECT_CHARGES_ENABLED</code> ke peeche tayyar; switch on hone tak
+            20 000 kr limit lagti hai, on hone pe naye account wale contractors pe nahi.
+          </p>
+          <p class="code">
+            <span class="pill hi">Aap ka kaam</span> Stripe se confirm: (1) Express Dashboard
+            contractor khud payout na kar sake, (2) yeh controller setup Norway mein allowed, (3)
+            manual schedule pe paisa kitne din reh sakta hai. Phir Connect webhook endpoint +
+            secret, test mode mein flow, phir switch on.
+          </p>
+        </div>
+      </div>
+
+      <h2><span class="pill pause">Ruka hua</span> Renovation planner, launch ke baad (8 se 13)</h2>
+      <div class="box">
+        <div class="item">
+          <div class="t"><span class="num">8</span>Rates</div>
+          <p>
+            Painting ki keemat deewar ke <b>m²</b> se, deewar se nahi. Naye rates client baad mein
+            bhejega.
+          </p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 8 Dec</span> AI price mein «Male noen vegger» (kuch
+            deewarein paint karna) ab <b>per m² deewar</b> se: user m² bataye to wahi; sirf deewaron
+            ki ginti bataye to har deewar ~10 m². Abhi rate 80–150 kr/m² (purane 800–1 500 kr per
+            deewar ke barabar, is liye aaj ki keemat nahi badli), kam se kam 1 000 kr, paint ek baar
+            alag. Client ke naye rates aate hi sirf
+            <code>backend/config/jobblo-pricing-config.json</code> mein number badalne hain. Poore
+            kamre ki painting abhi bhi per kamra hai.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">9</span>2G threshold</div>
+          <p>Haan, admin panel se configurable.</p>
+          <p class="code">
+            <span class="pill ok">Ho gaya 8 Dec</span> Admin «Priser og grenser» mein nayi setting
+            «Grense for store oppussingsprosjekter (2 G)», default 260 000 kr. Is keemat se upar
+            renovation contract mein Byggblankett 3501 ka zikr aata hai. Sirf naye contracts pe
+            lagti hai; signed contract apne words rakhta hai. Har May G badle to admin number badle
+            (May 2025 se 2 G = 260 320 kr).
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">10</span>Byggblankett 3501/3502</div>
+          <p>
+            Shayad copyright mein hai: un ka text app mein copy nahi karna. Client Standard Norge se
+            poochega.
+          </p>
+          <p class="code">
+            <span class="pill ok">Check kiya 8 Dec</span> Code mein blankett ka koi text copy nahi;
+            contract sirf naam «Byggblankett 3501» aur standard.no ka zikr karta hai. Client ke
+            jawab tak kuch karna nahi.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">11</span>Lawyer</div>
+          <p>
+            Is hafte book ho raha hai: user terms, SafePay terms, contract template aur privacy
+            policy ek saath dekhega.
+          </p>
+          <p class="code">
+            <span class="pill hi">Client ka kaam</span> Code ka kaam nahi. Lawyer ko contract ki
+            draft clauses <code>backend/services/renovation/contractClauses.js</code> mein milengi.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">12</span>Idura BankID signing</div>
+          <p>Launch ke baad.</p>
+          <p class="code">
+            <span class="pill ok">Check kiya 8 Dec</span> Pehle se band: sirf
+            <code>RENOVATION_BANKID_SIGNING=true</code> + Idura keys se chalta hai. Launch ke baad
+            owner env set kare.
+          </p>
+        </div>
+        <div class="item">
+          <div class="t"><span class="num">13</span>FINN</div>
+          <p>
+            Ijazat <b>nahi</b>. FINN ki terms bina likhit ijazat listings ki systematic collection
+            mana karti hain; un ka API sirf apni listings ke liye hai. Automatic fetching nahi
+            banani. Planner dobara shuru ho to sirf: text paste, prospectus PDF upload, ya photos
+            upload. Client FINN se ijazat saath saath maangega.
+          </p>
+          <p class="code">
+            ⚠️ Abhi code mein FINN fetch maujood hai (<code>fetchFinnListing</code>,
+            <code>backend/services/renovation/finn.js</code>). Planner pause hai, phir bhi ise band
+            ya hata dena behtar.
+          </p>
+          <p class="code">
+            <span class="pill ok">Check kiya 8 Dec</span> FINN fetch <b>band</b> hai: sirf
+            <code>FINN_FETCH_ENABLED=true</code> se chalta hai (default off), aur band ho to server
+            404 deta hai. Web pe «Hent annonsen fra FINN» (FINN se annonse lao) button nahi dikhta,
+            sirf annonse kholne ka link aur text paste karne ka kaha jata hai. Code hataya nahi,
+            kyun ke client ijazat maang raha hai. Ijazat na mile to hata denge. Production env mein
+            yeh flag kabhi on na karein.
+          </p>
+        </div>
+      </div>
+
+      <h2>📋 Client ko hum se yeh chahiye</h2>
+      <div class="box">
+        <ol class="todo">
+          <li>
+            <span class="pill ok">Ho gaya</span> Point 2 ka <b>time estimate</b>: 4–6 hafte, is liye
+            launch 20 000 kr limit ke saath (limit laga di)
+          </li>
+          <li>
+            <span class="pill ok">Code ho gaya 8 Dec</span> <b>Point 2 switch</b> (direct charges,
+            Express + Stripe liability + manual payouts), admin switch off; Stripe confirm + Connect
+            webhook ke baad on
+          </li>
+          <li>
+            <span class="pill hi">Aap ka kaam</span> <b>Vipps on Stripe</b> ke liye apply karna
+            (code tayyar)
+          </li>
+          <li>
+            <span class="pill ok">Ho gaya</span> SafePay par <b>MVA aur 29 NOK minimum</b> fee
+          </li>
+          <li>
+            <span class="pill ok">Ho gaya</span> <b>Premium 599 NOK</b>, "launch prices" label ke
+            saath
+          </li>
+          <li>
+            <span class="pill ok">Ho gaya</span> <b>Vipps logo chhupana</b> jab tak Vipps live na ho
+            (web + app)
+          </li>
+          <li>
+            <span class="pill ok">Ho gaya</span> Subscription terms + checkbox, promotion Stripe par
+            (extra, client ke jawab se)
+          </li>
+        </ol>
+      </div>
+      <h2>👤 Sirf aap (owner/client) kar sakte ho</h2>
+      <div class="box">
+        <ol class="todo">
+          <li>
+            Stripe Vipps private preview ke liye apply karna, phir admin par «Vipps i SafePay» aur
+            «Vis Vipps-logo» on karna.
+          </li>
+          <li>
+            Stripe mein inclusive 25 % tax rate banana aur uski ID admin par «Stripe mva-sats» mein
+            daalna.
+          </li>
+          <li>
+            Accountant se 3 % / 29 kr aur MVA confirm karwana (badle to sirf admin setting badlegi).
+          </li>
+          <li>Lawyer se terms aur checkbox ki wording check karwana.</li>
+          <li>App ko phone par test karna.</li>
+        </ol>
+      </div>
+    </main>
+  </body>
+</html>

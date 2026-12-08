@@ -35,6 +35,7 @@ import { useAuthStore } from '../../src/store/authStore';
 import { JobCard, JOB_PHOTO_RATIO } from '../../src/components/JobCard';
 import { CategoryGrid } from '../../src/components/CategoryGrid';
 import { HomeHero } from '../../src/components/HomeHero';
+import { RenovationCard } from '../../src/components/landing/RenovationTeaser';
 import { useLocationPermission } from '../../src/components/LocationPermissionSheet';
 import { SaveToListSheet } from '../../src/components/domain/SaveToListSheet';
 import { SearchResultsHeader } from '../../src/components/search/SearchResultsHeader';
@@ -343,6 +344,11 @@ export default function HomeScreen() {
           onPost={() => router.push('/(app)/create-job')}
           onNearby={() => void handleNearbyJobs()}
         />
+
+        {/* The renovation planner, findable from home (not only the Profile menu). */}
+        <View style={{ marginTop: 16 }}>
+          <RenovationCard />
+        </View>
 
         {/* Categories */}
         <SectionHeader

@@ -29,6 +29,7 @@ import { ErrorState } from '../../../../src/components/ui/ErrorState';
 import { Button } from '../../../../src/components/ui/Button';
 import { TC, tc } from '../../../../src/theme/colors';
 import { DisputeOrderSkeleton } from '../../../../src/components/skeletons/ScreenSkeletons';
+import { DisputeAgreementCard } from '../../../../src/components/domain/DisputeAgreementCard';
 
 const STATUS_TONE: Record<DisputeStatus, string> = {
   open: 'bg-danger-tint text-danger',
@@ -173,6 +174,15 @@ export default function DisputeThreadScreen() {
   const reasonLabel = DISPUTE_REASON_LABELS[dispute.reasonCategory] ?? dispute.reasonCategory;
   const active = isDisputeActive(dispute.status);
   const openedLabel = dateLabel(dispute.openedAt ?? dispute.createdAt);
+  // Which side the viewer is on: the opener's role, else the other one.
+  const viewerRole: 'customer' | 'provider' | null =
+    viewerId && dispute.openedByRole
+      ? String(dispute.openedBy) === viewerId
+        ? dispute.openedByRole
+        : dispute.openedByRole === 'customer'
+          ? 'provider'
+          : 'customer'
+      : null;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-page">
@@ -221,6 +231,14 @@ export default function DisputeThreadScreen() {
               ) : null}
             </View>
           </View>
+          {active && viewerRole && (dispute.jobPrice ?? 0) > 0 ? (
+            <DisputeAgreementCard
+              orderId={orderId}
+              dispute={dispute}
+              viewerRole={viewerRole}
+              jobPrice={dispute.jobPrice ?? 0}
+            />
+          ) : null}
 
           {dispute.resolution ? (
             <View className="mb-4 rounded-2xl border border-[#C6E2CE] bg-tint p-5">

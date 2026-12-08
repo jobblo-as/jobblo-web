@@ -56,6 +56,8 @@ const ORDER_EVENT_TYPES = new Set([
   'payout.paid',
   'payout.failed',
   'payout.canceled',
+  // Connect: a provider's payout account changed (needs "events on connected accounts").
+  'account.updated',
 ]);
 
 const PERMANENT_SAFEPAY_REJECTION_REASONS = new Set([
@@ -75,6 +77,7 @@ const PERMANENT_SAFEPAY_REJECTION_REASONS = new Set([
   'charge_mismatch',
   'duplicate_successful_payment',
   'order_state_conflict',
+  'charge_account_mismatch',
 ]);
 
 function isLegacySubscriptionSession(session) {
@@ -84,6 +87,11 @@ function isLegacySubscriptionSession(session) {
 /** Paid extra contact (services/subscriptions/v2ExtraContacts.js). */
 function isExtraContactSession(session) {
   return session?.metadata?.type === 'extra_contact';
+}
+
+/** A promotion («Sponset») paid with Stripe (services/promotion/promotion.js). */
+function isPromotionSession(session) {
+  return session?.metadata?.type === 'promotion';
 }
 
 /** "Hast" bought for a job (services/urgentPurchase.js). */
@@ -138,6 +146,60 @@ async function logPaymentFailure({ req, error, httpStatus, errorCode, metadata }
 }
 
 /**
+ * An event on a provider's own Stripe account (direct charges, point 2). The provider can
+ * create checkout sessions there themselves, with any metadata, so nothing but SafePay is ever
+ * read from there (a promotion, «Hast» or subscription is only ever paid on the platform), and a
+ * SafePay session must still prove it is the order's own (confirmPaidSession). Returns null for
+ * the events handled the same way as on the platform (refunds, disputes, payouts, account).
+ */
+async function handleConnectedAccountEvent(event, { confirmSafePay, Order }) {
+  const session = event.data?.object;
+  const safePaySession = session?.metadata?.type === 'safepay_payment';
+  switch (event.type) {
+    case 'checkout.session.completed':
+    case 'checkout.session.async_payment_succeeded':
+      if (!safePaySession) return { handled: 'ignored_connected_account_session' };
+      if (session.payment_status !== 'paid') return { handled: 'ignored_unpaid' };
+      return confirmSafePay(session);
+    case 'checkout.session.async_payment_failed':
+    case 'checkout.session.expired':
+      if (!safePaySession) return { handled: 'ignored_connected_account_session' };
+      await Order.updateOne(
+        {
+          checkoutSessionId: session.id,
+          chargeAccountId: event.account,
+          paymentStatus: { $ne: 'paid' },
+        },
+        {
+          $set: {
+            checkoutSessionStatus: event.type === 'checkout.session.expired' ? 'expired' : 'failed',
+          },
+        }
+      );
+      return { handled: 'safepay_direct_session_closed' };
+    case 'charge.dispute.created':
+    case 'charge.dispute.updated':
+    case 'charge.dispute.funds_withdrawn':
+    case 'charge.dispute.funds_reinstated':
+    case 'charge.dispute.closed':
+    case 'charge.refunded':
+    case 'charge.refund.updated':
+    case 'refund.created':
+    case 'refund.updated':
+    case 'refund.failed':
+    case 'account.updated':
+    case 'payout.created':
+    case 'payout.updated':
+    case 'payout.paid':
+    case 'payout.failed':
+    case 'payout.canceled':
+      return null;
+    default:
+      return { handled: 'ignored_connected_account_event' };
+  }
+}
+
+/**
  * Route one verified event. Throwing from here releases the claim and returns 500,
  * which is what asks Stripe to retry — so throw for transient faults, and return
  * normally for anything a retry cannot fix.
@@ -148,8 +210,12 @@ async function handleEvent(event, { io, stripe } = {}) {
   const { confirmPaidSession } = require('../../controllers/SafePayCheckoutController');
   const Order = require('../../models/Order');
   const { recordStripeTransfer, recordStripeBankPayout } = require('./financialHistory');
+  // `eventAccount`: where the event came from (null = the platform). confirmPaidSession refuses
+  // a session that does not come from where the order's money is meant to sit.
   const confirmSafePay = async (session) => {
-    const confirmation = await confirmPaidSession(session, io);
+    const confirmation = await confirmPaidSession(session, io, {
+      eventAccount: event.account || null,
+    });
     if (confirmation.ok) return { handled: 'safepay', result: confirmation };
     if (!PERMANENT_SAFEPAY_REJECTION_REASONS.has(confirmation.reason)) {
       throw new Error('SafePay checkout confirmation returned an unknown result');
@@ -157,6 +223,11 @@ async function handleEvent(event, { io, stripe } = {}) {
     await recordRejectedSafePayPayment({ event, session, reason: confirmation.reason });
     return { handled: 'safepay_manual_review' };
   };
+
+  if (event.account) {
+    const handled = await handleConnectedAccountEvent(event, { confirmSafePay, Order });
+    if (handled) return handled;
+  }
 
   switch (event.type) {
     case 'checkout.session.completed': {
@@ -167,6 +238,9 @@ async function handleEvent(event, { io, stripe } = {}) {
       }
       if (isExtraContactSession(session)) {
         return require('../subscriptions/v2ExtraContacts').confirmExtraContactSession(session);
+      }
+      if (isPromotionSession(session)) {
+        return require('../promotion/promotion').handleStripeSession(session);
       }
       if (isUrgentSession(session)) {
         return require('../urgentPurchase').confirmUrgentSession(session);
@@ -191,6 +265,9 @@ async function handleEvent(event, { io, stripe } = {}) {
       if (isExtraContactSession(session)) {
         return require('../subscriptions/v2ExtraContacts').confirmExtraContactSession(session);
       }
+      if (isPromotionSession(session)) {
+        return require('../promotion/promotion').handleStripeSession(session);
+      }
       if (isUrgentSession(session)) {
         return require('../urgentPurchase').confirmUrgentSession(session);
       }
@@ -210,6 +287,9 @@ async function handleEvent(event, { io, stripe } = {}) {
       }
       if (isExtraContactSession(session)) {
         return require('../subscriptions/v2ExtraContacts').expireExtraContactSession(session);
+      }
+      if (isPromotionSession(session)) {
+        return require('../promotion/promotion').handleStripeSession(session);
       }
       if (isUrgentSession(session)) {
         return require('../urgentPurchase').expireUrgentSession(session);
@@ -232,6 +312,9 @@ async function handleEvent(event, { io, stripe } = {}) {
         return require('../subscriptions/v2ExtraContacts').expireExtraContactSession(
           event.data.object
         );
+      }
+      if (isPromotionSession(event.data.object)) {
+        return require('../promotion/promotion').handleStripeSession(event.data.object);
       }
       if (isUrgentSession(event.data.object)) {
         return require('../urgentPurchase').expireUrgentSession(event.data.object);
@@ -284,6 +367,12 @@ async function handleEvent(event, { io, stripe } = {}) {
     case 'refund.failed':
       await recordStripePaymentLifecycle(event);
       return { handled: 'stripe_payment_incident' };
+
+    case 'account.updated': {
+      const { syncConnectAccountFromStripe } = require('../stripeConnectReadiness');
+      const updated = await syncConnectAccountFromStripe(event.data.object?.id, event.livemode);
+      return { handled: updated ? 'connect_account_synced' : 'connect_account_unknown' };
+    }
 
     case 'transfer.created':
     case 'transfer.updated':
@@ -341,14 +430,19 @@ async function stripeWebhook(req, res) {
   }
 
   let signatureError;
-  for (const config of signers) {
+  let signedByConnect = false;
+  // Each mode's platform endpoint, then its Connect endpoint (events on providers' accounts).
+  const secrets = [
+    ...signers.map((config) => ({ config, secret: config.webhookSecret, connect: false })),
+    ...configs
+      .filter((c) => c.connectWebhookSecret)
+      .map((config) => ({ config, secret: config.connectWebhookSecret, connect: true })),
+  ];
+  for (const { config, secret, connect } of secrets) {
     try {
-      event = Stripe.webhooks.constructEvent(
-        req.body,
-        req.headers['stripe-signature'],
-        config.webhookSecret
-      );
+      event = Stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], secret);
       signedBy = config;
+      signedByConnect = connect;
       break;
     } catch (err) {
       signatureError = err;
@@ -377,6 +471,18 @@ async function stripeWebhook(req, res) {
       metadata: { eventId: event.id, eventType: event.type },
     });
     return res.status(400).send('Webhook event mode mismatch');
+  }
+
+  // The Connect endpoint only ever sends events of a connected account.
+  if (signedByConnect && (typeof event.account !== 'string' || !event.account)) {
+    await logPaymentFailure({
+      req,
+      error: new Error('Connect event without an account'),
+      httpStatus: 400,
+      errorCode: 'STRIPE_WEBHOOK_CONNECT_ACCOUNT_MISSING',
+      metadata: { eventId: event.id, eventType: event.type },
+    });
+    return res.status(400).send('Webhook event account missing');
   }
 
   // The event's own mode, not the toggle, decides which keys handle it.

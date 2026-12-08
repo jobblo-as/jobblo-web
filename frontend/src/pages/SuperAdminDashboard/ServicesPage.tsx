@@ -14,6 +14,9 @@ import {
 import type { ColumnDef } from '../../components/admin/AdminDataTable';
 import { Button } from '../../components/developer/ui/button';
 
+/** Listing statuses an admin may open or close; the rest follow the job's order. */
+const ADMIN_TOGGLE_STATUSES = ['open', 'closed', 'expired', 'cancelled'];
+
 const STATUS_OPTIONS = [
   { label: 'Åpen', value: 'open' },
   { label: 'Lukket', value: 'closed' },
@@ -23,6 +26,9 @@ const STATUS_OPTIONS = [
   { label: 'Avbrutt', value: 'cancelled' },
   { label: 'Utløpt', value: 'expired' },
   { label: 'Utkast', value: 'draft' },
+  { label: 'Venter betaling', value: 'awaiting_payment' },
+  { label: 'Betalt', value: 'paid' },
+  { label: 'Venter godkjenning', value: 'waiting_for_approval' },
 ];
 
 export default function ServicesPage() {
@@ -152,24 +158,31 @@ export default function ServicesPage() {
           >
             Rediger
           </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              setStatusTarget({ service: s, newStatus: s.status === 'open' ? 'closed' : 'open' })
-            }
-            aria-label={`${s.status === 'open' ? 'Lukk' : 'Åpne'} ${s.title}`}
-          >
-            {s.status === 'open' ? 'Lukk' : 'Åpne'}
-          </Button>
-          <Button
-            size="xs"
-            variant="destructive"
-            onClick={() => setDeleteTarget(s)}
-            aria-label={`Slett ${s.title}`}
-          >
-            Slett
-          </Button>
+          {/* Only where an admin may move it: an awarded, paid, running or finished job's
+              status follows its order (the server refuses those too). */}
+          {ADMIN_TOGGLE_STATUSES.includes(s.status) && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                setStatusTarget({ service: s, newStatus: s.status === 'open' ? 'closed' : 'open' })
+              }
+              aria-label={`${s.status === 'open' ? 'Lukk' : 'Åpne'} ${s.title}`}
+            >
+              {s.status === 'open' ? 'Lukk' : 'Åpne'}
+            </Button>
+          )}
+          {/* Not on a job its order holds (the server refuses those with 409). */}
+          {ADMIN_TOGGLE_STATUSES.includes(s.status) && (
+            <Button
+              size="xs"
+              variant="destructive"
+              onClick={() => setDeleteTarget(s)}
+              aria-label={`Slett ${s.title}`}
+            >
+              Slett
+            </Button>
+          )}
         </div>
       ),
     },
