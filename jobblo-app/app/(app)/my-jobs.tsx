@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -28,6 +28,8 @@ import { ScreenHeader } from '../../src/components/ui/ScreenHeader';
 import { SearchInput } from '../../src/components/ui/SearchInput';
 import { Select } from '../../src/components/ui/Select';
 import { customerOrderRoute, type OrderRoute } from '../../src/utils/orderRoute';
+// The label uses the same screen decision as customerOrderRoute (orderStatus.ts).
+import { customerOrderActionLabel } from '../../src/utils/orderStatus';
 import type { ApplicantOverviewOrder } from '../../src/types/Applicants';
 import type { JobStatus, MyJob } from '../../src/types/Jobs';
 import { TC, tc } from '../../src/theme/colors';
@@ -64,19 +66,11 @@ function getErrorMessage(error: unknown): string | null {
 }
 
 /** Every owner-side order lands on the same route as the SafePay helper resolves. */
-function orderRouteFor(order: ApplicantOverviewOrder): OrderRoute {
-  return customerOrderRoute(order._id, order.status, order.paymentStatus);
-}
-
-/**
- * The CTA label is derived from the resolved destination rather than from a second copy
- * of the status buckets, so the button can never promise one screen and open another.
- */
-function orderActionLabel(order: ApplicantOverviewOrder) {
-  const { pathname } = orderRouteFor(order);
-  if (pathname === '/(app)/safepay/approval/[orderId]') return 'Godkjenn arbeid';
-  if (pathname === '/(app)/safepay/success') return 'Se SafePay-ordre';
-  return 'Betal med SafePay';
+function orderRouteFor(order: ApplicantOverviewOrder, serviceId: string): OrderRoute {
+  return customerOrderRoute(order._id, order.status, order.paymentStatus, {
+    paymentMethod: order.paymentMethod,
+    serviceId,
+  });
 }
 
 function formatDate(value: string) {
@@ -220,11 +214,20 @@ function MyJobCard({
           <View className="mt-3 flex-row items-center gap-2 rounded-lg bg-tint p-3">
             <ShieldCheck size={16} color={TC.brandText} />
             <Text className="flex-1 text-[0.8125rem] font-medium text-brand-text">
-              SafePay-ordre er opprettet
+              {/* Was "SafePay-ordre er opprettet" for a direct hire and a cancelled order too. */}
+              {order.status === 'cancelled'
+                ? order.paymentMethod === 'direct'
+                  ? 'Avtalen er avlyst'
+                  : 'SafePay-ordren er kansellert'
+                : order.paymentMethod === 'direct'
+                  ? 'Avtalt uten SafePay'
+                  : order.status === 'disputed'
+                    ? 'SafePay-ordren er i tvist'
+                    : 'SafePay-ordre er opprettet'}
             </Text>
             <Pressable onPress={onOrder} className="rounded-lg bg-brand px-3 py-2">
               <Text className="text-[0.8125rem] font-semibold text-white">
-                {orderActionLabel(order)}
+                {customerOrderActionLabel(order)}
               </Text>
             </Pressable>
           </View>
@@ -516,7 +519,7 @@ export default function MyJobsScreen() {
                         router.push({ pathname: '/(app)/create-job', params: { editId: job._id } })
                       }
                       onOrder={() => {
-                        if (extra?.order) router.push(orderRouteFor(extra.order));
+                        if (extra?.order) router.push(orderRouteFor(extra.order, job._id));
                       }}
                       onDelete={() => {
                         setDeleteError(null);

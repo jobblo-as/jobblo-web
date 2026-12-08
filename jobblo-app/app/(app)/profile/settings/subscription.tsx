@@ -40,6 +40,7 @@ import type {
 } from '../../../../src/services/subscription.service';
 import { TC, tc } from '../../../../src/theme/colors';
 import { SubscriptionSkeleton } from '../../../../src/components/skeletons/ScreenSkeletons';
+import { isPlanSyncing, PLAN_SYNC_TEXT } from '../../../../src/utils/planSync';
 
 /*
  * Mirrors the web SubscriptionView (frontend/src/components/profile/SettingsViews/
@@ -61,10 +62,13 @@ function formatDate(value?: string | null) {
 function statusLabel(s: CurrentSubscription) {
   if (s.status === 'past_due' || s.stripeStatus === 'unpaid') return 'Betaling forfalt';
   if (s.status === 'expired') return 'Utløpt';
-  if (s.status === 'cancelled') return 'Avsluttet';
-  if (s.cancelAtPeriodEnd) return 'Avsluttes ved periodens slutt';
+  // Both spellings end it ('canceled' is the record's own); an unknown status is not "Aktivt".
+  if (s.status === 'cancelled' || s.status === 'canceled') return 'Avsluttet';
+  if (s.cancelAtPeriodEnd || s.status === 'canceling') return 'Avsluttes ved periodens slutt';
   if (s.status === 'inactive') return 'Inaktiv';
-  return 'Aktivt';
+  if (s.status === 'pending') return 'Venter på betaling';
+  if (s.status === 'active') return 'Aktivt';
+  return 'Ukjent status';
 }
 
 function dateLabel(s: CurrentSubscription) {
@@ -74,12 +78,25 @@ function dateLabel(s: CurrentSubscription) {
   return 'Neste betaling';
 }
 
+/**
+ * The management endpoints (services/subscriptions/v2Management.js) answer with a code and an
+ * English developer message; the user sees Norwegian text for the code, or the fallback.
+ */
+const MANAGEMENT_ERRORS: Record<string, string> = {
+  SUBSCRIPTION_NOT_ACTIVE: 'Bare et aktivt abonnement kan sies opp.',
+  SUBSCRIPTION_PLAN_CHANGE_PENDING: 'Avbryt den planlagte planendringen før du sier opp.',
+  SUBSCRIPTION_CANCELING: 'Abonnementet er sagt opp. Fortsett det før du endrer plan.',
+  SUBSCRIPTION_NOT_RESUMABLE: 'Abonnementet kan ikke gjenopptas.',
+  SUBSCRIPTION_CANCELLATION_DATE_MISMATCH: 'Oppsigelsen må sjekkes. Kontakt kundeservice.',
+  BILLING_PORTAL_UNAVAILABLE: 'Betalingsadministrasjonen er ikke tilgjengelig akkurat nå.',
+};
+
 function mutationError(error: unknown, fallback: string) {
-  const response = (error as { response?: { status?: number; data?: { message?: string } } })
+  const response = (error as { response?: { status?: number; data?: { code?: string } } })
     ?.response;
   if (response?.status === 403) return 'Du har ikke tilgang til dette abonnementet.';
   if (response?.status === 404) return 'Abonnementet ble ikke funnet.';
-  return response?.data?.message || fallback;
+  return MANAGEMENT_ERRORS[response?.data?.code ?? ''] ?? fallback;
 }
 
 function historyStatus(status?: PurchaseStatus): { label: string; color: string; bg: string } {
@@ -167,9 +184,20 @@ function SubscriptionScreen() {
     }
   };
 
+  // Right after a plan change the server answers 409 for a few seconds; the query retries.
+  const planSyncing = query.isFetching && isPlanSyncing(query.failureReason);
   if (query.isLoading)
     return (
       <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-page">
+        {planSyncing ? (
+          <Text
+            testID="plan-syncing"
+            accessibilityRole="alert"
+            className="mx-4 mt-3 rounded-xl bg-surface-2 p-3 text-[0.8125rem] font-medium text-muted"
+          >
+            {PLAN_SYNC_TEXT}
+          </Text>
+        ) : null}
         <SubscriptionSkeleton />
       </SafeAreaView>
     );
@@ -246,6 +274,15 @@ function SubscriptionScreen() {
         }
       >
         <ScreenHeader title="Abonnement" subtitle="Plan, kontakter og kjøp" icon={CreditCard} />
+        {planSyncing ? (
+          <Text
+            testID="plan-syncing-loaded"
+            accessibilityRole="alert"
+            className="mb-4 rounded-xl bg-surface-2 p-3 text-[0.8125rem] font-medium text-muted"
+          >
+            {PLAN_SYNC_TEXT}
+          </Text>
+        ) : null}
 
         {/* ── Gjeldende abonnement ── */}
         <View className="mb-2 flex-row items-center gap-1.5 px-1">
@@ -327,7 +364,11 @@ function SubscriptionScreen() {
                   pending={portal.isPending}
                   onPress={openPortal}
                 />
-                {subscription.cancelAtPeriodEnd ? (
+                {/* An ended subscription has nothing to resume or cancel (it could still say
+                    cancelAtPeriodEnd and offered "Fortsett abonnement"). */}
+                {['cancelled', 'canceled', 'expired'].includes(
+                  subscription.status
+                ) ? null : subscription.cancelAtPeriodEnd || subscription.status === 'canceling' ? (
                   <HeroButton
                     label={
                       subscription.pendingPlan ? 'Avbryt planlagt endring' : 'Fortsett abonnement'
@@ -336,22 +377,21 @@ function SubscriptionScreen() {
                     pending={resume.isPending}
                     onPress={doResume}
                   />
-                ) : ['active', 'past_due'].includes(subscription.status) ? (
-                  <>
-                    {subscription.pendingPlan ? (
-                      <HeroButton
-                        label="Avbryt planlagt endring"
-                        pending={cancelPlanChange.isPending}
-                        onPress={() => setConfirm('pending')}
-                      />
-                    ) : null}
-                    <HeroButton
-                      label="Si opp abonnement"
-                      variant="ghost"
-                      pending={cancel.isPending}
-                      onPress={() => setConfirm('cancel')}
-                    />
-                  </>
+                ) : subscription.pendingPlan ? (
+                  <HeroButton
+                    label="Avbryt planlagt endring"
+                    pending={cancelPlanChange.isPending}
+                    onPress={() => setConfirm('pending')}
+                  />
+                ) : subscription.status === 'active' ? (
+                  // The server cancels only an active subscription with no plan change pending
+                  // (v2Management.cancelSubscription); past_due is fixed under «Betalingsmåte».
+                  <HeroButton
+                    label="Si opp abonnement"
+                    variant="ghost"
+                    pending={cancel.isPending}
+                    onPress={() => setConfirm('cancel')}
+                  />
                 ) : null}
               </View>
             </View>

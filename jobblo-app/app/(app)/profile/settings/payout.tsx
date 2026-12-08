@@ -347,6 +347,16 @@ export default function PayoutSettingsScreen() {
           </View>
         ) : null}
 
+        {status.needsDirectAccount ? (
+          <View className="mb-4 rounded-xl border border-[#D1E7D9] bg-[#F2F9F4] dark:border-line dark:bg-tint px-4 py-3">
+            <Text className="text-[0.8125rem] leading-5 text-[#173A24] dark:text-brand-text">
+              SafePay-betalinger går nå direkte til din egen Stripe-konto, og Jobblo trekker bare
+              gebyret. Sett opp den nye utbetalingskontoen for å ta imot betaling på denne måten.
+              Oppdragene dine fortsetter som før i mellomtiden.
+            </Text>
+          </View>
+        ) : null}
+
         {notice ? (
           <View
             accessibilityRole="alert"
@@ -407,7 +417,7 @@ export default function PayoutSettingsScreen() {
               <StateIcon size={20} color={ready ? TC.brandText : tc('#63665F', 'muted')} />
             </View>
             <View className="ml-3.5 flex-1">
-              <Text className="text-[0.75rem] font-semibold uppercase tracking-[0.12em] text-subtle">
+              <Text className="text-[0.8125rem] font-semibold uppercase tracking-[0.12em] text-muted">
                 Stripe Connect
               </Text>
               <Text className="mt-1 text-lg font-semibold text-ink">{copy.title}</Text>
@@ -427,7 +437,7 @@ export default function PayoutSettingsScreen() {
                 )}
                 <Text
                   className={[
-                    'text-[0.75rem] font-semibold',
+                    'text-[0.8125rem] font-semibold',
                     ready ? 'text-[#245536] dark:text-brand-text' : 'text-muted',
                   ].join(' ')}
                 >
@@ -457,7 +467,9 @@ export default function PayoutSettingsScreen() {
                 ? 'Åpner Stripe...'
                 : platformSetupRequired
                   ? 'Venter på plattformadministrator'
-                  : ACTION_LABEL[state]}
+                  : status.needsDirectAccount
+                    ? 'Sett opp ny utbetalingskonto'
+                    : ACTION_LABEL[state]}
             </Text>
           </Pressable>
 
@@ -482,10 +494,10 @@ export default function PayoutSettingsScreen() {
           <View className="mb-2 flex-row items-start justify-between gap-3">
             <View>
               <Text className="text-[0.9375rem] font-semibold text-ink">Kontoinformasjon</Text>
-              <Text className="mt-1 text-[0.75rem] text-subtle">Status hentet fra Stripe</Text>
+              <Text className="mt-1 text-[0.8125rem] text-muted">Status hentet fra Stripe</Text>
             </View>
             {dateLabel(status.lastRefreshed) ? (
-              <Text className="text-[0.75rem] text-subtle">
+              <Text className="text-[0.8125rem] text-muted">
                 Oppdatert {dateLabel(status.lastRefreshed)}
               </Text>
             ) : null}
@@ -512,7 +524,7 @@ export default function PayoutSettingsScreen() {
             <View className="min-h-12 flex-row items-center justify-between gap-4 border-t border-line-soft py-3">
               <Text className="text-[0.8125rem] text-muted">Stripe-konto</Text>
               <View className="flex-row items-center gap-1">
-                <Text className="font-mono text-[0.75rem] text-[#30332F] dark:text-ink">
+                <Text className="font-mono text-[0.8125rem] text-[#30332F] dark:text-ink">
                   {status.accountId.slice(0, 9)}…{status.accountId.slice(-4)}
                 </Text>
                 <Pressable
@@ -558,17 +570,19 @@ export default function PayoutSettingsScreen() {
           {PROCESS_STEPS.map((step, index) => (
             <View key={step.title} className="mt-4 flex-row gap-3">
               <View className="h-7 w-7 items-center justify-center rounded-full bg-surface-2">
-                <Text className="text-[0.75rem] font-bold text-brand-text">{index + 1}</Text>
+                <Text className="text-[0.8125rem] font-bold text-brand-text">{index + 1}</Text>
               </View>
               <View className="flex-1">
                 <Text className="text-[0.8125rem] font-semibold text-[#30332F] dark:text-ink">
                   {step.title}
                 </Text>
-                <Text className="mt-1 text-[0.75rem] leading-5 text-muted">{step.description}</Text>
+                <Text className="mt-1 text-[0.8125rem] leading-5 text-muted">
+                  {step.description}
+                </Text>
               </View>
             </View>
           ))}
-          <Text className="mt-5 border-t border-line-soft pt-4 text-[0.75rem] leading-5 text-muted">
+          <Text className="mt-5 border-t border-line-soft pt-4 text-[0.8125rem] leading-5 text-muted">
             En overføring til Stripe Connect betyr ikke at beløpet allerede er utbetalt til
             bankkontoen. Bankutbetaling følger Stripes utbetalingsplan.
           </Text>

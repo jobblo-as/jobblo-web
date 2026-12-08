@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Pressable,
@@ -101,11 +102,11 @@ export default function AddressesSettingsScreen() {
   const [original, setOriginal] = useState<Draft | null>(null);
 
   const mapRef = useRef<MapView | null>(null);
-  const watcherRef = useRef<Location.LocationSubscription | null>(null);
   const locatingRef = useRef(false);
+  /** Granted, by the check below or by "Bruk posisjonen": the return-to-app check stops. */
+  const grantedRef = useRef(false);
 
   const [permission, setPermission] = useState<PermissionState>({ status: 'idle' });
-  const [currentDeviceLocation, setCurrentDeviceLocation] = useState<LatLng | null>(null);
   const [selectedCoordinate, setSelectedCoordinate] = useState<LatLng | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [isGeocoding, setIsGeocoding] = useState(false);
@@ -139,18 +140,22 @@ export default function AddressesSettingsScreen() {
   }, [profile, draft]);
 
   useEffect(() => {
-    void (async () => {
+    // Read on open, and again when the app comes back (from the system settings): it was
+    // read only on open, so permission given in Settings did nothing until a re-visit.
+    const check = async () => {
+      // Also while "Bruk posisjonen" asks: closing the system prompt makes the app active.
+      if (grantedRef.current || locatingRef.current) return;
       setPermission({ status: 'checking' });
       try {
         const existing = await Location.getForegroundPermissionsAsync();
         if (existing.granted) {
+          grantedRef.current = true;
           setPermission({ status: 'granted' });
           try {
             const now = await Location.getCurrentPositionAsync({
               accuracy: Location.Accuracy.Balanced,
             });
             const coord = { latitude: now.coords.latitude, longitude: now.coords.longitude };
-            setCurrentDeviceLocation(coord);
             // Only when no pin is set yet: the saved address (or a tap) wins over the GPS spot.
             if (!pinSet.current) {
               setSelectedCoordinate(coord);
@@ -158,24 +163,6 @@ export default function AddressesSettingsScreen() {
             }
           } catch {
             // GPS unavailable — fall through, user can still tap the map
-          }
-          try {
-            watcherRef.current?.remove();
-            watcherRef.current = await Location.watchPositionAsync(
-              {
-                accuracy: Location.Accuracy.Balanced,
-                distanceInterval: 10,
-                timeInterval: 5000,
-              },
-              (loc) => {
-                setCurrentDeviceLocation({
-                  latitude: loc.coords.latitude,
-                  longitude: loc.coords.longitude,
-                });
-              }
-            );
-          } catch {
-            // watcher is best-effort; showsUserLocation may still work
           }
         } else if (existing.canAskAgain === false && existing.status !== 'granted') {
           setPermission({ status: 'denied' });
@@ -185,12 +172,13 @@ export default function AddressesSettingsScreen() {
       } catch {
         setPermission({ status: 'unsupported' });
       }
-    })();
-
-    return () => {
-      watcherRef.current?.remove();
-      watcherRef.current = null;
     };
+    void check();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+
+    return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -297,13 +285,13 @@ export default function AddressesSettingsScreen() {
           setPermission({ status: 'denied' });
           return;
         }
+        grantedRef.current = true;
         setPermission({ status: 'granted' });
       }
       const pos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       });
       const coord = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
-      setCurrentDeviceLocation(coord);
       setSelectedCoordinate(coord);
       animateTo(coord);
       await applyReverseGeocodeResult(coord);

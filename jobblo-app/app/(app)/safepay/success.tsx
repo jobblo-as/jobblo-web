@@ -22,8 +22,9 @@ import { isValidOrderId, isValidSessionId } from '../../../src/utils/safepayChec
 import { reconcileSafePayPayment } from '../../../src/services/safepay.service';
 import type { SafePayParty } from '../../../src/types/SafePay';
 import { TC, tc } from '../../../src/theme/colors';
+import { nok } from '../../../src/utils/money';
+import { isPaidOrder } from '../../../src/utils/orderStatus';
 
-const PAID_ORDER_STATUSES = ['paid', 'in_progress', 'ready_for_review', 'completed'];
 type PaymentState = 'verifying' | 'paid' | 'pending' | 'unverified';
 
 function getId(value: unknown) {
@@ -330,12 +331,25 @@ export default function SafePaySuccessScreen() {
   const paymentState: PaymentState = useMemo(() => {
     if (statusQuery.isLoading || orderQuery.isLoading) return 'verifying';
     const paidBySession = statusQuery.data?.payment_status === 'paid';
+    // A cancelled order may still say paymentStatus 'paid' while its refund runs: not paid.
     const paidByOrder =
-      order?.paymentStatus === 'paid' || PAID_ORDER_STATUSES.includes(order?.status ?? '');
+      order?.status !== 'cancelled' &&
+      (order?.paymentStatus === 'paid' || isPaidOrder(order?.status));
     if (paidBySession || paidByOrder) return 'paid';
     if (statusQuery.data?.payment_status || order) return 'pending';
     return 'unverified';
   }, [statusQuery.isLoading, orderQuery.isLoading, statusQuery.data, order]);
+
+  // Cancelled or declined: the checkout screen shows why and the refund (this one used to
+  // celebrate a refunded order as paid, or ask "Har du nettopp betalt?").
+  useEffect(() => {
+    if (order?._id && ['cancelled', 'declined'].includes(order.status)) {
+      router.replace({
+        pathname: '/(app)/safepay/checkout/[orderId]',
+        params: { orderId: order._id },
+      });
+    }
+  }, [order?._id, order?.status, router]);
 
   // One success haptic when the payment is confirmed, not on every re-render or refetch.
   const celebrated = useRef(false);
@@ -491,8 +505,12 @@ export default function SafePaySuccessScreen() {
       : goOverview();
 
   const otherParty = isProvider ? order.customerId : order.providerId;
-  const total = calculation?.total ?? order.agreedPrice;
-  const headlineAmount = isProvider ? (calculation?.providerNet ?? order.agreedPrice) : total;
+  const total = calculation?.total != null ? nok(calculation, 'total') : nok(order, 'agreedPrice');
+  const headlineAmount = isProvider
+    ? calculation?.providerNet != null
+      ? nok(calculation, 'providerNet')
+      : nok(order, 'agreedPrice')
+    : total;
   const otherName = fullName(otherParty);
   const step = order.status === 'completed' ? 4 : order.status === 'ready_for_review' ? 3 : 2;
   const steps = isProvider
@@ -507,7 +525,7 @@ export default function SafePaySuccessScreen() {
         },
         {
           title: 'Kunden godkjenner',
-          text: `Du får utbetalt ${kr(calculation?.providerNet)} så snart jobben er godkjent.`,
+          text: `Du får utbetalt ${kr(nok(calculation, 'providerNet'))} så snart jobben er godkjent.`,
         },
       ]
     : [
@@ -579,15 +597,21 @@ export default function SafePaySuccessScreen() {
           <View className="mt-3">
             <ReceiptRow
               label="Oppdragsbeløp"
-              value={kr(calculation?.basePrice ?? order.agreedPrice)}
+              value={kr(
+                calculation?.basePrice != null
+                  ? nok(calculation, 'basePrice')
+                  : nok(order, 'agreedPrice')
+              )}
             />
             {/* The customer paid the price only (the fee comes out of the payout); an order
                 charged under the old rule still lists the fee it paid on top. */}
-            {calculation && (isProvider || (total ?? 0) > calculation.basePrice) ? (
+            {calculation && (isProvider || (total ?? 0) > nok(calculation, 'basePrice')) ? (
               <ReceiptRow
-                label={isProvider ? 'SafePay-gebyr (3 %)' : 'SafePay-gebyr'}
+                label="SafePay-gebyr (inkl. mva)"
                 value={
-                  isProvider ? `−${kr(calculation.fee)}` : kr((total ?? 0) - calculation.basePrice)
+                  isProvider
+                    ? `−${kr(nok(calculation, 'fee'))}`
+                    : kr((total ?? 0) - nok(calculation, 'basePrice'))
                 }
               />
             ) : null}

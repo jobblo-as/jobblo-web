@@ -1,6 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import {
+  AppState,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Banknote,
@@ -101,8 +110,8 @@ export default function NotificationsSettingsScreen() {
   const expoGo = permission === 'unavailable';
   const pushOn = permission === 'granted' && registered;
 
-  const refresh = async () => {
-    setLoading(true);
+  const refresh = async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
       setPermission(await getPushPermission());
       setRegistered(Boolean(await getRegisteredPushToken()));
@@ -115,6 +124,12 @@ export default function NotificationsSettingsScreen() {
   };
   useEffect(() => {
     void refresh();
+    // Back from the system settings ("Åpne innstillinger"): the permission was only read when
+    // the screen opened, so a switch turned on there still showed as off here.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refresh(true);
+    });
+    return () => sub.remove();
   }, []);
 
   const openSettings = () => void Linking.openSettings().catch(() => undefined);

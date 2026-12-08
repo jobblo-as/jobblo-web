@@ -27,6 +27,7 @@ import { Card, SectionLabel } from '../../../../src/components/ui/Card';
 import { Chip } from '../../../../src/components/ui/Chip';
 import { ListRow } from '../../../../src/components/ui/ListRow';
 import type { SafePayHistoryTransaction } from '../../../../src/services/safepayHistory.service';
+import { nok } from '../../../../src/utils/money';
 import { TC, tc } from '../../../../src/theme/colors';
 import { SafePayHistorySkeleton } from '../../../../src/components/skeletons/ScreenSkeletons';
 
@@ -97,7 +98,13 @@ function status(value: string) {
       color: tc('#63665F', 'muted'),
       icon: <XCircle size={14} color={tc('#63665F', 'muted')} />,
     };
-  if (value === 'pending' || value === 'released_internal' || value === 'disputed')
+  if (value === 'disputed')
+    return {
+      label: 'Tvist – utbetaling stoppet',
+      color: '#B7791F',
+      icon: <Clock3 size={14} color="#B7791F" />,
+    };
+  if (value === 'pending' || value === 'released_internal')
     return { label: 'Venter', color: '#B7791F', icon: <Clock3 size={14} color="#B7791F" /> };
   if (value === 'awaiting_payout')
     return {
@@ -141,8 +148,9 @@ function status(value: string) {
       color: tc('#63665F', 'muted'),
       icon: <XCircle size={14} color={tc('#63665F', 'muted')} />,
     };
+  // Never the raw value (it showed e.g. "in_progress").
   return {
-    label: value || 'Ukjent status',
+    label: 'Ukjent status',
     color: tc('#63665F', 'muted'),
     icon: <Clock3 size={14} color={tc('#63665F', 'muted')} />,
   };
@@ -178,10 +186,17 @@ function Transaction({ transaction }: { transaction: SafePayHistoryTransaction }
                       : transaction.providerConnectStatus &&
                           transaction.providerConnectStatus !== 'ready'
                         ? 'awaiting_payout'
-                        : transaction.payoutStatus ||
-                            ['completed', 'refunded'].includes(transaction.status)
-                          ? 'transfer_processing'
-                          : 'approval'
+                        : // A dispute stops the payout; a cancelled or refunded job has none.
+                          // Both fell through to "Venter på godkjenning" / processing before.
+                          transaction.status === 'disputed'
+                          ? 'disputed'
+                          : transaction.status === 'cancelled'
+                            ? 'cancelled'
+                            : transaction.status === 'refunded'
+                              ? 'refunded'
+                              : transaction.payoutStatus || transaction.status === 'completed'
+                                ? 'transfer_processing'
+                                : 'approval'
     : null;
   const state = status(
     providerStage ||
@@ -196,7 +211,7 @@ function Transaction({ transaction }: { transaction: SafePayHistoryTransaction }
   );
   const originalAmount = Number.isSafeInteger(transaction.originalPaymentAmountMinor)
     ? (transaction.originalPaymentAmountMinor || 0) / 100
-    : transaction.amounts.totalCustomer;
+    : nok(transaction.amounts, 'totalCustomer');
   const confirmedRefund =
     transaction.refundStatus === 'succeeded'
       ? Math.min(originalAmount, (transaction.refundedAmountMinor || 0) / 100)
@@ -212,8 +227,8 @@ function Transaction({ transaction }: { transaction: SafePayHistoryTransaction }
             'reversed',
           ].includes(providerStage || '')
         ? 0
-        : (transaction.payoutAmountMinor ?? Math.round(transaction.amounts.netProvider * 100)) /
-          100;
+        : (transaction.payoutAmountMinor ??
+            Math.round(nok(transaction.amounts, 'netProvider') * 100)) / 100;
   const amount = transaction.isProvider
     ? providerAmount
     : Math.max(0, originalAmount - confirmedRefund);
@@ -322,15 +337,20 @@ function Transaction({ transaction }: { transaction: SafePayHistoryTransaction }
             />
           ) : null}
           <DetailHeading>Betaling</DetailHeading>
-          <Detail label="Avtalt pris" value={money(transaction.amounts.agreedPrice)} />
-          {/* The provider pays the 3 % out of the payout. The customer only sees a fee row
-              when they paid one on top (orders from before the fee moved to the payout). */}
+          <Detail label="Avtalt pris" value={money(nok(transaction.amounts, 'agreedPrice'))} />
+          {/* The customer pays the 3 % on top. The provider sees a fee row only for orders
+              charged before 2026-11-24, when it came out of the payout. */}
           {incoming ? (
-            <Detail label="SafePay-avgift (3 %)" value={`−${money(transaction.amounts.fee)}`} />
-          ) : originalAmount > transaction.amounts.agreedPrice ? (
+            nok(transaction.amounts, 'netProvider') < nok(transaction.amounts, 'agreedPrice') ? (
+              <Detail
+                label="SafePay-avgift (3 %)"
+                value={`−${money(nok(transaction.amounts, 'agreedPrice') - nok(transaction.amounts, 'netProvider'))}`}
+              />
+            ) : null
+          ) : originalAmount > nok(transaction.amounts, 'agreedPrice') ? (
             <Detail
               label="SafePay-avgift (3 %)"
-              value={money(originalAmount - transaction.amounts.agreedPrice)}
+              value={money(originalAmount - nok(transaction.amounts, 'agreedPrice'))}
             />
           ) : null}
           {!incoming ? (
@@ -484,8 +504,8 @@ function Transaction({ transaction }: { transaction: SafePayHistoryTransaction }
               />
             </>
           ) : null}
-          {transaction.amounts.tax ? (
-            <Detail label="MVA" value={money(transaction.amounts.tax)} />
+          {nok(transaction.amounts, 'tax') ? (
+            <Detail label="MVA" value={money(nok(transaction.amounts, 'tax'))} />
           ) : null}
 
           <View className="mt-3 flex-row items-center justify-between border-t border-line pt-3">

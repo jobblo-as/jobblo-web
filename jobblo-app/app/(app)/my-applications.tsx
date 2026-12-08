@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { PayoutReminder } from '../../src/components/domain/PayoutReminder';
 import { ScrollView, RefreshControl, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ClipboardList, Plus, Search, Users } from 'lucide-react-native';
@@ -199,6 +200,8 @@ export default function MyApplicationsScreen() {
         <View className="mb-4">
           <GlassBackButton label="Profil" onPress={() => router.back()} />
         </View>
+
+        <PayoutReminder />
         <View className="mb-5">
           <Text className="text-[0.8125rem] font-semibold uppercase tracking-[0.16em] text-muted">
             Oversikt

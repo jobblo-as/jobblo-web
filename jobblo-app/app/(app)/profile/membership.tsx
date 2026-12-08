@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Alert,
@@ -8,7 +8,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import {
@@ -32,6 +31,7 @@ import { ErrorState } from '../../../src/components/ui/ErrorState';
 import { TC, tc } from '../../../src/theme/colors';
 import { GlassBackButton } from '../../../src/components/ui/GlassButton';
 import { MembershipSkeleton } from '../../../src/components/skeletons/ScreenSkeletons';
+import { isPlanSyncing, PLAN_SYNC_TEXT } from '../../../src/utils/planSync';
 
 type PlanType = 'private' | 'business';
 const canPurchaseMembershipInApp = Platform.OS !== 'android';
@@ -110,6 +110,8 @@ function MembershipScreen() {
   const defaultType: PlanType = allowedPlanType;
   const [userType, setUserType] = useState<PlanType | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // «The subscription starts at once» (angrerett): the purchase button waits for it.
+  const [startConsent, setStartConsent] = useState(false);
   const activeType = userType ?? defaultType;
   const typePlans = useMemo(
     () => (plansQuery.data ?? []).filter((plan) => plan.type === activeType),
@@ -152,7 +154,11 @@ function MembershipScreen() {
   const isAllowedForAccount = selectedPlan?.type === allowedPlanType;
   const isFree = !!selectedPlan && selectedPlan.price <= 0;
   const isCurrent = !!selectedPlan && selectedPlan._id === currentPlanId;
-  const alreadyPaid = hasPaidSubscription(subscription?.hasPlan ? subscription : null);
+  // A plan change the webhook has not recorded yet: no second checkout meanwhile.
+  const planSyncing =
+    subscriptionQuery.isFetching && isPlanSyncing(subscriptionQuery.failureReason);
+  const alreadyPaid =
+    planSyncing || hasPaidSubscription(subscription?.hasPlan ? subscription : null);
   const canCheckout =
     !!selectedPlan && isAllowedForAccount && !isFree && !isCurrent && !alreadyPaid;
 
@@ -195,6 +201,10 @@ function MembershipScreen() {
       // subscription and its purchase history rather than guessing the outcome.
       void refetchSubscriptionRef.current();
       void queryClient.invalidateQueries({ queryKey: queryKeys.subscription.history });
+      // The plan's contacts and the profile's plan change with it (they stayed stale).
+      void queryClient.invalidateQueries({ queryKey: queryKeys.subscription.contacts });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.auth.profile });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.subscription.entitlementsRoot });
     });
     return () => sub.remove();
   }, [queryClient]);
@@ -205,8 +215,9 @@ function MembershipScreen() {
     // hides the button in these states, but the invariant should not depend on
     // the button being the only possible trigger.
     if (!selectedPlan || !isAllowedForAccount || isFree || isCurrent || alreadyPaid) return;
+    if (!startConsent) return;
     checkoutMutation.mutate(
-      { planId: selectedPlan._id },
+      { planId: selectedPlan._id, immediateStartConsent: true },
       {
         onSuccess: async (response) => {
           if (typeof response.url !== 'string' || !response.url.trim()) {
@@ -304,13 +315,24 @@ function MembershipScreen() {
   if (plansQuery.isLoading || subscriptionQuery.isLoading) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-page">
+        {planSyncing ? (
+          <Text
+            testID="plan-syncing"
+            accessibilityRole="alert"
+            className="mx-4 mt-3 rounded-xl bg-surface-2 p-3 text-[0.8125rem] font-medium text-muted"
+          >
+            {PLAN_SYNC_TEXT}
+          </Text>
+        ) : null}
         <MembershipSkeleton />
       </SafeAreaView>
     );
   }
 
-  if (plansQuery.isError) {
-    const info = getErrorInfo(plansQuery.error);
+  // The subscription too: unread, `alreadyPaid` was false and a second purchase was offered
+  // (the screen is meant to fail closed; only the server's 409 stood in the way).
+  if (plansQuery.isError || subscriptionQuery.isError) {
+    const info = getErrorInfo(plansQuery.error ?? subscriptionQuery.error);
     return (
       <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-page">
         <ErrorState
@@ -321,7 +343,10 @@ function MembershipScreen() {
               : info.message || 'Planene kunne ikke hentes akkurat nå.'
           }
           actionLabel="Prøv igjen"
-          onAction={() => void plansQuery.refetch()}
+          onAction={() => {
+            void plansQuery.refetch();
+            void subscriptionQuery.refetch();
+          }}
         />
       </SafeAreaView>
     );
@@ -338,6 +363,15 @@ function MembershipScreen() {
         <View className="mb-5">
           <GlassBackButton label="Innstillinger" onPress={() => router.back()} />
         </View>
+        {planSyncing ? (
+          <Text
+            testID="plan-syncing-loaded"
+            accessibilityRole="alert"
+            className="mb-4 rounded-xl bg-surface-2 p-3 text-[0.8125rem] font-medium text-muted"
+          >
+            {PLAN_SYNC_TEXT}
+          </Text>
+        ) : null}
 
         <View className="mb-5 flex-row items-center">
           <View className="h-11 w-11 items-center justify-center rounded-xl bg-tint">
@@ -419,6 +453,10 @@ function MembershipScreen() {
           </View>
         ) : (
           <View className="mt-5 gap-3">
+            {/* Client decision 2026-12-07: the prices are launch prices and may change. */}
+            <Text className="text-[0.8125rem] font-semibold uppercase tracking-[1.5px] text-brand-text">
+              Lanseringspriser
+            </Text>
             {typePlans.map((plan) => {
               const selected = plan._id === selectedId;
               const isPlanCurrent = plan._id === currentPlanId;
@@ -451,7 +489,7 @@ function MembershipScreen() {
                           {plan.price > 0 ? money(plan.price) : 'Gratis'}
                         </Text>
                         <Text className="ml-1 text-[0.8125rem] text-muted">
-                          {plan.price > 0 ? 'per måned' : 'alltid'}
+                          {plan.price > 0 ? 'per måned, inkl. mva' : 'alltid'}
                         </Text>
                       </View>
                     </View>
@@ -565,31 +603,65 @@ function MembershipScreen() {
                 </Pressable>
               </View>
             ) : canCheckout && canPurchaseMembershipInApp ? (
-              <Pressable
-                onPress={handleCheckout}
-                disabled={checkoutPending}
-                className={[
-                  'mt-4 flex-row items-center justify-center rounded-2xl px-5 py-3.5 shadow-sm',
-                  checkoutPending ? 'opacity-70' : '',
-                ].join(' ')}
-                style={{ backgroundColor: TC.brand }}
-              >
-                {checkoutPending ? (
-                  <>
-                    <Loader2 size={17} color="#FFFFFF" />
-                    <Text className="ml-2 text-[0.9375rem] font-semibold text-white">
-                      Åpner betaling...
+              <>
+                {/* Client decision 2026-12-07: the buyer agrees that the subscription starts at
+                  once (angrerett). Wording to be reviewed by the lawyer. */}
+                <Pressable
+                  onPress={() => setStartConsent((v) => !v)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: startConsent }}
+                  className="mt-4 flex-row items-start gap-3 rounded-2xl border border-line bg-surface-2 p-4"
+                >
+                  <View
+                    className={[
+                      'mt-0.5 h-5 w-5 items-center justify-center rounded-md border',
+                      startConsent ? 'border-brand bg-brand' : 'border-line bg-surface',
+                    ].join(' ')}
+                  >
+                    {startConsent ? <Check size={14} color="#FFFFFF" /> : null}
+                  </View>
+                  <Text className="flex-1 text-[0.8125rem] leading-5 text-ink">
+                    Jeg ber om at abonnementet starter med en gang, og er kjent med at angreretten
+                    bortfaller når tjenesten er levert. Abonnementet kan sies opp når som helst og
+                    varer ut betalt periode, uten refusjon for gjenstående tid.{' '}
+                    <Text
+                      className="font-semibold text-brand-text underline"
+                      onPress={() =>
+                        void Linking.openURL(
+                          `${(process.env.EXPO_PUBLIC_WEB_URL || 'https://jobblo.no').replace(/\/$/, '')}/sale-subscription-terms`
+                        ).catch(() => undefined)
+                      }
+                    >
+                      Salgs- og abonnementsvilkår
                     </Text>
-                  </>
-                ) : (
-                  <>
-                    <ExternalLink size={17} color="#FFFFFF" />
-                    <Text className="ml-2 text-[0.9375rem] font-semibold text-white">
-                      Start abonnement
-                    </Text>
-                  </>
-                )}
-              </Pressable>
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleCheckout}
+                  disabled={checkoutPending || !startConsent}
+                  className={[
+                    'mt-4 flex-row items-center justify-center rounded-2xl px-5 py-3.5 shadow-sm',
+                    checkoutPending || !startConsent ? 'opacity-70' : '',
+                  ].join(' ')}
+                  style={{ backgroundColor: TC.brand }}
+                >
+                  {checkoutPending ? (
+                    <>
+                      <Loader2 size={17} color="#FFFFFF" />
+                      <Text className="ml-2 text-[0.9375rem] font-semibold text-white">
+                        Åpner betaling...
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <ExternalLink size={17} color="#FFFFFF" />
+                      <Text className="ml-2 text-[0.9375rem] font-semibold text-white">
+                        Start abonnement
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </>
             ) : (
               <View className="mt-4 rounded-2xl bg-surface-2 px-4 py-3.5">
                 <Text className="text-center text-[0.875rem] leading-5 text-muted">

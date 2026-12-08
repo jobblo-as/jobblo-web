@@ -4,7 +4,6 @@ import { fullAddress } from '../../../../src/utils/address';
 import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  Archive,
   ArrowLeft,
   Camera,
   Check,
@@ -14,7 +13,6 @@ import {
   ImagePlus,
   MessageCircle,
   Play,
-  ShieldCheck,
   Star,
   Upload,
   X,
@@ -22,6 +20,9 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { cancelDirectOrder } from '../../../../src/services/applicants.service';
+import { queryKeys } from '../../../../src/queryKeys';
 import {
   useProviderOrder,
   useCreateProviderReviewMutation,
@@ -38,9 +39,11 @@ import { Button } from '../../../../src/components/ui/Button';
 import { orderStatusLabel } from '../../../../src/constants/orderStatus';
 import type { ProviderOrderHistoryItem } from '../../../../src/types/ProviderOrder';
 import { TC, tc } from '../../../../src/theme/colors';
+import { nok } from '../../../../src/utils/money';
 import { ProviderOrderSkeleton } from '../../../../src/components/skeletons/ScreenSkeletons';
 import { isPdfUrl, openDocument } from '../../../../src/utils/evidenceFile';
 import { ImageViewer } from '../../../../src/components/ui/ImageViewer';
+import { useConnectStatus } from '../../../../src/hooks/usePayout';
 
 const STATUS: Record<string, { label: string; tone: string; note: string }> = {
   awaiting_payment: {
@@ -73,16 +76,36 @@ const STATUS: Record<string, { label: string; tone: string; note: string }> = {
     tone: 'bg-brand-deep text-white',
     note: 'Utbetalingen står på vent til tvisten er avklart.',
   },
-  refunded: {
-    label: 'Refundert',
-    tone: 'border border-line bg-surface text-muted',
-    note: 'Beløpet er tilbakeført til oppdragsgiver.',
-  },
   cancelled: {
     label: 'Kansellert',
     tone: 'border border-line bg-surface text-muted',
     note: 'Oppdraget er avlyst.',
   },
+};
+
+/** A hire without SafePay ("Velg uten SafePay"): the parties pay each other, outside Jobblo. */
+const DIRECT_STATUS: Record<string, { label: string; tone: string; note: string }> = {
+  accepted: {
+    label: 'Avtalt uten SafePay',
+    tone: 'bg-tint text-brand-text',
+    note: 'Dere betaler direkte, utenfor Jobblo. Oppdragsgiver markerer oppdraget som betalt og ferdig når det er gjort.',
+  },
+  completed: {
+    label: 'Fullført',
+    tone: 'bg-tint text-brand-text',
+    note: 'Oppdragsgiver har markert oppdraget som betalt og ferdig.',
+  },
+  cancelled: {
+    label: 'Avlyst',
+    tone: 'border border-line bg-surface text-muted',
+    note: 'Avtalen er avlyst.',
+  },
+};
+
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  paid: 'Betalt',
+  refunded: 'Refundert',
+  partially_refunded: 'Delvis refundert',
 };
 
 const HISTORY_LABELS: Record<string, string> = {
@@ -98,6 +121,19 @@ const HISTORY_LABELS: Record<string, string> = {
   payout_approved: 'Utbetaling godkjent',
   provider_connect_timeout_refund_started: 'Kansellert — ikke startet innen fristen',
   provider_connect_timeout_refunded: 'Kunden fikk full refusjon',
+  started: 'Jobb startet',
+  evidence_added: 'Bevis lastet opp',
+  auto_released: 'Godkjent automatisk (oppdragsgiver svarte ikke innen fristen)',
+  safepay_dispute_opened: 'Tvist åpnet',
+  dispute_reopened: 'Tvist gjenåpnet',
+  dispute_resolved: 'Tvist avgjort',
+  admin_cancelled: 'Kansellert av Jobblo',
+  auto_cancelled: 'Kansellert automatisk',
+  canceled: 'Kansellert',
+  direct_completed: 'Markert som betalt og ferdig',
+  direct_cancelled: 'Avtalen er avlyst',
+  order_updated: 'Oppdrag oppdatert',
+  stripe_chargeback_lost: 'Bankreklamasjon tapt',
 };
 
 type EvidenceType = 'before' | 'after';
@@ -110,6 +146,15 @@ interface UploadAsset {
 const MAX_EVIDENCE_FILES = 10;
 const MAX_EVIDENCE_SIZE = 10 * 1024 * 1024;
 const ALLOWED_EVIDENCE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+/** providerConnectTimeout states during which the backend refuses to start the job. */
+const REFUND_BLOCKING_TIMEOUT_STATUSES = [
+  'processing',
+  'pending',
+  'reconciliation_required',
+  'failed',
+  'manual_review',
+];
 
 function errorMessage(error: unknown, fallback: string) {
   if (typeof error === 'object' && error !== null && 'response' in error) {
@@ -250,6 +295,9 @@ export default function ProviderOrderScreen() {
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewComment, setReviewComment] = useState('');
   const [connectRequired, setConnectRequired] = useState(false);
+  // Shared with the payout screen (refetched on focus). Only a known "not ready" shows the
+  // set-up box; while it loads or fails nothing is assumed and the server still guards the start.
+  const { data: connectStatus } = useConnectStatus();
   const { data, isLoading, isError, error, refetch } = useProviderOrder(orderId ?? '');
   const startMutation = useStartProviderJobMutation(orderId ?? '');
   const checklistMutation = useProviderChecklistMutation(orderId ?? '');
@@ -258,6 +306,31 @@ export default function ProviderOrderScreen() {
   const readyMutation = useMarkReadyForReviewMutation(orderId ?? '');
   const { data: reviews = [] } = useProviderOrderReviews(orderId ?? '');
   const reviewMutation = useCreateProviderReviewMutation(orderId ?? '');
+  const queryClient = useQueryClient();
+  // The provider may call off a hire without SafePay too (the backend lets either party).
+  const cancelDirectMutation = useMutation({
+    mutationFn: () => cancelDirectOrder(orderId ?? ''),
+    onSuccess: () => {
+      for (const queryKey of [
+        queryKeys.providerOrders.detail(orderId ?? ''),
+        ['applications'],
+        ['applicants'],
+        queryKeys.jobs.mine,
+        queryKeys.jobs.listRoot,
+        queryKeys.jobs.infiniteRoot,
+        ['jobs', 'detail'],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      Alert.alert('Avtalen er avlyst');
+    },
+    onError: (e) => Alert.alert('Kunne ikke avlyse avtalen', errorMessage(e, 'Prøv igjen.')),
+  });
+  const confirmCancelDirect = () =>
+    Alert.alert('Avlys avtalen?', 'Oppdragsgiver får beskjed, og oppdraget åpnes igjen.', [
+      { text: 'Avbryt', style: 'cancel' },
+      { text: 'Avlys', style: 'destructive', onPress: () => cancelDirectMutation.mutate() },
+    ]);
 
   const start = () =>
     startMutation.mutate(undefined, {
@@ -420,16 +493,30 @@ export default function ProviderOrderScreen() {
 
   const { order, calculation, isProvider, activeDispute } = data;
   const status = order.status;
-  const config = STATUS[status] ?? {
+  const isDirect = order.paymentMethod === 'direct';
+  const config = (isDirect ? DIRECT_STATUS[status] : STATUS[status]) ?? {
     label: orderStatusLabel(status),
     tone: 'bg-surface-2 text-muted',
     note: '',
   };
-  const canStart =
-    isProvider && status === 'paid' && order.paymentStatus === 'paid' && !activeDispute;
+  // The backend (providerWorkController.startJob) also refuses while a start-deadline refund
+  // or its manual review runs, and without a ready payout account; the button used to show
+  // in both cases and end in a 409/403.
+  const refundRunning = REFUND_BLOCKING_TIMEOUT_STATUSES.includes(
+    order.providerConnectTimeout?.status ?? ''
+  );
+  const startable =
+    isProvider &&
+    status === 'paid' &&
+    order.paymentStatus === 'paid' &&
+    !activeDispute &&
+    !refundRunning;
   const canUpload = isProvider && (status === 'paid' || status === 'in_progress');
+  const payoutMissing = connectRequired || (startable && connectStatus?.payoutReady === false);
+  const canStart = startable && !payoutMissing;
   const canReady = isProvider && status === 'in_progress' && !activeDispute;
-  const canDispute = isProvider && !activeDispute && isDisputeEligibleOrderStatus(status);
+  const canDispute =
+    isProvider && !activeDispute && isDisputeEligibleOrderStatus(status, order.paymentMethod);
   const before = order.beforeImages ?? [];
   const after = order.afterImages ?? [];
   const existingEvidenceCount = evidenceType === 'before' ? before.length : after.length;
@@ -448,8 +535,8 @@ export default function ProviderOrderScreen() {
       >
         {/* No "Se kontrakt" link: /safepay/checkout is customer-only and its provider guard
         redirects straight back here, so the pair used to bounce the provider in a loop. */}
-        {connectRequired ? (
-          <View className="mb-4 rounded-2xl bg-surface-2 p-4">
+        {payoutMissing ? (
+          <View testID="provider-order-payout" className="mb-4 rounded-2xl bg-surface-2 p-4">
             <Text className="text-sm font-medium text-ink">
               Du må fullføre og verifisere Stripe Connect-kontoen din før du kan sende forespørsler
               eller starte oppdrag.
@@ -487,11 +574,16 @@ export default function ProviderOrderScreen() {
             </View>
             <View className="items-end">
               <Text className="text-[1.25rem] font-bold text-[#8FBF9A]">
-                {order.agreedPrice?.toLocaleString('nb-NO')} kr
+                {order.agreedPrice != null
+                  ? nok(order, 'agreedPrice').toLocaleString('nb-NO')
+                  : null}{' '}
+                kr
               </Text>
-              <Text className="text-[0.8125rem] text-white/60">
-                Du mottar: {calculation.providerNet.toLocaleString('nb-NO')} kr
-              </Text>
+              {isDirect ? null : (
+                <Text className="text-[0.8125rem] text-white/60">
+                  Du mottar: {nok(calculation, 'providerNet').toLocaleString('nb-NO')} kr
+                </Text>
+              )}
             </View>
           </View>
         </View>
@@ -569,21 +661,43 @@ export default function ProviderOrderScreen() {
           <Text className="border-b border-line py-2 text-[0.8125rem] text-muted">
             Avtalt pris:{' '}
             <Text className="font-medium text-ink">
-              {calculation.basePrice.toLocaleString('nb-NO')} kr
+              {nok(calculation, 'basePrice').toLocaleString('nb-NO')} kr
             </Text>
           </Text>
-          <Text className="border-b border-line py-2 text-[0.8125rem] text-muted">
-            Platform-gebyr 3%:{' '}
-            <Text className="font-medium text-ink">
-              {calculation.fee.toLocaleString('nb-NO')} kr
+          {/* The customer pays the fee on top; only orders charged before 2026-11-24 have it
+              taken from the payout. */}
+          {!isDirect && nok(calculation, 'providerNet') < nok(calculation, 'basePrice') ? (
+            <Text className="border-b border-line py-2 text-[0.8125rem] text-muted">
+              SafePay-gebyr 3%:{' '}
+              <Text className="font-medium text-ink">
+                −
+                {(nok(calculation, 'basePrice') - nok(calculation, 'providerNet')).toLocaleString(
+                  'nb-NO'
+                )}{' '}
+                kr
+              </Text>
             </Text>
-          </Text>
-          <Text className="py-2 text-[0.8125rem] text-muted">
-            Betalingsstatus:{' '}
-            <Text className="font-medium text-ink">
-              {order.paymentStatus === 'paid' ? 'Betalt' : 'Venter'}
+          ) : null}
+          {isDirect ? (
+            <Text
+              testID="provider-order-direct-payment"
+              className="py-2 text-[0.8125rem] text-muted"
+            >
+              Betaling:{' '}
+              <Text className="font-medium text-ink">
+                {order.directPaidAt
+                  ? `Betalt direkte ${dateLabel(order.directPaidAt)}`
+                  : 'Direkte mellom dere, utenfor Jobblo'}
+              </Text>
             </Text>
-          </Text>
+          ) : (
+            <Text className="py-2 text-[0.8125rem] text-muted">
+              Betalingsstatus:{' '}
+              <Text className="font-medium text-ink">
+                {PAYMENT_STATUS_LABELS[order.paymentStatus ?? ''] ?? 'Venter'}
+              </Text>
+            </Text>
+          )}
         </View>
         {order.checklist?.length ? (
           <View className="mb-4 rounded-2xl bg-surface p-5">
@@ -746,7 +860,7 @@ export default function ProviderOrderScreen() {
                               <FileText size={22} color={TC.brandText} />
                               <Text
                                 numberOfLines={2}
-                                className="text-center text-[0.6875rem] text-muted"
+                                className="text-center text-[0.8125rem] text-muted"
                               >
                                 {asset.name}
                               </Text>
@@ -791,7 +905,9 @@ export default function ProviderOrderScreen() {
               </>
             ) : (
               <Text className="mt-3 rounded-xl bg-surface-2 p-3 text-[0.8125rem] text-muted">
-                Bilder er låst. Jobben er sendt til gjennomgang.
+                {status === 'ready_for_review'
+                  ? 'Bilder er låst. Jobben er sendt til gjennomgang.'
+                  : 'Bilder kan ikke endres lenger.'}
               </Text>
             )}
           </View>
@@ -804,6 +920,17 @@ export default function ProviderOrderScreen() {
             fullWidth
             icon={<Play size={16} color="#FFFFFF" />}
           />
+        ) : null}
+        {isDirect && isProvider && status === 'accepted' ? (
+          <View className="mb-4">
+            <Button
+              label={cancelDirectMutation.isPending ? 'Avlyser…' : 'Avlys avtalen'}
+              onPress={confirmCancelDirect}
+              disabled={cancelDirectMutation.isPending}
+              variant="secondary"
+              fullWidth
+            />
+          </View>
         ) : null}
         {status === 'awaiting_payment' ? (
           <View className="mb-4 rounded-2xl bg-surface-2 p-4">

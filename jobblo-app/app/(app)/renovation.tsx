@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -48,6 +48,7 @@ import {
   saveRenovationPlan,
   shareRenovationPlan,
   unshareRenovationPlan,
+  fetchFinnListing,
   type AreaKey,
   type Estimate,
   type Quality,
@@ -61,12 +62,18 @@ import {
   range,
   selectedAreas,
   toPlanRequest,
+  toProjectPlan,
   toSavedPlanBody,
   withFacts,
   type AreaChoice,
   type PlanState,
 } from '../../src/features/renovation/planState';
-import { photosForArea, toJobDrafts } from '../../src/features/renovation/toJobDrafts';
+import {
+  MAX_JOB_PHOTOS,
+  photosForArea,
+  toJobDrafts,
+  toProjectDraft,
+} from '../../src/features/renovation/toJobDrafts';
 import { EstimateView, NotesList, NumberField, Step } from '../../src/features/renovation/parts';
 import {
   DraftsSavedSheet,
@@ -81,7 +88,8 @@ import {
  * area. The plan can be saved ("Mine planer"), shared as a web link, and turned into one job
  * draft per area ("Dine utkast" on the Legg ut tab).
  *
- * FINN pages are not fetched (their terms restrict automated collection): the FINN field only
+ * FINN pages are fetched only when the server has it on (FINN_FETCH_ENABLED, until FINN allows
+ * it): then "Hent annonsen fra FINN" reads the listing. Otherwise the FINN field only
  * opens the listing so the user can copy its text.
  */
 
@@ -227,10 +235,27 @@ export default function RenovationScreen() {
     setPhotos(next.slice(0, MAX_PHOTOS));
   };
 
-  const readListing = () =>
+  // `text`: the listing text just fetched from FINN (state has not caught up yet).
+  // "Hent annonsen fra FINN": the listing's text into the text field, then the AI reads it.
+  const [fetchingFinn, setFetchingFinn] = useState(false);
+  const fetchFromFinn = async () => {
+    setFetchingFinn(true);
+    try {
+      const listing = await fetchFinnListing(plan.finnInput);
+      const text = listing.text.slice(0, MAX_TEXT);
+      update({ listingText: text, title: plan.title || listing.title.slice(0, 120) });
+      readListing(text);
+    } catch (err) {
+      Alert.alert(errorMessage(err, 'Kunne ikke hente annonsen. Lim inn teksten selv.'));
+    } finally {
+      setFetchingFinn(false);
+    }
+  };
+
+  const readListing = (text = plan.listingText) =>
     factsMutation.mutate(
       {
-        text: plan.listingText.trim().slice(0, MAX_TEXT),
+        text: text.trim().slice(0, MAX_TEXT),
         prospectus,
         images: photos.map((p) => p.image),
       },
@@ -356,6 +381,61 @@ export default function RenovationScreen() {
     scrollRef.current?.scrollTo({ y: 0 });
   };
 
+  // "Legg ut og få tilbud": the whole plan as one project (a quote request) in "Dine utkast",
+  // where the user adds place and time and publishes it; businesses offer on all of it.
+  const postAsProject = async () => {
+    if (!estimate || posting) return;
+    setPosting(true);
+    const draft = toProjectDraft(estimate, {
+      yearBuilt: plan.yearBuilt,
+      homeType: plan.homeType,
+      notes: plan.notes,
+    });
+    let entry: SavedDraft | null = null;
+    let failure: unknown = null;
+    let photoFailures = 0;
+    try {
+      const id = await saveJobDraft(null, draft, toProjectPlan(plan));
+      entry = {
+        id,
+        title: draft.title,
+        paymentType: draft.paymentType,
+        price: Number(draft.price),
+        photos: 0,
+      };
+      const draftImageUrls: Record<string, string> = {};
+      for (const [n, photo] of photos.slice(0, MAX_JOB_PHOTOS).entries()) {
+        try {
+          draftImageUrls[photo.image.uri || `plan-${n}`] = await uploadJobDraftImage(
+            id,
+            photo.image
+          );
+        } catch {
+          photoFailures += 1;
+        }
+      }
+      if (Object.keys(draftImageUrls).length) {
+        await saveJobDraft(id, { ...draft, draftImageUrls });
+        entry.photos = Object.keys(draftImageUrls).length;
+      }
+    } catch (err) {
+      failure = err;
+    } finally {
+      setPosting(false);
+    }
+    if (!entry) {
+      Alert.alert(errorMessage(failure, 'Kunne ikke lage prosjektet.'));
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: DRAFTS_KEY });
+    setDraftsResult({
+      drafts: [entry],
+      total: 1,
+      photoFailures,
+      error: failure ? errorMessage(failure, 'Bildene ble ikke lagret.') : null,
+    });
+  };
+
   const postAsJobs = async () => {
     if (!estimate || posting) return;
     setPosting(true);
@@ -365,7 +445,7 @@ export default function RenovationScreen() {
     let photoFailures = 0;
     try {
       for (const [i, draft] of drafts.entries()) {
-        const id = await saveJobDraft(null, draft);
+        const id = await saveJobDraft(null, draft, toProjectPlan(plan, estimate.areas[i].key));
         const entry: SavedDraft = {
           id,
           title: draft.title,
@@ -450,6 +530,16 @@ export default function RenovationScreen() {
           icon={Calculator}
           backLabel="Tilbake"
         />
+        <Pressable
+          onPress={() => router.push('/renovation-projects' as Href)}
+          accessibilityRole="link"
+          hitSlop={8}
+          className="mb-4 self-start active:opacity-70"
+        >
+          <Text className="text-[0.875rem] font-semibold text-brand-text">
+            Er du bedrift? Se oppussingsprosjekter
+          </Text>
+        </Pressable>
 
         {savedPlans.length > 0 ? (
           <Card className="mb-4 p-5">
@@ -515,7 +605,22 @@ export default function RenovationScreen() {
               autoCapitalize="none"
               autoCorrect={false}
             />
-            {finnCode ? (
+            {finnCode && catalogue?.finnFetch ? (
+              <View className="mt-3">
+                <Button
+                  variant="secondary"
+                  label="Hent annonsen fra FINN"
+                  loading={fetchingFinn}
+                  disabled={factsMutation.isPending}
+                  onPress={() => void fetchFromFinn()}
+                />
+                <Text className="mt-2 text-[0.8125rem] leading-5 text-muted">
+                  Vi henter teksten i annonsen, og AI leser fakta fra den. Du ser over alt før du
+                  går videre.
+                </Text>
+              </View>
+            ) : null}
+            {finnCode && !catalogue?.finnFetch ? (
               <View className="mt-2">
                 <Pressable
                   onPress={() => void Linking.openURL(`https://www.finn.no/${finnCode}`)}
@@ -632,7 +737,7 @@ export default function RenovationScreen() {
                 icon={<Sparkles size={16} color="#FFFFFF" />}
                 loading={factsMutation.isPending}
                 disabled={!canReadListing}
-                onPress={readListing}
+                onPress={() => readListing()}
               />
             </View>
             {factsMutation.isPending && (prospectus || photos.length > 0) ? (
@@ -852,8 +957,21 @@ export default function RenovationScreen() {
             <View className="mt-6">
               <Button
                 fullWidth
-                label="Legg ut som oppdrag"
+                label="Legg ut og få tilbud"
                 loading={posting}
+                onPress={() => void postAsProject()}
+              />
+            </View>
+            <Text className="mt-2 text-center text-[0.8125rem] leading-5 text-muted">
+              Hele planen som ett prosjekt. Bedrifter sender tilbud på hele jobben. Du legger til
+              sted og tid før det publiseres.
+            </Text>
+            <View className="mt-4">
+              <Button
+                fullWidth
+                variant="secondary"
+                label="Del opp: ett oppdrag per område"
+                disabled={posting}
                 onPress={() => void postAsJobs()}
               />
             </View>
