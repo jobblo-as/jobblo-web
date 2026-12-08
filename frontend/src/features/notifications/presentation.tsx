@@ -83,10 +83,17 @@ export function useOpenNotification() {
     }
 
     if (notification.requestId) {
-      const request = notification.requestId as { serviceId?: string | { _id?: string } };
-      const serviceId =
-        typeof request.serviceId === 'object' ? request.serviceId?._id : request.serviceId;
-      if (serviceId) go(`/job-applicants/${serviceId}`);
+      const request = notification.requestId as {
+        serviceId?: string | { _id?: string };
+        providerId?: string | { _id?: string }; // the job owner (JobRequest naming)
+      };
+      const idOf = (v?: string | { _id?: string }) => (typeof v === 'object' ? v?._id : v);
+      const serviceId = idOf(request.serviceId);
+      // The owner manages applicants; the applicant ("you were chosen / not chosen") sees
+      // their own applications. Everyone used to go to the owner-only applicants page.
+      const isOwner = !!userId && String(idOf(request.providerId)) === String(userId);
+      if (isOwner && serviceId) go(`/job-applicants/${serviceId}`);
+      else if (!isOwner) go('/my-applicants?tab=mine-soknader');
       else onNavigated?.();
       return;
     }

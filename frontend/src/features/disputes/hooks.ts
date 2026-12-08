@@ -18,6 +18,14 @@ export interface Dispute {
   createdAt?: string;
   resolution?: { outcome?: string; note?: string };
   messages?: DisputeMessage[];
+  /** The parties' own proposal (client rule 2026-12-07). */
+  agreement?: {
+    status: 'proposed' | 'accepted' | 'declined';
+    outcome: 'release_to_provider' | 'full_refund_to_customer' | 'split_payment';
+    providerAmount?: number;
+    customerAmount?: number;
+    proposedByRole: 'customer' | 'provider';
+  } | null;
 }
 
 /**

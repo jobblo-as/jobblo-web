@@ -29,6 +29,7 @@ import {
   resumeSubscription,
 } from '../../../api/stripeAPI';
 import { ConfirmDialog } from '../../Ui/ConfirmDialog';
+import { isPlanSyncing, planSyncRetry, PLAN_SYNC_TEXT } from '../../../utils/subscriptionSync';
 
 const errorMessage = (error: unknown, fallback: string) =>
   isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || fallback : fallback;
@@ -85,11 +86,17 @@ export function SubscriptionView() {
     queryFn: () => getUserTransactions(page),
   });
 
-  const { data: currentSubscription, isLoading: isSubscriptionLoading } =
-    useQuery<CurrentSubscription | null>({
-      queryKey: ['my-subscription'],
-      queryFn: getMySubscription,
-    });
+  const {
+    data: currentSubscription,
+    isLoading: isSubscriptionLoading,
+    failureReason: subscriptionFailure,
+    isFetching: isSubscriptionFetching,
+  } = useQuery<CurrentSubscription | null>({
+    queryKey: ['my-subscription'],
+    queryFn: getMySubscription,
+    ...planSyncRetry,
+  });
+  const planSyncing = isSubscriptionFetching && isPlanSyncing(subscriptionFailure);
 
   const cancelMutation = useMutation({
     mutationFn: cancelSubscription,
@@ -147,19 +154,25 @@ export function SubscriptionView() {
   };
 
   const status = currentSubscription?.status;
+  // Every status the API sends has its own label; an unknown one no longer reads "Aktivt",
+  // and both spellings of cancelled ('canceled' from the record) end the subscription.
   const statusLabel = !currentSubscription?.stripeSubscriptionId
     ? null
     : status === 'past_due' || currentSubscription.stripeStatus === 'unpaid'
       ? 'Betaling forfalt'
       : status === 'expired'
         ? 'Utløpt'
-        : status === 'cancelled'
+        : status === 'cancelled' || status === 'canceled'
           ? 'Avsluttet'
-          : currentSubscription.cancelAtPeriodEnd
+          : currentSubscription.cancelAtPeriodEnd || status === 'canceling'
             ? 'Avsluttes ved periodens slutt'
             : status === 'inactive'
               ? 'Inaktiv'
-              : 'Aktivt';
+              : status === 'pending'
+                ? 'Venter på betaling'
+                : status === 'active'
+                  ? 'Aktivt'
+                  : 'Ukjent status';
   const healthy = statusLabel === 'Aktivt';
   const TX_TYPE: Record<Transaction['type'], string> = {
     subscription: 'Abonnement',
@@ -230,6 +243,16 @@ export function SubscriptionView() {
         </div>
       </button>
 
+      {planSyncing && (
+        <p
+          role="status"
+          data-testid="plan-syncing"
+          className="rounded-xl border border-[#e6e7e1] bg-white px-4 py-3 text-sm font-medium text-[#63665f]"
+        >
+          {PLAN_SYNC_TEXT}
+        </p>
+      )}
+
       {/* Current plan */}
       {currentSubscription?.stripeSubscriptionId && (
         <section className={`space-y-5 ${CARD}`}>
@@ -244,13 +267,15 @@ export function SubscriptionView() {
                 {currentSubscription.price != null && currentSubscription.currentPeriodEnd && ' · '}
                 {currentSubscription.currentPeriodEnd && (
                   <>
-                    {currentSubscription.cancelAtPeriodEnd
-                      ? 'Tilgang til'
-                      : status === 'expired'
-                        ? 'Utløpt'
-                        : status === 'past_due'
-                          ? 'Betalingsperiode slutt'
-                          : 'Neste betaling'}{' '}
+                    {status === 'cancelled' || status === 'canceled'
+                      ? 'Avsluttet'
+                      : currentSubscription.cancelAtPeriodEnd
+                        ? 'Tilgang til'
+                        : status === 'expired'
+                          ? 'Utløpt'
+                          : status === 'past_due'
+                            ? 'Betalingsperiode slutt'
+                            : 'Neste betaling'}{' '}
                     {formatDate(currentSubscription.currentPeriodEnd)}
                   </>
                 )}

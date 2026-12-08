@@ -34,6 +34,9 @@ interface ConnectStatus {
   accountId?: string | null;
   connectedAt?: string | null;
   lastRefreshed?: string | null;
+  // SafePay is now charged on the provider's own Stripe account (point 2); this provider still
+  // has only the older account and should set up the new one.
+  needsDirectAccount?: boolean;
 }
 
 type AccountState = 'ready' | 'pending' | 'incomplete' | 'restricted' | 'none';
@@ -120,7 +123,9 @@ export const PayoutSettingsView = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [refreshError, setRefreshError] = useState<string | null>(null);
+  // With its time: a status loaded after a failed refresh is newer, and wins (the old error
+  // stayed above a status that had loaded fine).
+  const [refreshError, setRefreshError] = useState<{ message: string; at: number } | null>(null);
   const [platformSetupRequired, setPlatformSetupRequired] = useState(false);
   const params = new URLSearchParams(location.search);
   const returnedFromStripe = params.has('success') || params.has('refresh');
@@ -137,13 +142,21 @@ export const PayoutSettingsView = () => {
       await refreshConnectStatus();
       return getConnectStatus<ConnectStatus>();
     },
-    onSuccess: (status) => queryClient.setQueryData(['connect-status'], status),
+    onSuccess: (status) => {
+      queryClient.setQueryData(['connect-status'], status);
+      // The job page, the order page and the payout reminder read this key.
+      void queryClient.invalidateQueries({ queryKey: ['connect-readiness'] });
+    },
   });
   const linkMutation = useMutation({ mutationFn: createConnectAccountLink });
 
   const connectStatus = statusQuery.data ?? null;
   const statusError =
-    refreshError ?? (statusQuery.error ? getErrorMessage(statusQuery.error) : null);
+    refreshError && refreshError.at > statusQuery.dataUpdatedAt
+      ? refreshError.message
+      : statusQuery.error
+        ? getErrorMessage(statusQuery.error)
+        : null;
   const loading = statusQuery.isPending && !statusError;
   const refreshing = refreshMutation.isPending;
   const linking = linkMutation.isPending;
@@ -159,7 +172,7 @@ export const PayoutSettingsView = () => {
           else toast('Stripe-statusen er oppdatert.');
         }
       } catch (error) {
-        setRefreshError(getErrorMessage(error));
+        setRefreshError({ message: getErrorMessage(error), at: Date.now() });
         if (showToast) toast.error(getErrorMessage(error));
       }
     },
@@ -177,7 +190,7 @@ export const PayoutSettingsView = () => {
         else toast('Stripe-statusen er oppdatert.');
       })
       .catch((error) => {
-        if (!cancelled) setRefreshError(getErrorMessage(error));
+        if (!cancelled) setRefreshError({ message: getErrorMessage(error), at: Date.now() });
       })
       .finally(() => {
         if (!cancelled) navigate('/settings/payout', { replace: true });
@@ -216,8 +229,10 @@ export const PayoutSettingsView = () => {
 
   const state = connectStatus ? getAccountState(connectStatus) : null;
   const copy = state ? STATUS_COPY[state] : null;
-  const actionLabel =
-    state === 'ready'
+  const needsDirectAccount = connectStatus?.needsDirectAccount === true;
+  const actionLabel = needsDirectAccount
+    ? 'Sett opp ny utbetalingskonto'
+    : state === 'ready'
       ? 'Administrer Stripe-konto'
       : state === 'none'
         ? 'Koble til Stripe Connect'
@@ -282,6 +297,17 @@ export const PayoutSettingsView = () => {
       {connectStatus?.mode === 'test' && (
         <p className="rounded-xl bg-[#F4F6F0] px-4 py-3 text-xs leading-5 text-[#63665F]">
           Dette er en testkonto. Ingen ekte bankoverføringer gjennomføres.
+        </p>
+      )}
+
+      {needsDirectAccount && (
+        <p
+          data-testid="payout-direct-account-note"
+          className="rounded-xl border border-[#D7E8C9] bg-[#F3F9EE] px-4 py-3 text-sm leading-6 text-[#2F4A1F]"
+        >
+          SafePay-betalinger går nå direkte til din egen Stripe-konto, og Jobblo trekker bare
+          gebyret. Sett opp den nye utbetalingskontoen for å ta imot betaling på denne måten.
+          Oppdragene dine fortsetter som før i mellomtiden.
         </p>
       )}
 

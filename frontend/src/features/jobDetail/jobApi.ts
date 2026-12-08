@@ -20,11 +20,6 @@ export const getSimilarJobs = async (
   };
 };
 
-export const createChat = async (payload: { providerId: string; serviceId: string }) => {
-  const { data } = await mainLink.post('/api/chats/create', payload);
-  return data;
-};
-
 // 4. Stripe Payment API (402 error handling ke liye)
 export const createStripeSession = async (payload: {
   amount?: number;
