@@ -81,7 +81,7 @@ jest.mock('../models/Order', () => ({
 }));
 jest.mock('../models/Payment', () => ({
   findOne: jest.fn(),
-  findOneAndUpdate: jest.fn().mockResolvedValue({}),
+  updateOne: jest.fn().mockResolvedValue({}),
 }));
 jest.mock('../models/User', () => ({
   findById: jest.fn(),
@@ -483,7 +483,7 @@ describe('no double payout', () => {
       code: 'PAYOUT_RECONCILIATION_REQUIRED',
     });
     expect(Payout.rows[0].status).toBe('reconciliation_required');
-    expect(Payment.findOneAndUpdate).not.toHaveBeenCalled(); // Payment is not marked released
+    expect(Payment.updateOne).not.toHaveBeenCalled(); // Payment is not marked released
   });
 });
 
@@ -833,8 +833,9 @@ describe('final review: won chargebacks and recovered failed payouts', () => {
       stripeTransferId: 'tr_found',
       transferCompletedAt: expect.any(Date),
     });
-    expect(Payment.findOneAndUpdate).toHaveBeenCalledWith(
-      { orderId: 'order_1' },
+    // Compare-and-swap: never over a refund (2026-12-02).
+    expect(Payment.updateOne).toHaveBeenCalledWith(
+      { orderId: 'order_1', status: { $in: ['completed', 'disputed', 'released'] } },
       { $set: { status: 'released' } }
     );
     expect(recordStripeTransfer).toHaveBeenCalledWith(

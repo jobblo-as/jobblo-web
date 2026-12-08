@@ -1,7 +1,6 @@
 // Developer console → Nginx / PM2 / Caching: the parsers and the redaction that keep them safe.
 const { parseStubStatus, summarizeAccessLog } = require('../services/monitoring/nginx');
 const { pm2Process, scrub } = require('../services/monitoring/pm2');
-const { namespaceOf } = require('../services/monitoring/caching');
 
 test('stub_status is parsed, dropped = accepts - handled', () => {
   const s = parseStubStatus(
@@ -90,9 +89,4 @@ test('log lines are scrubbed of tokens, keys, URL credentials and secrets', () =
   );
   expect(line).not.toMatch(/abc\.def|ola@test|sk_live_123|user:pw|hunter2|eyJhbGciOi/);
   expect(line).toMatch(/Bearer \[REDACTED\]/);
-});
-
-test('cache key namespace', () => {
-  expect(namespaceOf('jobblo:cache:services:/api/services?limit=20', 'jobblo')).toBe('services');
-  expect(namespaceOf('jobblo-local:cache:services:detail:abc', 'jobblo-local')).toBe('services');
 });

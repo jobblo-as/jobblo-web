@@ -190,7 +190,12 @@ it('markReadyForReview restarts the auto-release warning', async () => {
     res()
   );
   expect(Order.findOneAndUpdate.mock.calls[0][1].$set).toEqual(
-    expect.objectContaining({ readyForReviewAt: expect.any(Date), autoReleaseWarnedAt: null })
+    expect.objectContaining({
+      readyForReviewAt: expect.any(Date),
+      autoReleaseWarnedAt: null,
+      // Its own release moment, 48 h on (client decision 2026-12-07, admin setting).
+      autoReleaseAt: expect.any(Date),
+    })
   );
 });
 

@@ -42,7 +42,12 @@ jest.mock('../models/Service', () => ({
   create: jest.fn(),
 }));
 jest.mock('../models/JobRequest', () => ({}));
-jest.mock('../models/Order', () => ({ find: jest.fn(), updateMany: jest.fn() }));
+jest.mock('../models/Order', () => ({
+  find: jest.fn(),
+  updateMany: jest.fn(),
+  // No order holds these listings, so the admin delete is allowed (rescan fix 7).
+  exists: jest.fn(async () => null),
+}));
 jest.mock('../models/Review', () => ({ deleteMany: jest.fn() }));
 jest.mock('../models/User', () => ({ findById: jest.fn() }));
 jest.mock('../services/admin/activityService', () => ({ logActivity: jest.fn() }));

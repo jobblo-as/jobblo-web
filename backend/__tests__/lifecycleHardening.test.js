@@ -17,6 +17,7 @@ jest.mock('../models/Order', () => ({
   findOne: jest.fn(),
   findByIdAndUpdate: jest.fn(),
   create: jest.fn(),
+  exists: jest.fn().mockResolvedValue(null),
 }));
 jest.mock('../models/Service', () => ({
   findById: jest.fn(),
@@ -26,6 +27,7 @@ jest.mock('../models/Service', () => ({
 jest.mock('../utils/viewCounter', () => ({ count: jest.fn() }));
 jest.mock('../models/JobRequest', () => ({
   findById: jest.fn(),
+  findOneAndUpdate: jest.fn(),
   findOne: jest.fn(),
   countDocuments: jest.fn(),
 }));
@@ -263,6 +265,7 @@ describe('withdrawing an application', () => {
   it('marks it withdrawn instead of hard-deleting and tells the owner', async () => {
     const app = application();
     JobRequest.findById.mockResolvedValue(app);
+    JobRequest.findOneAndUpdate.mockResolvedValue(app);
     Order.findOne.mockReturnValue(selectChain(null));
     Service.findById.mockReturnValue(selectChain({ _id: SERVICE, title: 'Maling', userId: OWNER }));
 
@@ -273,9 +276,11 @@ describe('withdrawing an application', () => {
     );
 
     // The record survives — hard-deleting erased who had applied and orphaned the chat.
-    expect(app.status).toBe('declined');
-    expect(app.withdrawnAt).toBeInstanceOf(Date);
-    expect(app.save).toHaveBeenCalled();
+    // Compare-and-swap out of pending (bug 27): an award landing meanwhile wins.
+    expect(JobRequest.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: app._id, status: 'pending' },
+      { $set: { status: 'declined', archived: true, withdrawnAt: expect.any(Date) } }
+    );
 
     // The owner's list used to just lose a row with no explanation.
     expect(Notification.create).toHaveBeenCalledWith(expect.objectContaining({ userId: OWNER }));

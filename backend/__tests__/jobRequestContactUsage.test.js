@@ -2,6 +2,8 @@ jest.mock('../models/Order', () => ({ findOne: jest.fn() }));
 jest.mock('../models/Service', () => ({ findById: jest.fn() }));
 jest.mock('../models/ChatMessage', () => ({ findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../models/JobRequest', () => ({
+  // Earlier applications by the same person to the same job (none in these tests).
+  find: jest.fn(() => ({ select: () => ({ lean: async () => [] }) })),
   findOne: jest.fn(),
   create: jest.fn(),
   exists: jest.fn(),
@@ -111,7 +113,9 @@ function setup() {
   JobRequest.exists.mockResolvedValue(false);
   JobRequest.create.mockImplementation(async ([data]) => [application(data)]);
   Chat.findOne.mockResolvedValue(null);
-  Chat.create.mockResolvedValue({ _id: new mongoose.Types.ObjectId() });
+  Chat.create.mockImplementation(async ([data]) => [
+    { _id: new mongoose.Types.ObjectId(), ...data },
+  ]);
   notify.mockResolvedValue(undefined);
   return service;
 }
@@ -131,6 +135,7 @@ describe('contact usage is tied only to successful JobRequests', () => {
         jobRequestId: created._id,
         servicePrice: 12000,
         serviceId: expect.anything(),
+        previousJobRequestIds: [],
       },
       { session: sessions[0] }
     );
@@ -454,7 +459,8 @@ describe('the request message decides whether a chat opens', () => {
   test('with a message the chat opens with it; without one no chat is made', async () => {
     const res = response();
     await orderController.createJobRequest(request(), res);
-    expect(Chat.create.mock.calls[0][0].messages[0].text).toBe('Please contact me');
+    expect(Chat.create.mock.calls[0][0][0].messages[0].text).toBe('Please contact me');
+    expect(res.body.chatId).toEqual(expect.any(mongoose.Types.ObjectId));
 
     for (const message of [undefined, '', '   ']) {
       Chat.create.mockClear();
@@ -467,5 +473,32 @@ describe('the request message decides whether a chat opens', () => {
       expect(empty.body.chatId).toBeNull();
       expect(Chat.create).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('contact, application and chat share one transaction (spec section 4)', () => {
+  beforeEach(() => setup());
+
+  test('the chat is looked up and created with the same session as the contact', async () => {
+    const res = response();
+    await orderController.createJobRequest(request(), res);
+
+    expect(res.statusCode).toBe(201);
+    const session = sessions[0];
+    expect(consumeApplicationContact.mock.calls[0][1]).toEqual({ session });
+    expect(Chat.findOne.mock.calls[0][2]).toEqual({ session });
+    expect(Chat.create.mock.calls[0][1]).toEqual({ session });
+  });
+
+  test('a failed chat write fails the whole apply: no 201, no notification', async () => {
+    Chat.create.mockRejectedValueOnce(new Error('chat write failed'));
+    const res = response();
+    await orderController.createJobRequest(request(), res);
+
+    // withTransaction aborts on the throw, so the contact and the application roll back.
+    expect(res.statusCode).toBe(503);
+    expect(res.body.code).toBe('APPLICATION_CREATION_UNAVAILABLE');
+    expect(notify).not.toHaveBeenCalled();
+    expect(releaseContact).not.toHaveBeenCalled();
   });
 });

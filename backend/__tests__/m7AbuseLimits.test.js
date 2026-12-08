@@ -161,6 +161,8 @@ describe('listing views', () => {
     jest
       .spyOn(Service, 'findById')
       .mockReturnValue({ populate: () => ({ lean: async () => listing }) });
+    // An open listing also asks whether an order holds it (hasActiveOrder).
+    jest.spyOn(require('../models/Order'), 'exists').mockResolvedValue(null);
     const inc = jest.spyOn(require('../utils/viewCounter'), 'count').mockResolvedValue();
     const { getServiceById } = require('../controllers/services/browseController');
     const res = {

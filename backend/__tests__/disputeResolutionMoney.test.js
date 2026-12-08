@@ -30,7 +30,19 @@ jest.mock('../utils/pagination', () => ({
 }));
 jest.mock('../models/Dispute', () => ({ findById: jest.fn(), findOneAndUpdate: jest.fn() }));
 jest.mock('../models/Order', () => ({}));
-jest.mock('../models/Payment', () => ({ findOne: jest.fn() }));
+jest.mock('../models/Payment', () => ({ findOne: jest.fn(), updateOne: jest.fn() }));
+jest.mock('../models/StripePaymentIncident', () => ({ exists: jest.fn() }));
+// The order moves through the order table now (a compare-and-swap out of `disputed`); here
+// that is the in-memory order of the test, as `order.save()` used to be.
+let lastOrder = null;
+jest.mock('../services/order/orderState', () => ({
+  ...jest.requireActual('../services/order/orderState'),
+  transitionOrder: jest.fn(async ({ to, set = {} }) => {
+    if (lastOrder.status !== 'disputed') return { changed: false };
+    Object.assign(lastOrder, set, { status: to });
+    return { changed: true };
+  }),
+}));
 jest.mock('../models/Payout', () => ({
   findOne: jest.fn(),
   updateOne: jest.fn().mockResolvedValue({}),
@@ -78,7 +90,7 @@ const { logApplicationError } = require('../utils/errorLogger');
 const { executeRefund } = require('../services/stripe/financialOperations');
 const { resolveDispute } = require('../controllers/admin/disputesAdminController');
 
-const ORDER = () => ({
+const BASE_ORDER = () => ({
   _id: 'order_1',
   customerId: 'cust_1',
   providerId: 'prov_1',
@@ -96,6 +108,7 @@ const ORDER = () => ({
   history: [],
   save: jest.fn().mockResolvedValue(),
 });
+const ORDER = () => (lastOrder = BASE_ORDER());
 
 function disputeDoc(order, previousOrderStatus = 'ready_for_review') {
   return {
@@ -181,6 +194,8 @@ beforeEach(() => {
     save: jest.fn().mockResolvedValue(),
   });
   SafePayHistory.findOneAndUpdate.mockResolvedValue({});
+  Payment.updateOne.mockResolvedValue({ matchedCount: 1 });
+  require('../models/StripePaymentIncident').exists.mockResolvedValue(null);
   // The resolution intent is claimed atomically; these tests resolve a fresh dispute,
   // so the claim succeeds. Contention is covered in its own block below.
   Dispute.findOneAndUpdate.mockImplementation(async (_filter, update) => ({
@@ -477,7 +492,7 @@ describe('H7: every dispute path ends with money and order consistent', () => {
 
   it('a full refund returns what the customer paid, the 3 % fee included', async () => {
     await withFee();
-    const order = { ...ORDER(), checkoutAmountMinor: 103000 };
+    const order = (lastOrder = { ...ORDER(), checkoutAmountMinor: 103000 });
     Dispute.findById.mockReturnValue({ populate: jest.fn().mockResolvedValue(disputeDoc(order)) });
     await run('full_refund_to_customer');
     expect(refundsCreate).toHaveBeenCalledWith(
@@ -502,7 +517,7 @@ describe('H7: every dispute path ends with money and order consistent', () => {
     };
     transferred();
     executeTransferReversal.mockResolvedValue({ reversal: { id: 'trr_1' } });
-    const order = { ...ORDER(), checkoutAmountMinor: 103000 };
+    const order = (lastOrder = { ...ORDER(), checkoutAmountMinor: 103000 });
     Dispute.findById.mockReturnValue({ populate: jest.fn().mockResolvedValue(disputeDoc(order)) });
     await run('full_refund_to_customer');
     expect(executeTransferReversal).toHaveBeenCalledWith(
@@ -531,7 +546,7 @@ describe('H7: every dispute path ends with money and order consistent', () => {
     executeTransferReversal.mockRejectedValue(
       new Error('Insufficient funds in the connected account')
     );
-    const order = { ...ORDER(), checkoutAmountMinor: 103000 };
+    const order = (lastOrder = { ...ORDER(), checkoutAmountMinor: 103000 });
     const dispute = disputeDoc(order);
     Dispute.findById.mockReturnValue({ populate: jest.fn().mockResolvedValue(dispute) });
     await run('full_refund_to_customer');
@@ -691,11 +706,11 @@ describe('money review follow-ups', () => {
 });
 
 it('a no_action ruling back to ready_for_review restarts the review window and its warning', async () => {
-  const order = {
+  const order = (lastOrder = {
     ...ORDER(),
     readyForReviewAt: new Date('2026-01-01'),
     autoReleaseWarnedAt: new Date('2026-01-10'),
-  };
+  });
   Dispute.findById.mockReturnValue({
     populate: jest.fn().mockResolvedValue(disputeDoc(order, 'ready_for_review')),
   });
