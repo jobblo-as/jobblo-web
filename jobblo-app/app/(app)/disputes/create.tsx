@@ -32,6 +32,7 @@ import {
 import { Button } from '../../../src/components/ui/Button';
 import { ErrorState } from '../../../src/components/ui/ErrorState';
 import { TC, tc } from '../../../src/theme/colors';
+import { nok } from '../../../src/utils/money';
 import { DisputeCreateSkeleton } from '../../../src/components/skeletons/ScreenSkeletons';
 
 function orderErrorMessage(error: unknown) {
@@ -165,8 +166,8 @@ export default function CreateDisputeScreen() {
   const { order, activeDispute } = data;
   const serviceTitle = order.serviceId?.title ?? 'Oppdrag';
   const amount =
-    typeof order.agreedPrice === 'number' ? order.agreedPrice.toLocaleString('nb-NO') : '—';
-  const eligible = isDisputeEligibleOrderStatus(order.status);
+    typeof order.agreedPrice === 'number' ? nok(order, 'agreedPrice').toLocaleString('nb-NO') : '—';
+  const eligible = isDisputeEligibleOrderStatus(order.status, order.paymentMethod);
 
   // The server carries the authoritative flag; the client only avoids offering a
   // form the API is guaranteed to reject.

@@ -156,7 +156,12 @@ export interface Dispute {
     resolvedBy?: { _id: string; name: string };
     resolvedAt: string;
     stripeRefundId?: string;
+    stripeTransferId?: string;
+    stripeReversalId?: string;
     stripeRefundStatus?: string;
+    /** pending | settled | failed | reconciliation_required: whether the money moved. */
+    moneyState?: string;
+    moneyError?: string;
   };
   payoutFrozen: boolean;
   openedAt: string;
@@ -175,6 +180,7 @@ export interface DisputesSummary {
   resolvedThisMonth: number;
   unassigned: number;
   high_priority: number;
+  evidence_submitted?: number;
 }
 
 // ── Query params ──────────────────────────────────────────────────────────────
@@ -200,3 +206,16 @@ export interface DisputesQuery {
   dateTo?: string;
 }
 export type { Pagination };
+
+/**
+ * «Gjenåpne» as the server allows it: a closed dispute whose resolution moved no money
+ * (a refund, transfer or reversal cannot be redone; the server answers 409).
+ */
+export const canReopenDispute = (d: {
+  status: string;
+  resolution?: { stripeRefundId?: string; stripeTransferId?: string; stripeReversalId?: string };
+}): boolean =>
+  ['resolved', 'closed', 'cancelled'].includes(d.status) &&
+  !d.resolution?.stripeRefundId &&
+  !d.resolution?.stripeTransferId &&
+  !d.resolution?.stripeReversalId;

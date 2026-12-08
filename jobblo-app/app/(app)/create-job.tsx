@@ -20,6 +20,7 @@ function jobToValues(job: MyJob): CreateJobFormValues {
     customerType: job.customerType || 'private',
     maxApplicants: String(job.maxApplicants ?? 0),
     urgent: Boolean(job.urgent),
+    safePayPreferred: job.safePayPreferred !== false,
     address: job.location?.address || '',
     postalCode: job.location?.postalCode || '',
     city: job.location?.city || '',

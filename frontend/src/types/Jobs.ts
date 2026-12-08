@@ -1,4 +1,6 @@
 export type Jobs = {
+  /** "Betal trygt med SafePay": false when the owner chose direct payment; absent = SafePay. */
+  safePayPreferred?: boolean;
   _id: string;
   userId: string | null;
   title: string;
@@ -19,6 +21,8 @@ export type Jobs = {
   images: string[];
   urgent: boolean;
   promoted?: boolean;
+  /** When a paid promotion (Vipps) ends; null for a mark set by an admin. */
+  promotedUntil?: string | null;
   favCount?: number;
   /**
    * Mirrors the `status` enum on `backend/models/Service.js`. It was typed as
@@ -42,6 +46,10 @@ export type Jobs = {
   maxApplicants?: number;
   currentApplicants?: number;
   isLimitReached?: boolean;
+  /** An order holds the job; the server refuses new applications. */
+  hasActiveOrder?: boolean;
+  /** A renovation project from the planner: it takes offers (RenovationOfferModal). */
+  renovation?: { plan?: unknown; acceptedRequestId?: string | null } | null;
   equipment: 'utstyrfri' | 'delvis utstyr' | 'trengs utstyr';
   createdAt: string;
   updatedAt: string;

@@ -127,9 +127,13 @@ export default function VoucherPage() {
       toast.error(err?.response?.data?.error || 'Operasjon feilet.'),
   });
 
-  const getStatus = (v: Voucher): 'active' | 'inactive' | 'expired' => {
+  const getStatus = (v: Voucher): 'active' | 'inactive' | 'expired' | 'used_up' => {
     if (!v.active) return 'inactive';
-    return v.expiresDate && new Date(v.expiresDate) < new Date() ? 'expired' : 'active';
+    if (v.expiresDate && new Date(v.expiresDate) < new Date()) return 'expired';
+    // At its max redemptions Stripe takes no more: it read «Aktiv».
+    const max = v.maxRedemptions ?? v.usageLimit;
+    const used = v.redemptions ?? v.usedBy?.length ?? 0;
+    return max && used >= max ? 'used_up' : 'active';
   };
 
   const openCreate = () => {
@@ -264,9 +268,9 @@ export default function VoucherPage() {
             icon: <Ticket />,
           },
           {
-            title: 'Utløpt',
-            value: vouchers.filter((v) => getStatus(v) === 'expired' || getStatus(v) === 'inactive')
-              .length,
+            // Expired, switched off or used up.
+            title: 'Ikke aktive',
+            value: vouchers.filter((v) => getStatus(v) !== 'active').length,
             icon: <Calendar />,
           },
         ].map((s) => (

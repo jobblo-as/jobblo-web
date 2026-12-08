@@ -72,7 +72,7 @@ export default function ExploreScreen() {
   const [saveSheetServiceId, setSaveSheetServiceId] = React.useState<string | null>(null);
 
   const { data: filterOptions, isLoading: categoriesLoading } = useCategories();
-  const { data: locationTree, isLoading: locationsLoading } = useLocationTree();
+  const { data: locationTree } = useLocationTree();
 
   const {
     data,
@@ -192,7 +192,6 @@ export default function ExploreScreen() {
         categories={filterCategories}
         locationTree={locationTree}
         categoriesLoading={categoriesLoading}
-        locationsLoading={locationsLoading}
         onToggleCategory={filters.toggleCategory}
         onSetMinPrice={filters.setMinPrice}
         onSetMaxPrice={filters.setMaxPrice}

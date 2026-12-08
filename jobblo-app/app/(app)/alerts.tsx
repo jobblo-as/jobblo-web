@@ -349,11 +349,19 @@ export default function AlertsScreen() {
       }
 
       if (n.requestId) {
-        const request = n.requestId as { serviceId?: string | { _id?: string } };
-        const serviceId =
-          typeof request.serviceId === 'object' ? request.serviceId?._id : request.serviceId;
-        if (serviceId) {
+        const request = n.requestId as {
+          serviceId?: string | { _id?: string };
+          providerId?: string | { _id?: string }; // the job owner (JobRequest naming)
+        };
+        const idOf = (v?: string | { _id?: string }) => (typeof v === 'object' ? v?._id : v);
+        const serviceId = idOf(request.serviceId);
+        // The owner manages applicants; the applicant ("valgt / ikke valgt") sees their own
+        // applications. Everyone used to land on the owner-only applicants screen.
+        const isOwner = !!userId && String(idOf(request.providerId)) === String(userId);
+        if (isOwner && serviceId) {
           router.push({ pathname: '/(app)/job-applicants/[serviceId]', params: { serviceId } });
+        } else if (!isOwner) {
+          router.push('/(app)/my-applications');
         }
         return;
       }

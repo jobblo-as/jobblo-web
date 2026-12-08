@@ -57,6 +57,8 @@ import { orderRouteForRole } from '../../../src/utils/orderRoute';
 import { groupSystemMessages, isStatusGroup, type ChatItem } from '../../../src/utils/chatGrouping';
 import { TC, tc } from '../../../src/theme/colors';
 import { ChatSkeleton } from '../../../src/components/skeletons/ScreenSkeletons';
+import { nok } from '../../../src/utils/money';
+import { orderStatusLabel } from '../../../src/constants/orderStatus';
 
 /**
  * The "Oppdragsstatus" cards (runs of system messages) are hidden in the thread for now.
@@ -64,15 +66,21 @@ import { ChatSkeleton } from '../../../src/components/skeletons/ScreenSkeletons'
  */
 const SHOW_STATUS_CARDS = false;
 
-const STATUS_LABELS: Record<string, string> = {
-  completed: 'Fullført',
-  ready_for_review: 'Meldt ferdig',
+/**
+ * The chat's own status (ChatMessage.status) when no order is linked. An order is labelled by
+ * the app's one order map (orderStatusLabel); this copy used to miss paid and disputed, and
+ * most chat statuses read "Forespørsel".
+ */
+const CHAT_STATUS_LABELS: Record<string, string> = {
+  requested: 'Forespørsel',
+  agreed: 'Pris avtalt',
+  contracted: 'Kontrakt opprettet',
+  paid: 'Betalt',
   in_progress: 'Pågår',
-  awaiting_payment: 'Venter på betaling',
-  accepted: 'Godtatt',
-  pending: 'Ventende',
+  completed: 'Fullført',
+  disputed: 'Tvist',
   cancelled: 'Kansellert',
-  declined: 'Avslått',
+  restricted: 'Begrenset',
 };
 
 function idOf(value: unknown): string | null {
@@ -275,18 +283,22 @@ function JobContext({
         ) : null}
         {chat.agreedPrice != null ? (
           <Text className="mt-1 text-[0.8125rem] font-semibold text-brand-text">
-            Avtalt pris: {chat.agreedPrice.toLocaleString('nb-NO')} kr
+            Avtalt pris: {nok(chat, 'agreedPrice').toLocaleString('nb-NO')} kr
           </Text>
         ) : service?.price != null ? (
           <Text className="mt-1 text-[0.8125rem] font-semibold text-brand-text">
-            {service.price.toLocaleString('nb-NO')} kr
+            {nok(service, 'price').toLocaleString('nb-NO')} kr
           </Text>
         ) : null}
       </View>
       {status ? (
         <View className="rounded-full bg-surface-2 px-2.5 py-1">
           <Text className="text-[0.8125rem] font-semibold text-muted">
-            {STATUS_LABELS[status] || (order?.paymentStatus === 'paid' ? 'Betalt' : 'Forespørsel')}
+            {chat.restrictedAt
+              ? CHAT_STATUS_LABELS.restricted
+              : order?.status
+                ? orderStatusLabel(order.status)
+                : CHAT_STATUS_LABELS[chat.status ?? ''] || 'Forespørsel'}
           </Text>
         </View>
       ) : null}
@@ -418,7 +430,8 @@ export default function ChatDetailScreen() {
         orderId,
         chat.serviceId?.userId === userId,
         order ? order.status || chat.status : undefined,
-        order?.paymentStatus
+        order?.paymentStatus,
+        { paymentMethod: order?.paymentMethod, serviceId: chat.serviceId?._id }
       )
     );
   };
@@ -530,9 +543,17 @@ export default function ChatDetailScreen() {
   // Only the job owner (customer) creates the contract. Paying is reached from the job card
   // (it opens checkout); the separate "Start fiks ferdig-betaling" button was removed.
   const isCustomer = !!userId && chat.serviceId?.userId === userId;
+  // A cancelled or declined contract no longer holds the chat: the server lets the customer
+  // make a new one (liveContractOrderId), but the button stayed hidden for good. A cancelled
+  // or admin-restricted chat takes none.
+  const linkedOrder =
+    chat.orderId && typeof chat.orderId === 'object' ? (chat.orderId as { status?: string }) : null;
+  const liveContract =
+    !!chat.orderId && !['cancelled', 'declined'].includes(linkedOrder?.status ?? '');
+  const chatClosed = !!chat.restrictedAt || ['cancelled', 'restricted'].includes(chat.status ?? '');
   const chatReady = chat.status === 'agreed' || chat.agreedPrice != null || !!chat.orderId;
   const action =
-    !isCustomer || !chat.serviceId || !chatReady || chat.orderId
+    !isCustomer || !chat.serviceId || !chatReady || liveContract || chatClosed
       ? null
       : {
           label: creatingContract ? 'Oppretter kontrakt…' : 'Opprett kontrakt',
@@ -591,7 +612,7 @@ export default function ChatDetailScreen() {
                 />
                 <JobContext chat={chat} userId={userId} onPress={() => openOrder()} />
               </View>
-              <Text className="mt-3 text-center text-[0.75rem] leading-4 text-muted">
+              <Text className="mt-3 text-center text-[0.8125rem] leading-4 text-muted">
                 Jobblo forbeholder seg retten til å kontrollere og stoppe meldinger.
               </Text>
             </View>
@@ -605,7 +626,7 @@ export default function ChatDetailScreen() {
             const at = itemTime(item);
             const previous = index > 0 ? itemTime(items[index - 1]) : undefined;
             const stamp = showStamp(at, previous) ? (
-              <Text className="mb-2 mt-4 text-center text-[0.75rem] text-muted">
+              <Text className="mb-2 mt-4 text-center text-[0.8125rem] text-muted">
                 {formatStamp(at)}
               </Text>
             ) : null;
@@ -727,7 +748,7 @@ export default function ChatDetailScreen() {
                 {other?.avatarUrl ? (
                   <Image source={{ uri: other.avatarUrl }} className="h-full w-full" />
                 ) : (
-                  <Text className="text-[0.75rem] font-semibold text-brand-text">
+                  <Text className="text-[0.8125rem] font-semibold text-brand-text">
                     {initials(nameOf(other))}
                   </Text>
                 )}
@@ -782,7 +803,11 @@ export default function ChatDetailScreen() {
               </Text>
               {chat.agreedPrice != null || chat.serviceId?.price != null ? (
                 <Text className="text-[0.8125rem] font-semibold text-brand-text">
-                  {(chat.agreedPrice ?? chat.serviceId?.price ?? 0).toLocaleString('nb-NO')} kr
+                  {(chat.agreedPrice != null
+                    ? nok(chat, 'agreedPrice')
+                    : nok(chat.serviceId, 'price')
+                  ).toLocaleString('nb-NO')}{' '}
+                  kr
                 </Text>
               ) : null}
             </View>

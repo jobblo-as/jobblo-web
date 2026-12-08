@@ -42,6 +42,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useJobDetails } from '../../../src/hooks/useJobDetails';
 import { usePlans } from '../../../src/hooks/useMembership';
 import { getContactEntitlements } from '../../../src/services/plans.service';
+import { queryKeys } from '../../../src/queryKeys';
 import { contactUsage } from '../../../src/utils/contactUsage';
 import { useApplyMutation } from '../../../src/hooks/useApplyMutation';
 import { useConnectStatus } from '../../../src/hooks/usePayout';
@@ -51,6 +52,8 @@ import { useAuthStore } from '../../../src/store/authStore';
 import { ErrorState } from '../../../src/components/ui/ErrorState';
 import { EmptyState } from '../../../src/components/ui/EmptyState';
 import { ApplyModal } from '../../../src/components/domain/ApplyModal';
+import { ContactLimitSheet } from '../../../src/components/domain/ContactLimitSheet';
+import { contactLimitFrom, type ContactLimit } from '../../../src/utils/contactLimit';
 import { SaveToListSheet } from '../../../src/components/domain/SaveToListSheet';
 import { ReportJobSheet } from '../../../src/components/domain/ReportJobSheet';
 import { JobAreaMap } from '../../../src/components/domain/JobAreaMap';
@@ -60,8 +63,8 @@ import { ImageViewer } from '../../../src/components/ui/ImageViewer';
 import { JobTextCover } from '../../../src/components/JobTextCover';
 import { applyBlockReason } from '../../../src/utils/applyBlock';
 import { serviceStatusLabel } from '../../../src/components/domain/ServiceStatusBadge';
-import { MEMBERSHIP_ENABLED } from '../../../src/config/features';
 import { EQUIPMENT_LABELS, type Job } from '../../../src/types/Jobs';
+import type { CreateJobRequestPayload } from '../../../src/types/Application';
 import { JobDetailSkeleton } from '../../../src/components/skeletons/ScreenSkeletons';
 import { TC, tc } from '../../../src/theme/colors';
 
@@ -194,6 +197,8 @@ function JobDetailsScreen() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuthStore();
   const { data: job, isLoading, isError, error, refetch } = useJobDetails(id ?? '');
+  // The owner's "Betal trygt med SafePay" choice (on unless they chose direct payment).
+  const jobUsesSafePay = job?.safePayPreferred !== false;
   const requestsQuery = useMyJobRequests(isAuthenticated && !!id);
   const connectStatusQuery = useConnectStatus(isAuthenticated);
   useFocusEffect(
@@ -221,6 +226,11 @@ function JobDetailsScreen() {
   }, [isFocused, pastPhoto]);
   const [isApplyModalOpen, setIsApplyModalOpen] = React.useState(false);
   const [applyError, setApplyError] = React.useState<string | null>(null);
+  // No contacts left / business without a plan: a sheet with the way forward, not an error line.
+  const [contactLimit, setContactLimit] = React.useState<ContactLimit | null>(null);
+  // The application to send again once an extra contact is paid.
+  const lastApplyMessage = React.useRef<string>('');
+  const lastWantsSafePay = React.useRef(false);
   const [saveSheetVisible, setSaveSheetVisible] = React.useState(false);
   const [reportVisible, setReportVisible] = React.useState(false);
   const [activeImage, setActiveImage] = React.useState(0);
@@ -232,7 +242,7 @@ function JobDetailsScreen() {
   // "Kontakter denne perioden", as on the web's job page.
   const currentUserId = user ? String((user as any)._id ?? (user as any).id ?? '') : '';
   const entitlementsQuery = useQuery({
-    queryKey: ['contact-entitlements', currentUserId],
+    queryKey: queryKeys.subscription.entitlements(currentUserId),
     queryFn: getContactEntitlements,
     enabled: isAuthenticated,
     retry: false,
@@ -263,6 +273,12 @@ function JobDetailsScreen() {
     },
     onError: (error: any) => {
       const errorData = error.response?.data;
+      const limit = contactLimitFrom(error.response?.status, errorData);
+      if (limit) {
+        setIsApplyModalOpen(false);
+        setContactLimit(limit);
+        return;
+      }
       let errorMessage = 'Kunne ikke sende forespørsel. Prøv igjen senere.';
 
       if (error.response?.status === 403 && errorData?.isDelayed) {
@@ -270,10 +286,6 @@ function JobDetailsScreen() {
           (new Date(errorData.unlockAt).getTime() - Date.now()) / 60000
         );
         errorMessage = `Du må vente ${minutesLeft} minutter før du kan søke på nytt.`;
-      } else if (error.response?.status === 402) {
-        errorMessage = MEMBERSHIP_ENABLED
-          ? 'Du har nådd din månedlige grense for kontakter. Oppgrader planen din for å søke videre.'
-          : 'Du har nådd din månedlige grense for kontakter.';
       } else if (errorData?.code === 'STRIPE_CONNECT_REQUIRED') {
         void connectStatusQuery.refetch();
         errorMessage =
@@ -318,9 +330,13 @@ function JobDetailsScreen() {
   );
   const imageList = Array.isArray(job?.images) && job.images.length > 0 ? job.images : [];
 
+  // A renovation project takes offers (renovation PDF section 10).
+  const isRenovation = Boolean(job?.renovation);
   const primaryCtaLabel = !isAuthenticated
-    ? 'Logg inn for å søke'
-    : (blockReason ?? 'Søk på oppdraget');
+    ? isRenovation
+      ? 'Logg inn for å sende tilbud'
+      : 'Logg inn for å søke'
+    : (blockReason ?? (isRenovation ? 'Send tilbud' : 'Søk på oppdraget'));
   const primaryDisabled = isAuthenticated && !!blockReason;
 
   const handleShare = async () => {
@@ -345,11 +361,20 @@ function JobDetailsScreen() {
       setIsApplyModalOpen(true);
     });
 
-  const handleApplySubmit = (payload: any) => {
-    if (connectStatusQuery.data?.payoutReady !== true) return;
+  const handleApplySubmit = (payload: CreateJobRequestPayload) => {
+    // Payout set-up is needed only when SafePay may be used (owner's choice or the applicant's).
+    if (
+      (jobUsesSafePay || payload.providerWantsSafePay) &&
+      connectStatusQuery.data?.payoutReady !== true
+    )
+      return;
+    lastApplyMessage.current = payload.message ?? '';
+    lastWantsSafePay.current = payload.providerWantsSafePay === true;
     applyToJob({
       serviceId: id ?? '',
       message: payload.message,
+      providerWantsSafePay: payload.providerWantsSafePay,
+      ...(payload.offer && { offer: payload.offer }),
     });
   };
 
@@ -558,15 +583,22 @@ function JobDetailsScreen() {
             <>
               <TouchableOpacity
                 onPress={() =>
-                  router.push({
-                    pathname: '/(app)/job-applicants/[serviceId]',
-                    params: { serviceId: id ?? '' },
-                  })
+                  isRenovation
+                    ? router.push({
+                        pathname: '/(app)/renovation-offers',
+                        params: { id: id ?? '' },
+                      })
+                    : router.push({
+                        pathname: '/(app)/job-applicants/[serviceId]',
+                        params: { serviceId: id ?? '' },
+                      })
                 }
                 className="h-12 items-center justify-center rounded-lg bg-brand"
                 activeOpacity={0.9}
               >
-                <Text className="text-[1.0625rem] font-semibold text-white">Se søkere</Text>
+                <Text className="text-[1.0625rem] font-semibold text-white">
+                  {isRenovation ? 'Se tilbud' : 'Se søkere'}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() =>
@@ -614,6 +646,18 @@ function JobDetailsScreen() {
               </Text>
             </TouchableOpacity>
           )}
+          {/* A renovation project with an accepted offer: its contract, for both parties. */}
+          {job?.renovation?.acceptedRequestId && (isOwner || myRequestStatuses.has('accepted')) ? (
+            <TouchableOpacity
+              onPress={() =>
+                router.push({ pathname: '/(app)/renovation-contract', params: { id: id ?? '' } })
+              }
+              className="h-12 items-center justify-center rounded-lg border border-brand-text"
+              activeOpacity={0.9}
+            >
+              <Text className="text-[1.0625rem] font-semibold text-brand-text">Se avtalen</Text>
+            </TouchableOpacity>
+          ) : null}
           {justApplied ? (
             <View
               testID="apply-success"
@@ -886,9 +930,11 @@ function JobDetailsScreen() {
           visible
           onClose={() => setIsApplyModalOpen(false)}
           onSubmit={handleApplySubmit}
+          offerMode={isRenovation}
           jobTitle={job?.title}
           isLoading={isApplyLoading}
           error={applyError}
+          offerSafePayChoice={!jobUsesSafePay}
           connectStatus={
             connectStatusQuery.isLoading
               ? 'loading'
@@ -909,6 +955,27 @@ function JobDetailsScreen() {
           }}
         />
       ) : null}
+
+      <ContactLimitSheet
+        limit={contactLimit}
+        serviceId={id ?? ''}
+        onClose={() => setContactLimit(null)}
+        onPaid={() => {
+          // The extra contact is for this job: send the same application again.
+          setContactLimit(null);
+          setApplyError(null);
+          setIsApplyModalOpen(true);
+          applyToJob({
+            serviceId: id ?? '',
+            message: lastApplyMessage.current,
+            providerWantsSafePay: lastWantsSafePay.current,
+          });
+        }}
+        onUpgrade={() => {
+          setContactLimit(null);
+          router.push('/profile/membership');
+        }}
+      />
 
       <SaveToListSheet
         visible={saveSheetVisible}
