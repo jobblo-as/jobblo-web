@@ -14,8 +14,7 @@ const jobDraftSchema = new mongoose.Schema(
     // Photos uploaded for this draft (POST /api/job-drafts/:id/images), so the draft keeps its
     // pictures on every device. Server-written only: publishing trusts these, never `data`.
     images: [{ _id: false, url: String, blobName: String, ogUrl: String, ogBlobName: String }],
-    // Set once by the renovation planner ("Legg ut og få tilbud"), checked by parseProject. The
-    // form's autosave never sends it, so it survives every edit and goes onto the published job.
+    // Optional renovation-project data, checked by parseProject and preserved through edits.
     renovation: { type: projectSchema, default: undefined },
   },
   { timestamps: true }

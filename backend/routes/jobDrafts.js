@@ -65,7 +65,7 @@ router.post('/', async (req, res, next) => {
   try {
     const { json, title, error } = parseBody(req.body);
     if (error) return res.status(400).json({ error });
-    // The renovation planner's plan ("Legg ut og få tilbud"); only on create, never on edit.
+    // Optional renovation-project data; only set on create, never from the general form autosave.
     let renovation;
     if (req.body?.renovation !== undefined) {
       const parsed = parseProject(req.body.renovation);

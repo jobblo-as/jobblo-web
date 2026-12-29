@@ -1,6 +1,6 @@
 # MEMORY — project ki abhi ki halat
 
-> Last update: **2026-11-10**. Har task ke baad upar "Log" me ek line (tareekh + kya + kahan). Purani `WORKLOG.md` aur `B2C-FIXLOG.md` ka saar neeche hai.
+> Last update: **2026-12-29**. Har task ke baad upar "Log" me ek line (tareekh + kya + kahan). Purani `WORKLOG.md` aur `B2C-FIXLOG.md` ka saar neeche hai.
 
 ## Abhi kahan hain
 
@@ -24,6 +24,7 @@
 
 ## Log (naya upar)
 
+- 2026-12-29: Oppussingskalkulator web/app pages, routes, promos, saved-plan UI, FINN and AI facts APIs removed. Renovation project marketplace remains; its shared estimate/pricing logic and catalogue are retained. Legacy plan model remains only for account-deletion cleanup. Web E2E covers the removed URL and continued project listing.
 - 2026-11-25: One contact per job and person: consumeApplicationContact({previousJobRequestIds}) reuses an earlier consumed job-request contact or consumed ExtraContactPurchase for the same job, so applying again after a decline/withdrawal is free (releaseContact is never called, so contacts are never returned). A free "Send melding before applying" flow was built and then removed on the owner's request the same day: chat still needs an application. Tests: subscriptionV2Entitlements reapply cases.
 - 2026-11-25: Apply writes the contact, the JobRequest and the first chat in one transaction (orderController.createJobRequest; Chat.findOne/create use the session). A failed chat write now rolls back the contact and the application (503 APPLICATION_CREATION_UNAVAILABLE) instead of leaving a spent contact without a chat. Tests: jobRequestContactUsage, applyChatTransaction.realmongo.
 - 2026-11-25: Settings "Kontakter" page for users (web /settings/contacts, app profile/settings/contacts): GET /api/stripe/v2/contacts returns the current balance, periods, each application with how it was paid (included/extra/released/reused/free) and extra purchases. The history builder moved from contactsAdminController to services/subscriptions/contactHistory.js (shared with admin; new "reused" kind = re-apply to a job already paid for). Fixed the app usePublicSettings path (/api/api/config/public -> /config/public; the app always used defaults). Tests: adminContacts.realmongo, e2e settings-contacts.

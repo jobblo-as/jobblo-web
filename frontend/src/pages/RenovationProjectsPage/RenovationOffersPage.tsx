@@ -22,7 +22,7 @@ import {
   type ProjectOffer,
   type RenovationProject,
 } from '../../features/renovation/renovationAPI';
-import { kr, range } from '../RenovationPlannerPage/styles';
+import { kr, range } from './styles';
 
 const date = (value: string) =>
   new Date(value).toLocaleDateString('nb-NO', { day: 'numeric', month: 'short', year: 'numeric' });

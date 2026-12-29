@@ -8,7 +8,6 @@ import { SafePayExplainer } from '../../src/components/landing/SafePayExplainer'
 import { HowItWorks } from '../../src/components/landing/HowItWorks';
 import { Jobs } from '../../src/components/landing/Jobs';
 import { CTABand } from '../../src/components/landing/CTABand';
-import { RenovationTeaser } from '../../src/components/landing/RenovationTeaser';
 import { TC } from '../../src/theme/colors';
 
 export default function WelcomeScreen() {
@@ -24,7 +23,6 @@ export default function WelcomeScreen() {
           <Categories />
           <SafePayExplainer />
           <HowItWorks />
-          <RenovationTeaser />
           <Jobs />
           <CTABand />
         </View>

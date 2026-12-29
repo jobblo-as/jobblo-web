@@ -26,7 +26,7 @@ import {
   type RenovationContract,
 } from '../../features/renovation/renovationAPI';
 import { useCreateSafePayContractMutation } from '../../features/applicants/hooks';
-import { chipClass, kr } from '../RenovationPlannerPage/styles';
+import { chipClass, kr } from './styles';
 
 const longDate = (value: string | null) =>
   value

@@ -1,12 +1,10 @@
 const { renovation: CONFIG } = require('../../config/jobblo-pricing-config.json');
 
 /**
- * Renovation planner ("Oppussingskalkulator"): the price estimate.
+ * Shared validation and pricing for renovation projects.
  *
- * Pure arithmetic over `renovation` in jobblo-pricing-config.json. No AI here on purpose:
- * the same plan must always give the same numbers, and the numbers must come from the
- * rates the business set, not from a model. The AI only reads the listing text
- * (aiController.renovationFacts); this turns the user's choices into kroner.
+ * Pure arithmetic over `renovation` in jobblo-pricing-config.json, so project estimates always
+ * use the rates the business set, not a model.
  */
 
 const SCOPES = ['surface', 'full'];

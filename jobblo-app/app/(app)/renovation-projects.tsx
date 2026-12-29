@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Hammer, Home, MapPin } from 'lucide-react-native';
 import { ScreenHeader } from '../../src/components/ui/ScreenHeader';
@@ -54,9 +54,8 @@ const range = (low: number, high: number) =>
 const digits = (value: string) => value.replace(/\D/g, '');
 
 /**
- * "Oppussingsprosjekter" (renovation PDF section 9; the web's /oppussing): projects posted from
- * the planner. Businesses with an active business subscription see every open project and send
- * offers on the job page; everyone else sees only their own. The server decides who sees what.
+ * "Oppussingsprosjekter" (renovation PDF section 9; the web's /oppussing). Businesses with an
+ * active subscription see every open project and send offers; everyone else sees only their own.
  */
 export default function RenovationProjectsScreen() {
   const router = useRouter();
@@ -102,7 +101,7 @@ export default function RenovationProjectsScreen() {
     >
       <ScreenHeader
         title="Oppussingsprosjekter"
-        subtitle="Prosjekter lagt ut fra oppussingskalkulatoren, med boligens fakta, kundens budsjett og Jobblos prisanslag."
+        subtitle="Oppussingsprosjekter med boligens fakta, kundens budsjett og Jobblos prisanslag."
         icon={Hammer}
         backLabel="Tilbake"
       />
@@ -133,8 +132,8 @@ export default function RenovationProjectsScreen() {
           </Text>
           <View className="mt-4 gap-2">
             <Button
-              label="Lag et prosjekt i kalkulatoren"
-              onPress={() => router.push('/renovation' as Href)}
+              label="Legg ut oppdrag"
+              onPress={() => router.push({ pathname: '/(app)/create-job' })}
             />
             <Button
               variant="secondary"

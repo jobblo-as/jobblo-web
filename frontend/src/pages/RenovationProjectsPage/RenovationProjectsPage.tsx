@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calculator, Home, Loader2, MapPin } from 'lucide-react';
+import { Home, Loader2, MapPin } from 'lucide-react';
 import {
   CARD,
   CONTAINER,
@@ -20,8 +20,8 @@ import type {
   Quality,
   RenovationProject,
 } from '../../features/renovation/renovationAPI';
-import { NumberField, PlannerSelect } from '../RenovationPlannerPage/parts';
-import { chipClass, kr, range } from '../RenovationPlannerPage/styles';
+import { NumberField, FilterSelect } from './parts';
+import { chipClass, kr, range } from './styles';
 
 const EMPTY_FILTERS: ProjectFilters = {
   county: '',
@@ -45,9 +45,8 @@ const STATUS_NO: Record<string, string> = {
 const digits = (value: string) => value.replace(/\D/g, '');
 
 /**
- * "Oppussing" (PDF section 9): renovation projects posted from the planner. Businesses with an
- * active business subscription see every open project and send offers on the job page; everyone
- * else sees only their own. The server decides who sees what; this page only shows it.
+ * "Oppussing" (PDF section 9): businesses with an active subscription see every open project
+ * and can send offers; everyone else sees only their own. The server decides who sees what.
  */
 export default function RenovationProjectsPage() {
   const [filters, setFilters] = useState<ProjectFilters>(EMPTY_FILTERS);
@@ -73,8 +72,8 @@ export default function RenovationProjectsPage() {
           Oppussings<span className="text-[#2E6641]">prosjekter</span>
         </h1>
         <p className={`mt-4 max-w-[60ch] ${SUBHEADING}`}>
-          Prosjekter lagt ut fra oppussingskalkulatoren, med boligens fakta, kundens budsjett og
-          Jobblos prisanslag. Åpne et prosjekt for å sende tilbud.
+          Oppussingsprosjekter med boligens fakta, kundens budsjett og Jobblos prisanslag. Åpne et
+          prosjekt for å sende tilbud.
         </p>
 
         {data?.access === 'all' && (
@@ -108,9 +107,8 @@ export default function RenovationProjectsPage() {
               tilbud. Privatpersoner ser bare sine egne.
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
-              <Link to="/oppussingskalkulator" className={PRIMARY_BUTTON}>
-                <Calculator size={18} aria-hidden />
-                Lag et prosjekt i kalkulatoren
+              <Link to="/Publish-job" className={PRIMARY_BUTTON}>
+                Legg ut oppdrag
               </Link>
               <Link to="/membership" className={SECONDARY_BUTTON}>
                 Se bedriftsabonnement
@@ -124,21 +122,21 @@ export default function RenovationProjectsPage() {
             className={`${CARD} mt-6 grid items-end gap-4 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-5`}
             aria-label="Filtre"
           >
-            <PlannerSelect
+            <FilterSelect
               ariaLabel="Fylke"
               value={filters.county}
               onChange={(county) => set({ county })}
               emptyLabel="Hele landet"
               options={counties.map((c) => ({ value: c.code, label: c.name }))}
             />
-            <PlannerSelect
+            <FilterSelect
               ariaLabel="Type"
               value={filters.area}
               onChange={(area) => set({ area: area as AreaKey | '' })}
               emptyLabel="Alle typer"
               options={(catalogue?.areas ?? []).map((a) => ({ value: a.key, label: a.label }))}
             />
-            <PlannerSelect
+            <FilterSelect
               ariaLabel="Kvalitet"
               value={filters.quality}
               onChange={(quality) => set({ quality: quality as Quality | '' })}

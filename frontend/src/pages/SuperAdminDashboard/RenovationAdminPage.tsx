@@ -42,8 +42,8 @@ const CONTRACT_LABEL = (c: AdminRenovationProject['contract']) => {
 };
 
 /**
- * Super admin: every renovation project from the planner (PDF sections 1–11) with where it is in
- * the flow: offers, accepted offer, contract and signatures (BankID), SafePay order. Read-only.
+ * Super admin: renovation projects (PDF sections 1–11), their offers, contracts, signatures,
+ * BankID and SafePay orders. Read-only.
  */
 export default function RenovationAdminPage() {
   const [page, setPage] = useState(1);
@@ -170,7 +170,7 @@ export default function RenovationAdminPage() {
     <div className="space-y-5">
       <AdminPageHeader
         title="Oppussing"
-        description="Prosjekter fra oppussingskalkulatoren: tilbud, avtale, signering (BankID) og SafePay. Kun lesing."
+        description="Oppussingsprosjekter: tilbud, avtale, signering (BankID) og SafePay. Kun lesing."
       />
 
       <section
@@ -182,7 +182,7 @@ export default function RenovationAdminPage() {
           value={s?.projects ?? 0}
           icon={<Hammer />}
           loading={summaryQuery.isLoading}
-          hint={s ? `${s.open} åpne · ${s.taken} tatt · ${s.plans} lagrede planer` : undefined}
+          hint={s ? `${s.open} åpne · ${s.taken} tatt` : undefined}
         />
         <StatCard
           label="Tilbud"
@@ -221,7 +221,7 @@ export default function RenovationAdminPage() {
         error={isError}
         onRetry={() => void refetch()}
         emptyTitle="Ingen oppussingsprosjekter"
-        emptyDescription="Prosjekter dukker opp her når noen legger ut en plan fra kalkulatoren."
+        emptyDescription="Prosjekter dukker opp her når en kunde legger ut et oppussingsoppdrag."
         pagination={data?.pagination ?? undefined}
         onPageChange={setPage}
         toolbar={

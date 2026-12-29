@@ -1,6 +1,5 @@
 const Service = require('../../models/Service');
 const JobRequest = require('../../models/JobRequest');
-const RenovationPlan = require('../../models/RenovationPlan');
 const RenovationContract = require('../../models/RenovationContract');
 const Order = require('../../models/Order');
 const { estimateProject } = require('../../services/renovation/project');
@@ -108,8 +107,7 @@ async function related(serviceIds) {
 const getSummary = asyncHandler(async (req, res) => {
   const projectFilter = { 'renovation.plan': { $exists: true } };
   const projectIds = (await Service.find(projectFilter).select('_id').lean()).map((s) => s._id);
-  const [plans, projects, taken, offers, acceptedOffers, contracts, orders] = await Promise.all([
-    RenovationPlan.countDocuments(),
+  const [projects, taken, offers, acceptedOffers, contracts, orders] = await Promise.all([
     Service.countDocuments(projectFilter),
     Service.countDocuments({ ...projectFilter, 'renovation.acceptedRequestId': { $ne: null } }),
     JobRequest.countDocuments({ serviceId: { $in: projectIds }, offer: { $exists: true } }),
@@ -140,7 +138,6 @@ const getSummary = asyncHandler(async (req, res) => {
   ]);
   const c = contracts[0] || {};
   return sendSuccess(res, {
-    plans,
     projects,
     open: projects - taken,
     taken,

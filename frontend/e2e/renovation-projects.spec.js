@@ -188,15 +188,11 @@ test('private user without projects, on a phone: empty state, no sideways scroll
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
-test('signed out: /oppussing asks to log in; the planner links to the page', async ({ page }) => {
-  await mockApi(page, {
-    routes: {
-      'GET /api/renovation/catalogue': async () =>
-        (await page.request.get(`${API}/api/renovation/catalogue`)).json(),
-    },
-  });
+test('signed out: /oppussing asks to log in; calculator route is gone', async ({ page }) => {
+  await mockApi(page, {});
   await page.goto('/oppussingskalkulator');
-  await expect(page.getByTestId('planner-projects-link')).toHaveAttribute('href', '/oppussing');
+  await expect(page.getByRole('heading', { name: 'Siden finnes ikke' })).toBeVisible();
+
   await page.goto('/oppussing');
   await expect(page).not.toHaveURL(/\/oppussing$/);
 });

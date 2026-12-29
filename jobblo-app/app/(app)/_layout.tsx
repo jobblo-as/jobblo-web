@@ -181,7 +181,6 @@ export default function AppLayout() {
         <Tabs.Screen name="provider" />
         <Tabs.Screen name="safepay" />
         <Tabs.Screen name="disputes" />
-        <Tabs.Screen name="renovation" />
         <Tabs.Screen name="renovation-offers" />
         <Tabs.Screen name="renovation-contract" />
         <Tabs.Screen name="renovation-projects" />

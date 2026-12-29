@@ -40,7 +40,6 @@ const JobRequest = require('../models/JobRequest');
 const Chat = require('../models/ChatMessage');
 const User = require('../models/User');
 const RenovationContract = require('../models/RenovationContract');
-const RenovationPlan = require('../models/RenovationPlan');
 const Order = require('../models/Order');
 
 const uri = process.env.SAFEPAY_REAL_MONGO_URI;
@@ -139,12 +138,6 @@ run('renovation in the super admin dashboard (real MongoDB)', () => {
         password: 'x'.repeat(20),
       },
     ]);
-    await RenovationPlan.create({
-      user: KARI,
-      title: 'Plan',
-      plan: { facts: {}, quality: 'standard', areas: [] },
-    });
-
     // Three projects at three stages: posted, offers, and all the way to a SafePay order.
     posted = await project('Bare lagt ut');
     withOffer = await project('Har tilbud');
@@ -189,11 +182,10 @@ run('renovation in the super admin dashboard (real MongoDB)', () => {
     await request(app).get('/api/admin/renovation/summary').set(as(FIRMA, 'developer')).expect(403);
   });
 
-  it('summary counts plans, projects, offers, contracts and SafePay orders', async () => {
+  it('summary counts projects, offers, contracts and SafePay orders', async () => {
     const { body } = await admin('/summary').expect(200);
     expect(body.success).toBe(true);
     expect(body.data).toMatchObject({
-      plans: 1,
       projects: 3,
       open: 2,
       taken: 1,

@@ -31,7 +31,6 @@ export const STAGE_LABELS: Record<RenovationStage, string> = {
 type Person = { _id: string; name: string; email: string } | null;
 
 export interface RenovationSummary {
-  plans: number;
   projects: number;
   open: number;
   taken: number;

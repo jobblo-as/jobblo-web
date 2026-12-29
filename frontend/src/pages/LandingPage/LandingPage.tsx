@@ -8,7 +8,6 @@ import { HowItWorks } from '../../components/landing/HowItWorks.tsx';
 import { Jobs } from '../../components/landing/Jobs.tsx';
 import { TrustBar } from '../../components/landing/TrustBar.tsx';
 import { CTABand } from '../../components/landing/CTABand.tsx';
-import { RenovationTeaser } from '../../components/landing/RenovationTeaser.tsx';
 import { getCookieConsent } from '../../utils/cookieConsent';
 import { CONTAINER } from '../../theme/brand';
 
@@ -62,8 +61,6 @@ export default function LandingPage() {
       <SafePayExplainer />
 
       <HowItWorks />
-
-      <RenovationTeaser />
 
       {showAds && (
         <div className={CONTAINER}>
