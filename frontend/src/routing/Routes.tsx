@@ -320,6 +320,9 @@ const HomepageCMSPage = lazy(() => import('../pages/SuperAdminDashboard/Homepage
 const CampaignManagementPage = lazy(
   () => import('../pages/SuperAdminDashboard/CampaignManagementPage.tsx')
 );
+const CampaignCompetitionPage = lazy(
+  () => import('../pages/SuperAdminDashboard/CampaignCompetitionPage.tsx')
+);
 const GlobalSettingsPage = lazy(
   () => import('../pages/SuperAdminDashboard/GlobalSettingsPage.tsx')
 );
@@ -493,6 +496,7 @@ export const routes: RouteObject[] = [
       // The pricing page was folded into /membership; old links and bookmarks still land.
       { path: 'pricing', element: <Navigate to="/membership" replace /> },
       { path: 'kampanjevilkar', element: withSuspense(CampaignTermsPage) },
+      { path: 'konkurranseregler', element: withSuspense(CampaignTermsPage) },
       { path: 'upcoming', element: withSuspense(UpcomingFeatures) },
       { path: '*', element: withSuspense(NotFoundPage) },
     ],
@@ -574,6 +578,7 @@ export const routes: RouteObject[] = [
       { path: 'feature-flags', element: <Navigate to="/developer/flags" replace /> },
       { path: 'homepage-cms', element: withSuspense(HomepageCMSPage) },
       { path: 'campaigns', element: withSuspense(CampaignManagementPage) },
+      { path: 'campaigns/competition/:month', element: withSuspense(CampaignCompetitionPage) },
       { path: 'settings', element: withSuspense(GlobalSettingsPage) },
       { path: 'navigation-footer', element: withSuspense(NavigationFooterPage) },
       { path: 'announcements', element: withSuspense(AnnouncementsPage) },

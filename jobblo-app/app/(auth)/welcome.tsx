@@ -8,6 +8,7 @@ import { SafePayExplainer } from '../../src/components/landing/SafePayExplainer'
 import { HowItWorks } from '../../src/components/landing/HowItWorks';
 import { Jobs } from '../../src/components/landing/Jobs';
 import { CTABand } from '../../src/components/landing/CTABand';
+import { CampaignExperience } from '../../src/components/landing/CampaignExperience';
 import { TC } from '../../src/theme/colors';
 
 export default function WelcomeScreen() {
@@ -18,6 +19,7 @@ export default function WelcomeScreen() {
         contentContainerStyle={{ paddingBottom: 24 }}
       >
         <View>
+          <CampaignExperience />
           <HomeHero />
           <TrustBar />
           <Categories />

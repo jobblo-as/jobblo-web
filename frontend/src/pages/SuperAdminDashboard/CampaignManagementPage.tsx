@@ -11,7 +11,9 @@ import {
   ScrollText,
   Sparkles,
   Trash2,
+  Users,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import {
   AdminEmptyState,
@@ -52,6 +54,7 @@ import type { Campaign } from '../../api/admin/campaigns';
 type EditableCampaign = Omit<Campaign, '_id'>;
 type EditorSection = 'campaign' | 'banner' | 'popup' | 'terms';
 type CampaignStatus = 'active' | 'inactive' | 'pending' | 'closed';
+type CampaignView = 'list' | 'detail' | 'edit';
 
 const statusOf = (campaign: Campaign, now = Date.now()): CampaignStatus => {
   if (!campaign.enabled) return 'inactive';
@@ -86,6 +89,46 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
   );
 }
 
+function CampaignDetailSection({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-labelledby={id} className="space-y-3">
+      <h2 id={id} className="text-base font-semibold text-foreground">
+        {title}
+      </h2>
+      <Card>
+        <CardContent>
+          <dl className="grid gap-4 sm:grid-cols-2">{children}</dl>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
+
+function CampaignDetailField({
+  label,
+  children,
+  className = '',
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`min-w-0 space-y-1 ${className}`}>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="break-words text-sm text-foreground">{children}</dd>
+    </div>
+  );
+}
+
 export default function CampaignManagementPage() {
   const { data: campaigns = [], isLoading, isError, refetch } = useCampaigns();
   const { data: campaignDefaults, isLoading: isLoadingDefaults } = useCampaignDefaults();
@@ -93,7 +136,7 @@ export default function CampaignManagementPage() {
   const deleteMutation = useDeleteCampaign();
   const updateMutation = useUpdateCampaign();
   const [selectedId, setSelectedId] = useState('');
-  const [view, setView] = useState<'list' | 'edit'>('list');
+  const [view, setView] = useState<CampaignView>('list');
   const [isNewCampaign, setIsNewCampaign] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -110,13 +153,23 @@ export default function CampaignManagementPage() {
       return matchesSearch && matchesStatus;
     });
   }, [campaigns, search, statusFilter]);
+  const openDetails = (campaign: Campaign) => {
+    setSelectedId(campaign._id);
+    setView('detail');
+  };
   const campaignColumns: ColumnDef<Campaign>[] = [
     {
       key: 'campaign',
       header: 'Kampanje',
       render: (campaign) => (
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-foreground">{campaign.name}</p>
+          <button
+            type="button"
+            className="block max-w-full truncate rounded-sm text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+            onClick={() => openDetails(campaign)}
+          >
+            {campaign.name}
+          </button>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {campaign.bannerCtaLabel} · Popup {campaign.popupDelayMs / 1000}s
           </p>
@@ -188,8 +241,46 @@ export default function CampaignManagementPage() {
     (field: keyof EditableCampaign) =>
     (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const { value } = event.target;
-      setForm((previous) => (previous ? { ...previous, [field]: value } : previous));
+      setForm((previous) =>
+        previous
+          ? {
+              ...previous,
+              [field]: value,
+              ...(field === 'disclaimer' && previous.kind === 'monthlyCompetition'
+                ? { rulesApproved: false }
+                : {}),
+            }
+          : previous
+      );
     };
+
+  const changeCompetitionMonth = (event: ChangeEvent<HTMLInputElement>) => {
+    const month = event.target.value;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return;
+    const [year, monthNumber] = month.split('-').map(Number);
+    const monthName = new Intl.DateTimeFormat('nb-NO', {
+      timeZone: 'Europe/Oslo',
+      month: 'long',
+    }).format(new Date(Date.UTC(year, monthNumber - 1, 1)));
+    const entryText = `Legg ut et oppdrag i ${monthName} og bli med i trekningen av 10 × 1 500 kr!`;
+    const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+    setForm((previous) =>
+      previous
+        ? {
+            ...previous,
+            competitionMonth: month,
+            name: `Månedskonkurranse ${monthName} ${year}`,
+            startDate: `${month}-01`,
+            endDate: lastDay,
+            bannerText: entryText,
+            popupVersionA: entryText,
+            popupVersionB: entryText,
+            disclaimer: `Utkast til konkurranseregler for ${monthName} ${year}. Alle som publiserer minst ett oppdrag i måneden deltar med én deltakelse per bruker. Oppdraget må være ekte og fortsatt aktivt når trekningen gjennomføres. Slettede eller falske oppdrag teller ikke. Kun brukere med verifisert BankID kan vinne. Det trekkes 10 vinnere som får 1 500 kr hver. Endelig regeltekst må bekreftes før kampanjen publiseres.`,
+            rulesApproved: false,
+          }
+        : previous
+    );
+  };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -217,17 +308,21 @@ export default function CampaignManagementPage() {
     }
   };
 
-  const openCreate = () => {
+  const openCreate = (kind: 'promotion' | 'monthlyCompetition' = 'promotion') => {
     if (!campaignDefaults) {
       toast.error('Kampanjestandarder lastes fortsatt. Prøv igjen om litt.');
       return;
     }
+    const defaults =
+      kind === 'monthlyCompetition'
+        ? campaignDefaults.monthlyCompetition
+        : campaignDefaults.defaults;
     setForm({
-      ...campaignDefaults,
-      name: '',
+      ...defaults,
+      name: kind === 'promotion' ? '' : defaults.name,
       enabled: false,
-      startDate: dateInput(campaignDefaults.startDate),
-      endDate: dateInput(campaignDefaults.endDate),
+      startDate: dateInput(defaults.startDate),
+      endDate: dateInput(defaults.endDate),
     });
     setSelectedId('');
     setIsNewCampaign(true);
@@ -334,31 +429,45 @@ export default function CampaignManagementPage() {
                 <span className="text-sm text-muted-foreground">{form.enabled ? 'På' : 'Av'}</span>
                 <Switch
                   checked={form.enabled}
+                  disabled={form.kind === 'monthlyCompetition' && !form.rulesApproved}
                   onCheckedChange={(enabled) => setForm({ ...form, enabled })}
                   aria-label="Aktiver kampanje"
                 />
               </label>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Startdato" id="campaign-start-date">
+            {form.kind === 'monthlyCompetition' ? (
+              <Field label="Konkurransemåned" id="competition-month">
                 <Input
-                  id="campaign-start-date"
-                  type="date"
-                  value={form.startDate}
-                  onChange={change('startDate')}
+                  id="competition-month"
+                  type="month"
+                  value={form.competitionMonth ?? ''}
+                  disabled={form.enabled || form.rulesApproved}
+                  onChange={changeCompetitionMonth}
                   required
                 />
               </Field>
-              <Field label="Sluttdato" id="campaign-end-date">
-                <Input
-                  id="campaign-end-date"
-                  type="date"
-                  value={form.endDate}
-                  onChange={change('endDate')}
-                  required
-                />
-              </Field>
-            </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Startdato" id="campaign-start-date">
+                  <Input
+                    id="campaign-start-date"
+                    type="date"
+                    value={form.startDate}
+                    onChange={change('startDate')}
+                    required
+                  />
+                </Field>
+                <Field label="Sluttdato" id="campaign-end-date">
+                  <Input
+                    id="campaign-end-date"
+                    type="date"
+                    value={form.endDate}
+                    onChange={change('endDate')}
+                    required
+                  />
+                </Field>
+              </div>
+            )}
           </section>
         );
       case 'banner':
@@ -437,6 +546,11 @@ export default function CampaignManagementPage() {
                 />
               </Field>
             </div>
+            {form.kind === 'monthlyCompetition' && (
+              <p className="text-sm text-muted-foreground">
+                Popup vises én gang per nettleser og lagres lokalt for denne besøkende.
+              </p>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Knappetekst" id="campaign-popup-label">
                 <Input
@@ -476,7 +590,7 @@ export default function CampaignManagementPage() {
                   type="number"
                   min={1 / 60}
                   max={8760}
-                  step="0.25"
+                  step={1 / 60}
                   value={form.popupCooldownMs / 3600000}
                   onChange={(event) =>
                     setForm({ ...form, popupCooldownMs: Number(event.target.value) * 3600000 })
@@ -498,6 +612,22 @@ export default function CampaignManagementPage() {
                 Fullstendige vilkår vises på den offentlige vilkårssiden.
               </p>
             </div>
+            {form.kind === 'monthlyCompetition' && (
+              <div className="flex flex-col justify-between gap-3 rounded-md border border-border bg-muted/50 p-4 sm:flex-row sm:items-center">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Reglene er godkjent</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Aktiver bare etter at endelig regeltekst er godkjent.
+                  </p>
+                </div>
+                <Switch
+                  checked={form.rulesApproved}
+                  disabled={form.enabled}
+                  onCheckedChange={(rulesApproved) => setForm({ ...form, rulesApproved })}
+                  aria-label="Godkjenn konkurransereglene"
+                />
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Lenketekst" id="campaign-terms-label">
                 <Input
@@ -536,13 +666,23 @@ export default function CampaignManagementPage() {
   return (
     <main className="space-y-5">
       <AdminPageHeader
-        title={view === 'edit' ? (isNewCampaign ? 'Ny kampanje' : 'Rediger kampanje') : 'Kampanjer'}
+        title={
+          view === 'detail'
+            ? (selected?.name ?? 'Kampanjedetaljer')
+            : view === 'edit'
+              ? isNewCampaign
+                ? 'Ny kampanje'
+                : 'Rediger kampanje'
+              : 'Kampanjer'
+        }
         description={
-          view === 'edit'
-            ? isNewCampaign
-              ? 'Konfigurer kampanjen. Den opprettes når du lagrer.'
-              : 'Oppdater kampanjeinnhold, publisering og vilkår.'
-            : 'Administrer kampanjeinnhold, publisering og resultater.'
+          view === 'detail'
+            ? 'Kampanjeinformasjon og resultater.'
+            : view === 'edit'
+              ? isNewCampaign
+                ? 'Konfigurer kampanjen. Den opprettes når du lagrer.'
+                : 'Oppdater kampanjeinnhold, publisering og vilkår.'
+              : 'Administrer kampanjeinnhold, publisering og resultater.'
         }
         actions={
           <>
@@ -556,6 +696,28 @@ export default function CampaignManagementPage() {
               >
                 <ArrowLeft /> Tilbake til kampanjer
               </Button>
+            ) : view === 'detail' ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="bg-card"
+                  onClick={backToList}
+                >
+                  <ArrowLeft /> Tilbake til kampanjer
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setActiveSection('campaign');
+                    setView('edit');
+                  }}
+                >
+                  <Edit2 /> Rediger kampanje
+                </Button>
+              </>
             ) : (
               <>
                 <Button
@@ -570,16 +732,116 @@ export default function CampaignManagementPage() {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={openCreate}
+                  onClick={() => openCreate()}
                   disabled={isLoadingDefaults || !campaignDefaults}
                 >
                   <Plus /> Ny kampanje
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="bg-card"
+                  onClick={() => openCreate('monthlyCompetition')}
+                  disabled={isLoadingDefaults || !campaignDefaults}
+                >
+                  <Plus /> Ny konkurranse
                 </Button>
               </>
             )}
           </>
         }
       />
+
+      {view === 'detail' && selected && (
+        <div className="space-y-5">
+          <CampaignDetailSection id="campaign-details-overview" title="Kampanje">
+            <CampaignDetailField label="Status">
+              <AdminStatusBadge status={statusOf(selected)} />
+            </CampaignDetailField>
+            <CampaignDetailField label="Type">
+              {selected.kind === 'monthlyCompetition' ? 'Månedskonkurranse' : 'Kampanje'}
+            </CampaignDetailField>
+            <CampaignDetailField label="Startdato">
+              {new Date(selected.startDate).toLocaleDateString('nb-NO')}
+            </CampaignDetailField>
+            <CampaignDetailField label="Sluttdato">
+              {new Date(selected.endDate).toLocaleDateString('nb-NO')}
+            </CampaignDetailField>
+            {selected.competitionMonth && (
+              <CampaignDetailField label="Konkurransemåned">
+                {selected.competitionMonth}
+              </CampaignDetailField>
+            )}
+          </CampaignDetailSection>
+
+          {selected.kind === 'monthlyCompetition' && selected.competitionMonth && (
+            <Card size="sm" className="border-primary/20">
+              <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="font-medium">Deltakere og trekning</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Se hvem som deltar, hvem som er kvalifisert, og trekningens resultat.
+                  </p>
+                </div>
+                <Button asChild className="shrink-0">
+                  <Link to={`/dashboard/campaigns/competition/${selected.competitionMonth}`}>
+                    <Users /> Åpne konkurranseoversikten
+                  </Link>
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          <CampaignDetailSection id="campaign-details-banner" title="Banner">
+            <CampaignDetailField label="Bannertekst" className="sm:col-span-2">
+              <p className="whitespace-pre-wrap">{selected.bannerText}</p>
+            </CampaignDetailField>
+            <CampaignDetailField label="Knappetekst">{selected.bannerCtaLabel}</CampaignDetailField>
+            <CampaignDetailField label="Knappelenke">
+              <code>{selected.bannerCtaUrl}</code>
+            </CampaignDetailField>
+          </CampaignDetailSection>
+
+          <CampaignDetailSection id="campaign-details-popup" title="Popup">
+            <CampaignDetailField label="Variant A" className="sm:col-span-2">
+              <p className="whitespace-pre-wrap">{selected.popupVersionA}</p>
+            </CampaignDetailField>
+            <CampaignDetailField label="Variant B" className="sm:col-span-2">
+              <p className="whitespace-pre-wrap">{selected.popupVersionB}</p>
+            </CampaignDetailField>
+            <CampaignDetailField label="Knappetekst">{selected.popupCtaLabel}</CampaignDetailField>
+            <CampaignDetailField label="Knappelenke">
+              <code>{selected.popupCtaUrl}</code>
+            </CampaignDetailField>
+            <CampaignDetailField label="Vis etter">
+              {(selected.popupDelayMs / 1000).toLocaleString('nb-NO')} sekunder
+            </CampaignDetailField>
+            <CampaignDetailField label="Pause etter lukking">
+              {(selected.popupCooldownMs / 3600000).toLocaleString('nb-NO')} timer
+            </CampaignDetailField>
+            <CampaignDetailField label="Visning per besøkende">
+              {selected.popupOncePerVisitor ? 'Én gang' : 'Gjentatt'}
+            </CampaignDetailField>
+          </CampaignDetailSection>
+
+          <CampaignDetailSection id="campaign-details-terms" title="Vilkår">
+            <CampaignDetailField label="Lenketekst">{selected.termsLabel}</CampaignDetailField>
+            <CampaignDetailField label="Vilkårsside">
+              <code>{selected.termsUrl}</code>
+            </CampaignDetailField>
+            {selected.kind === 'monthlyCompetition' && (
+              <CampaignDetailField label="Regler godkjent">
+                {selected.rulesApproved ? 'Ja' : 'Nei'}
+              </CampaignDetailField>
+            )}
+            <CampaignDetailField label="Vilkårstekst" className="sm:col-span-2">
+              <p className="whitespace-pre-wrap">{selected.disclaimer}</p>
+            </CampaignDetailField>
+          </CampaignDetailSection>
+
+        </div>
+      )}
 
       {view === 'list' && (
         <>
@@ -646,7 +908,7 @@ export default function CampaignManagementPage() {
             description="Opprett en kampanje for å konfigurere landingssidebanner, popup og vilkår."
             icon={<Megaphone />}
             action={
-              <Button type="button" size="sm" onClick={openCreate}>
+              <Button type="button" size="sm" onClick={() => openCreate()}>
                 <Plus /> Opprett kampanje
               </Button>
             }

@@ -16,6 +16,10 @@ const controller = require('../controllers/campaignController');
 const campaign = {
   _id: '507f1f77bcf86cd799439011',
   assignmentSecret: 'test-assignment-secret',
+  kind: 'promotion',
+  competitionMonth: null,
+  rulesApproved: false,
+  popupOncePerVisitor: false,
   name: 'SafePay giveaway',
   enabled: true,
   startDate: new Date('2026-01-01T00:00:00Z'),
@@ -70,6 +74,14 @@ describe('campaign controller', () => {
       popupCooldownMs: 86400000,
     });
     expect(res.body.data.defaults).not.toHaveProperty('slug');
+    expect(res.body.data.monthlyCompetition).toMatchObject({
+      kind: 'monthlyCompetition',
+      enabled: false,
+      rulesApproved: false,
+      popupOncePerVisitor: true,
+      bannerCtaLabel: 'Legg ut oppdrag',
+      termsLabel: 'Konkurranseregler',
+    });
   });
 
   it('issues a stable server-signed variant without exposing the signing secret', async () => {
@@ -207,11 +219,55 @@ describe('campaign controller', () => {
     expect(campaign.enabled).toBe(false);
   });
 
+  it('unapproves competition rules when their text changes', async () => {
+    const competition = {
+      ...campaign,
+      kind: 'monthlyCompetition',
+      competitionMonth: '2026-03',
+      rulesApproved: true,
+      popupOncePerVisitor: true,
+      enabled: false,
+      toObject: () => ({
+        ...campaign,
+        kind: 'monthlyCompetition',
+        competitionMonth: '2026-03',
+        rulesApproved: true,
+        popupOncePerVisitor: true,
+        enabled: false,
+      }),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    Campaign.findById.mockResolvedValue(competition);
+    Campaign.exists.mockResolvedValue(false);
+    const res = response();
+
+    await controller.updateCampaign(
+      { params: { id: campaign._id }, body: { disclaimer: 'Updated final rules' } },
+      res
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(competition.rulesApproved).toBe(false);
+  });
+
   it('serves the current disclaimer without requiring an active campaign', async () => {
     const res = response();
     await controller.getTerms({}, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.data.disclaimer).toBe(campaign.disclaimer);
+  });
+
+  it('does not publish unapproved monthly competition rules', async () => {
+    Campaign.findById.mockResolvedValue({
+      ...campaign,
+      kind: 'monthlyCompetition',
+      rulesApproved: false,
+    });
+    const res = response();
+    await controller.getTerms({ query: { campaignId: campaign._id } }, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.success).toBe(false);
   });
 
   it('archives a campaign, disables it, and preserves its event history', async () => {

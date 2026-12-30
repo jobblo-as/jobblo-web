@@ -41,6 +41,7 @@ import { SaveToListSheet } from '../../src/components/domain/SaveToListSheet';
 import { SearchResultsHeader } from '../../src/components/search/SearchResultsHeader';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { Skeleton } from '../../src/components/ui/Skeleton';
+import { CampaignExperience } from '../../src/components/landing/CampaignExperience';
 import { TC, tc } from '../../src/theme/colors';
 
 const SEASONS = [
@@ -289,6 +290,7 @@ export default function HomeScreen() {
           />
         }
       >
+        <CampaignExperience />
         {/* Greeting + avatar */}
         <View className="flex-row items-center justify-between">
           <View className="min-w-0 flex-1">
