@@ -3,6 +3,7 @@ import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Hammer, Home, MapPin } from 'lucide-react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '../../src/components/ui/ScreenHeader';
 import { Button } from '../../src/components/ui/Button';
 import { Card } from '../../src/components/ui/Card';
@@ -94,176 +95,178 @@ export default function RenovationProjectsScreen() {
   );
 
   return (
-    <ScrollView
-      className="flex-1 bg-page"
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 }}
-    >
-      <ScreenHeader
-        title="Oppussingsprosjekter"
-        subtitle="Oppussingsprosjekter med boligens fakta, kundens budsjett og Jobblos prisanslag."
-        icon={Hammer}
-        backLabel="Tilbake"
-      />
-
-      {first?.access === 'all' ? (
-        <View className="mb-4 flex-row flex-wrap gap-2" accessibilityLabel="Vis prosjekter">
-          <Chip
-            label="Alle prosjekter"
-            selected={!filters.mine}
-            onPress={() => set({ mine: false })}
-          />
-          <Chip
-            label="Mine prosjekter"
-            selected={filters.mine}
-            onPress={() => set({ mine: true })}
-          />
-        </View>
-      ) : null}
-
-      {first?.access === 'own' ? (
-        <Card className="mb-4 p-5">
-          <Text accessibilityRole="header" className="font-semibold text-ink">
-            Du ser dine egne prosjekter
-          </Text>
-          <Text className="mt-2 text-[0.875rem] leading-5 text-muted">
-            Bedrifter med aktivt bedriftsabonnement ser alle oppussingsprosjekter og kan sende
-            tilbud. Privatpersoner ser bare sine egne.
-          </Text>
-          <View className="mt-4 gap-2">
-            <Button
-              label="Legg ut oppdrag"
-              onPress={() => router.push({ pathname: '/(app)/create-job' })}
-            />
-            <Button
-              variant="secondary"
-              label="Se bedriftsabonnement"
-              onPress={() => router.push('/profile/membership')}
-            />
-          </View>
-        </Card>
-      ) : null}
-
-      {browsing ? (
-        <Card className="mb-4 gap-3 p-4">
-          <Text className="text-[0.8125rem] font-semibold text-ink">Fylke</Text>
-          <Select
-            variant="field"
-            placeholder="Hele landet"
-            value={filters.county}
-            onValueChange={(county) => set({ county })}
-            options={[
-              { label: 'Hele landet', value: '' },
-              ...counties.map((c) => ({ label: c.name, value: c.code })),
-            ]}
-          />
-          <Text className="text-[0.8125rem] font-semibold text-ink">Type</Text>
-          <View className="flex-row flex-wrap gap-2">
-            <Chip label="Alle typer" selected={!filters.area} onPress={() => set({ area: '' })} />
-            {(catalogue?.areas ?? []).map((a) => (
-              <Chip
-                key={a.key}
-                label={a.label}
-                selected={filters.area === a.key}
-                onPress={() => set({ area: a.key })}
-              />
-            ))}
-          </View>
-          <Text className="text-[0.8125rem] font-semibold text-ink">Kvalitet</Text>
-          <View className="flex-row flex-wrap gap-2">
-            <Chip
-              label="Alle kvaliteter"
-              selected={!filters.quality}
-              onPress={() => set({ quality: '' })}
-            />
-            {(catalogue?.qualities ?? []).map((q) => (
-              <Chip
-                key={q.key}
-                label={q.label}
-                selected={filters.quality === q.key}
-                onPress={() => set({ quality: q.key })}
-              />
-            ))}
-          </View>
-          <View className="flex-row gap-3">
-            <Field
-              className="flex-1"
-              label="Budsjett fra"
-              suffix="kr"
-              keyboardType="number-pad"
-              value={filters.budgetMin}
-              onChangeText={(value) => set({ budgetMin: digits(value) })}
-            />
-            <Field
-              className="flex-1"
-              label="Budsjett til"
-              suffix="kr"
-              keyboardType="number-pad"
-              value={filters.budgetMax}
-              onChangeText={(value) => set({ budgetMax: digits(value) })}
-            />
-          </View>
-          {filtered ? (
-            <Button
-              variant="ghost"
-              small
-              label="Nullstill filtre"
-              onPress={() => setFilters({ ...EMPTY_FILTERS })}
-            />
-          ) : null}
-        </Card>
-      ) : null}
-
-      {query.isLoading ? (
-        <View className="items-center py-16">
-          <ActivityIndicator color={TC.brand} />
-        </View>
-      ) : query.isError || !first ? (
-        <ErrorState
-          title="Kunne ikke hente prosjektene."
-          actionLabel="Prøv igjen"
-          onAction={() => void query.refetch()}
+    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-page">
+      <ScrollView
+        className="flex-1"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 }}
+      >
+        <ScreenHeader
+          title="Oppussingsprosjekter"
+          subtitle="Oppussingsprosjekter med boligens fakta, kundens budsjett og Jobblos prisanslag."
+          icon={Hammer}
+          backLabel="Tilbake"
         />
-      ) : projects.length === 0 ? (
-        <Text className="mt-6 text-center text-[0.9375rem] leading-6 text-muted">
-          {browsing
-            ? filtered
-              ? 'Ingen prosjekter passer filtrene.'
-              : 'Ingen åpne oppussingsprosjekter akkurat nå.'
-            : 'Du har ingen oppussingsprosjekter ennå.'}
-        </Text>
-      ) : (
-        <>
-          <Text className="mb-3 text-[0.8125rem] text-muted" accessibilityLiveRegion="polite">
-            {first.total} {first.total === 1 ? 'prosjekt' : 'prosjekter'}
-            {query.isFetching && !query.isFetchingNextPage ? ' · oppdaterer …' : ''}
+
+        {first?.access === 'all' ? (
+          <View className="mb-4 flex-row flex-wrap gap-2" accessibilityLabel="Vis prosjekter">
+            <Chip
+              label="Alle prosjekter"
+              selected={!filters.mine}
+              onPress={() => set({ mine: false })}
+            />
+            <Chip
+              label="Mine prosjekter"
+              selected={filters.mine}
+              onPress={() => set({ mine: true })}
+            />
+          </View>
+        ) : null}
+
+        {first?.access === 'own' ? (
+          <Card className="mb-4 p-5">
+            <Text accessibilityRole="header" className="font-semibold text-ink">
+              Du ser dine egne prosjekter
+            </Text>
+            <Text className="mt-2 text-[0.875rem] leading-5 text-muted">
+              Bedrifter med aktivt bedriftsabonnement ser alle oppussingsprosjekter og kan sende
+              tilbud. Privatpersoner ser bare sine egne.
+            </Text>
+            <View className="mt-4 gap-2">
+              <Button
+                label="Legg ut oppdrag"
+                onPress={() => router.push({ pathname: '/(app)/create-job' })}
+              />
+              <Button
+                variant="secondary"
+                label="Se bedriftsabonnement"
+                onPress={() => router.push('/profile/membership')}
+              />
+            </View>
+          </Card>
+        ) : null}
+
+        {browsing ? (
+          <Card className="mb-4 gap-3 p-4">
+            <Text className="text-[0.8125rem] font-semibold text-ink">Fylke</Text>
+            <Select
+              variant="field"
+              placeholder="Hele landet"
+              value={filters.county}
+              onValueChange={(county) => set({ county })}
+              options={[
+                { label: 'Hele landet', value: '' },
+                ...counties.map((c) => ({ label: c.name, value: c.code })),
+              ]}
+            />
+            <Text className="text-[0.8125rem] font-semibold text-ink">Type</Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Chip label="Alle typer" selected={!filters.area} onPress={() => set({ area: '' })} />
+              {(catalogue?.areas ?? []).map((a) => (
+                <Chip
+                  key={a.key}
+                  label={a.label}
+                  selected={filters.area === a.key}
+                  onPress={() => set({ area: a.key })}
+                />
+              ))}
+            </View>
+            <Text className="text-[0.8125rem] font-semibold text-ink">Kvalitet</Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Chip
+                label="Alle kvaliteter"
+                selected={!filters.quality}
+                onPress={() => set({ quality: '' })}
+              />
+              {(catalogue?.qualities ?? []).map((q) => (
+                <Chip
+                  key={q.key}
+                  label={q.label}
+                  selected={filters.quality === q.key}
+                  onPress={() => set({ quality: q.key })}
+                />
+              ))}
+            </View>
+            <View className="flex-row gap-3">
+              <Field
+                className="flex-1"
+                label="Budsjett fra"
+                suffix="kr"
+                keyboardType="number-pad"
+                value={filters.budgetMin}
+                onChangeText={(value) => set({ budgetMin: digits(value) })}
+              />
+              <Field
+                className="flex-1"
+                label="Budsjett til"
+                suffix="kr"
+                keyboardType="number-pad"
+                value={filters.budgetMax}
+                onChangeText={(value) => set({ budgetMax: digits(value) })}
+              />
+            </View>
+            {filtered ? (
+              <Button
+                variant="ghost"
+                small
+                label="Nullstill filtre"
+                onPress={() => setFilters({ ...EMPTY_FILTERS })}
+              />
+            ) : null}
+          </Card>
+        ) : null}
+
+        {query.isLoading ? (
+          <View className="items-center py-16">
+            <ActivityIndicator color={TC.brand} />
+          </View>
+        ) : query.isError || !first ? (
+          <ErrorState
+            title="Kunne ikke hente prosjektene."
+            actionLabel="Prøv igjen"
+            onAction={() => void query.refetch()}
+          />
+        ) : projects.length === 0 ? (
+          <Text className="mt-6 text-center text-[0.9375rem] leading-6 text-muted">
+            {browsing
+              ? filtered
+                ? 'Ingen prosjekter passer filtrene.'
+                : 'Ingen åpne oppussingsprosjekter akkurat nå.'
+              : 'Du har ingen oppussingsprosjekter ennå.'}
           </Text>
-          {projects.map((project) => (
-            <ProjectCard
-              key={project._id}
-              project={project}
-              catalogue={catalogue}
-              county={countyName(project.place.countyCode)}
-              offer={browsing}
-              onOffers={() =>
-                router.push({ pathname: '/(app)/renovation-offers', params: { id: project._id } })
-              }
-              onOpen={() =>
-                router.push({ pathname: '/(app)/jobs/[id]', params: { id: project._id } })
-              }
-            />
-          ))}
-          {query.hasNextPage ? (
-            <Button
-              variant="secondary"
-              label="Last flere"
-              loading={query.isFetchingNextPage}
-              onPress={() => void query.fetchNextPage()}
-            />
-          ) : null}
-        </>
-      )}
-    </ScrollView>
+        ) : (
+          <>
+            <Text className="mb-3 text-[0.8125rem] text-muted" accessibilityLiveRegion="polite">
+              {first.total} {first.total === 1 ? 'prosjekt' : 'prosjekter'}
+              {query.isFetching && !query.isFetchingNextPage ? ' · oppdaterer …' : ''}
+            </Text>
+            {projects.map((project) => (
+              <ProjectCard
+                key={project._id}
+                project={project}
+                catalogue={catalogue}
+                county={countyName(project.place.countyCode)}
+                offer={browsing}
+                onOffers={() =>
+                  router.push({ pathname: '/(app)/renovation-offers', params: { id: project._id } })
+                }
+                onOpen={() =>
+                  router.push({ pathname: '/(app)/jobs/[id]', params: { id: project._id } })
+                }
+              />
+            ))}
+            {query.hasNextPage ? (
+              <Button
+                variant="secondary"
+                label="Last flere"
+                loading={query.isFetchingNextPage}
+                onPress={() => void query.fetchNextPage()}
+              />
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 

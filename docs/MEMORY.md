@@ -1,6 +1,6 @@
 # MEMORY — project ki abhi ki halat
 
-> Last update: **2026-12-29**. Har task ke baad upar "Log" me ek line (tareekh + kya + kahan). Purani `WORKLOG.md` aur `B2C-FIXLOG.md` ka saar neeche hai.
+> Last update: **2026-12-30**. Har task ke baad upar "Log" me ek line (tareekh + kya + kahan). Purani `WORKLOG.md` aur `B2C-FIXLOG.md` ka saar neeche hai.
 
 ## Abhi kahan hain
 
@@ -24,6 +24,9 @@
 
 ## Log (naya upar)
 
+- 2026-12-30: Fixed the home Oppussingsprosjekter CTA stacking its icon, text, and arrow vertically; layout now uses an explicit full-width NativeWind row.
+- 2026-12-30: App Oppussingsprosjekter screen now wraps its scrollable content in SafeAreaView for top and side insets, matching other app screens.
+- 2026-12-30: App home Oppussingsprosjekter CTA improved with larger type and icon, stronger pressed feedback, an explicit action affordance, and accessible navigation hint.
 - 2026-12-29: Monthly “Post a job and win” campaign foundation: Europe/Oslo monthly entries (one per user), active-job and BankID eligibility, fake/scam report exclusion, immutable 10-winner draw with candidate hash and admin audit, admin entries/winner panel, public banner/popup shown once per browser, and campaign-specific rules page. New campaigns stay disabled until final rules are approved. Prize payout is not automated; admin must handle it separately.
 - 2026-12-29: Monthly competition also appears in the Expo app welcome and home screens. It uses the public campaign API, keeps the one-time popup flag in AsyncStorage, tracks impressions/clicks/closes, routes the CTA to create-job or registration, and opens the same campaign-specific public rules page as web.
 - 2026-12-29: Oppussingskalkulator web/app pages, routes, promos, saved-plan UI, FINN and AI facts APIs removed. Renovation project marketplace remains; its shared estimate/pricing logic and catalogue are retained. Legacy plan model remains only for account-deletion cleanup. Web E2E covers the removed URL and continued project listing.
