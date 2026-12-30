@@ -41,10 +41,15 @@ export function CampaignExperience() {
     const seenKey = `jobblo:campaign:${campaign.id}:seen`;
     const cooldownKey = `jobblo:campaign:${campaign.id}:cooldown-until`;
     const cooldownUntil = Number(storageGet(window.localStorage, cooldownKey) || 0);
-    if (storageGet(window.sessionStorage, seenKey) || cooldownUntil > Date.now()) return;
+    const seenStorage = campaign.popupOncePerVisitor ? window.localStorage : window.sessionStorage;
+    if (
+      storageGet(seenStorage, seenKey) ||
+      (!campaign.popupOncePerVisitor && cooldownUntil > Date.now())
+    )
+      return;
 
     const timer = window.setTimeout(() => {
-      storageSet(window.sessionStorage, seenKey, '1');
+      storageSet(seenStorage, seenKey, '1');
       impressionSent.current = false;
       isDialogOpen.current = true;
       setOpen(true);
@@ -147,7 +152,9 @@ export function CampaignExperience() {
               </div>
               <div className="min-w-0">
                 <p className="text-[0.6875rem] font-semibold uppercase text-custom-green">
-                  SafePay-kampanje
+                  {campaign.kind === 'monthlyCompetition'
+                    ? 'Månedskonkurranse'
+                    : 'SafePay-kampanje'}
                 </p>
                 <Dialog.Title className="mt-0.5 text-lg font-semibold leading-tight text-[#17261D] sm:text-xl">
                   {campaign.name}

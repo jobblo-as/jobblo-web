@@ -254,7 +254,7 @@ test('saving a listing, then browsing favourite lists', async ({ page }) => {
     calls.some((c) => c.method === 'POST' && c.pathname === `/api/favorites/${SERVICE._id}`)
   ).toBe(true);
   await page.goto('/favorites');
-  // Exact: the footer's "Oppussingskalkulator" link also contains the list's name.
+  // Exact: avoid matching any surrounding navigation labels.
   await page.getByText('Oppussing', { exact: true }).first().click();
   await expect(page).toHaveURL(/\/favorites\/list\/list-1$/);
   await expect(page.getByText(SERVICE.title).first()).toBeVisible();

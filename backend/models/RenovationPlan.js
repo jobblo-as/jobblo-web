@@ -1,16 +1,11 @@
 const mongoose = require('mongoose');
 
-/**
- * A saved renovation plan ("Mine oppussingsplaner"). Only the user's choices are stored;
- * the estimate is recomputed from the current pricing config whenever it is shown, so a
- * rate change reaches old plans. `shareId` is set only while the owner shares the plan: the
- * public link is /oppussingskalkulator/delt/<shareId>, read-only and without the owner.
- */
+/** Legacy calculator plans, retained only so account deletion can remove existing records. */
 const renovationPlanSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     title: { type: String, default: 'Min oppussingsplan', maxlength: 120 },
-    // The normalised plan from services/renovation/estimate.parsePlan (never the raw body).
+    // The normalized plan from services/renovation/estimate.parsePlan.
     plan: {
       facts: { sizeM2: Number, rooms: Number, bathrooms: Number },
       quality: String,

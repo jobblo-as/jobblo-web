@@ -3,6 +3,7 @@ import type { ApiResponse } from '../types/admin';
 
 interface PublicCampaign {
   id: string;
+  kind: 'promotion' | 'monthlyCompetition';
   name: string;
   startDate: string;
   endDate: string;
@@ -17,6 +18,7 @@ interface PublicCampaign {
   popupCooldownMs: number;
   termsLabel: string;
   termsUrl: string;
+  popupOncePerVisitor: boolean;
 }
 
 interface CampaignAssignment {
@@ -60,9 +62,12 @@ export const fetchPublicCampaign = async (): Promise<PublicCampaignData> => {
   return response.data.data;
 };
 
-export const fetchCampaignTerms = async (): Promise<{ name: string; disclaimer: string }> => {
-  const response =
-    await mainLink.get<ApiResponse<{ name: string; disclaimer: string }>>('/api/campaigns/terms');
+export const fetchCampaignTerms = async (
+  campaignId?: string
+): Promise<{ name: string; disclaimer: string; kind?: string }> => {
+  const response = await mainLink.get<
+    ApiResponse<{ name: string; disclaimer: string; kind?: string }>
+  >('/api/campaigns/terms', { params: campaignId ? { campaignId } : undefined });
   return response.data.data;
 };
 

@@ -117,9 +117,6 @@ const SuccessPage = lazy(() => import('../components/subscription/success.tsx'))
 const ServiceListingPage = lazy(() => import('../pages/ServiceListingPage/ServiceListing.tsx'));
 const UpcomingFeatures = lazy(() => import('../pages/UpcomingFeaturesPage/UpcomingFeatures.tsx'));
 const MembershipPage = lazy(() => import('../pages/MembershipPage/MembershipPage.tsx'));
-const RenovationPlannerPage = lazy(
-  () => import('../pages/RenovationPlannerPage/RenovationPlannerPage.tsx')
-);
 const RenovationProjectsPage = lazy(
   () => import('../pages/RenovationProjectsPage/RenovationProjectsPage.tsx')
 );
@@ -128,9 +125,6 @@ const RenovationOffersPage = lazy(
 );
 const RenovationContractPage = lazy(
   () => import('../pages/RenovationProjectsPage/RenovationContractPage.tsx')
-);
-const SharedRenovationPlanPage = lazy(
-  () => import('../pages/RenovationPlannerPage/SharedRenovationPlanPage.tsx')
 );
 const NotFoundPage = lazy(() => import('../pages/NotFoundPage/NotFoundPage.tsx'));
 const FavoritesPage = lazy(() =>
@@ -326,6 +320,9 @@ const HomepageCMSPage = lazy(() => import('../pages/SuperAdminDashboard/Homepage
 const CampaignManagementPage = lazy(
   () => import('../pages/SuperAdminDashboard/CampaignManagementPage.tsx')
 );
+const CampaignCompetitionPage = lazy(
+  () => import('../pages/SuperAdminDashboard/CampaignCompetitionPage.tsx')
+);
 const GlobalSettingsPage = lazy(
   () => import('../pages/SuperAdminDashboard/GlobalSettingsPage.tsx')
 );
@@ -475,12 +472,6 @@ export const routes: RouteObject[] = [
       { path: 'sale-subscription-terms', element: withSuspense(SaleSubscriptionTermsPage) },
       { path: 'cookies', element: withSuspense(CookiePolicyPage) },
       { path: 'about', element: withSuspense(AboutPage) },
-      // Public: people plan a renovation before they have an account.
-      { path: 'oppussingskalkulator', element: withSuspense(RenovationPlannerPage) },
-      {
-        path: 'oppussingskalkulator/delt/:shareId',
-        element: withSuspense(SharedRenovationPlanPage),
-      },
       // Renovation projects: every open one for businesses with a plan, else the user's own.
       {
         path: 'oppussing',
@@ -505,6 +496,7 @@ export const routes: RouteObject[] = [
       // The pricing page was folded into /membership; old links and bookmarks still land.
       { path: 'pricing', element: <Navigate to="/membership" replace /> },
       { path: 'kampanjevilkar', element: withSuspense(CampaignTermsPage) },
+      { path: 'konkurranseregler', element: withSuspense(CampaignTermsPage) },
       { path: 'upcoming', element: withSuspense(UpcomingFeatures) },
       { path: '*', element: withSuspense(NotFoundPage) },
     ],
@@ -586,6 +578,7 @@ export const routes: RouteObject[] = [
       { path: 'feature-flags', element: <Navigate to="/developer/flags" replace /> },
       { path: 'homepage-cms', element: withSuspense(HomepageCMSPage) },
       { path: 'campaigns', element: withSuspense(CampaignManagementPage) },
+      { path: 'campaigns/competition/:month', element: withSuspense(CampaignCompetitionPage) },
       { path: 'settings', element: withSuspense(GlobalSettingsPage) },
       { path: 'navigation-footer', element: withSuspense(NavigationFooterPage) },
       { path: 'announcements', element: withSuspense(AnnouncementsPage) },

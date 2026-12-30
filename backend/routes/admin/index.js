@@ -23,6 +23,7 @@ const contentAdminController = require('../../controllers/admin/contentAdminCont
 const evidenceUploadController = require('../../controllers/admin/evidenceUploadController');
 const shopAdminController = require('../../controllers/admin/shopAdminController');
 const campaignController = require('../../controllers/campaignController');
+const campaignCompetitionController = require('../../controllers/admin/campaignCompetitionController');
 const stripeWebhookHealthController = require('../../controllers/admin/stripeWebhookHealthController');
 const safePayFinanceController = require('../../controllers/safepayFinanceController');
 const subscriptionRebuildInProgress = require('../../middleware/subscriptionRebuildInProgress');
@@ -87,6 +88,8 @@ router.post('/campaigns', campaignController.createCampaign);
 router.put('/campaigns/:id', campaignController.updateCampaign);
 router.delete('/campaigns/:id', campaignController.deleteCampaign);
 router.get('/campaigns/:id/analytics', campaignController.getAnalytics);
+router.get('/competitions/:month/entries', campaignCompetitionController.getEntries);
+router.post('/competitions/:month/draw', campaignCompetitionController.runDraw);
 
 // ── Dashboard ──────────────────────────────────────────────────────────────
 router.get('/overview', dashboardController.getOverview);

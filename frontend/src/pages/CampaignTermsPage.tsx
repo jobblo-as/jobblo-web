@@ -1,11 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { fetchCampaignTerms } from '../api/campaigns';
 import { CONTAINER } from '../theme/brand';
 
 export default function CampaignTermsPage() {
+  const [searchParams] = useSearchParams();
+  const campaignId = searchParams.get('campaignId') || undefined;
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['public-campaign-terms'],
-    queryFn: fetchCampaignTerms,
+    queryKey: ['public-campaign-terms', campaignId],
+    queryFn: () => fetchCampaignTerms(campaignId),
     staleTime: 60_000,
   });
 
@@ -16,7 +19,7 @@ export default function CampaignTermsPage() {
           Jobblo SafePay
         </p>
         <h1 className="mt-3 text-3xl font-semibold leading-tight text-[#17261D] sm:text-4xl">
-          Kampanjevilkår
+          {data?.kind === 'monthlyCompetition' ? 'Konkurranseregler' : 'Kampanjevilkår'}
         </h1>
         {isLoading ? (
           <div

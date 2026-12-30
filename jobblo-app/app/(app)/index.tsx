@@ -35,12 +35,13 @@ import { useAuthStore } from '../../src/store/authStore';
 import { JobCard, JOB_PHOTO_RATIO } from '../../src/components/JobCard';
 import { CategoryGrid } from '../../src/components/CategoryGrid';
 import { HomeHero } from '../../src/components/HomeHero';
-import { RenovationCard } from '../../src/components/landing/RenovationTeaser';
+import { RenovationProjectsCard } from '../../src/components/landing/RenovationProjectsCard';
 import { useLocationPermission } from '../../src/components/LocationPermissionSheet';
 import { SaveToListSheet } from '../../src/components/domain/SaveToListSheet';
 import { SearchResultsHeader } from '../../src/components/search/SearchResultsHeader';
 import { useTabBarSpace } from '../../src/components/GlassTabBar';
 import { Skeleton } from '../../src/components/ui/Skeleton';
+import { CampaignExperience } from '../../src/components/landing/CampaignExperience';
 import { TC, tc } from '../../src/theme/colors';
 
 const SEASONS = [
@@ -289,6 +290,7 @@ export default function HomeScreen() {
           />
         }
       >
+        <CampaignExperience />
         {/* Greeting + avatar */}
         <View className="flex-row items-center justify-between">
           <View className="min-w-0 flex-1">
@@ -345,9 +347,9 @@ export default function HomeScreen() {
           onNearby={() => void handleNearbyJobs()}
         />
 
-        {/* The renovation planner, findable from home (not only the Profile menu). */}
+        {/* Keep the separate renovation-project marketplace discoverable from home. */}
         <View style={{ marginTop: 16 }}>
-          <RenovationCard />
+          <RenovationProjectsCard />
         </View>
 
         {/* Categories */}

@@ -187,8 +187,6 @@ export const queryKeys = {
   renovation: {
     /** GET /api/renovation/catalogue: areas, qualities and scopes (public, rarely changes). */
     catalogue: ['renovation', 'catalogue'] as const,
-    /** "Mine planer" (GET /api/renovation/plans); private, so logout's removeQueries clears it. */
-    plans: ['renovation', 'plans'] as const,
     /** The offers on one of the user's projects (GET /api/renovation/projects/:id/offers). */
     offers: (projectId: string) => ['renovation', 'offers', projectId] as const,
     /** The contract for a project with an accepted offer (its two parties only). */

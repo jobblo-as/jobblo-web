@@ -3,11 +3,14 @@ import { toast } from 'react-hot-toast';
 import {
   createCampaign,
   deleteCampaign,
+  drawMonthlyCompetition,
+  fetchCompetitionEntries,
   fetchCampaignAnalytics,
   fetchCampaignDefaults,
   fetchCampaigns,
   updateCampaign,
   type Campaign,
+  type CompetitionEntryStatus,
 } from '../../api/admin/campaigns';
 
 export const useCampaigns = () =>
@@ -15,6 +18,30 @@ export const useCampaigns = () =>
 
 export const useCampaignDefaults = () =>
   useQuery({ queryKey: ['admin', 'campaigns', 'defaults'], queryFn: fetchCampaignDefaults });
+
+export const useCompetitionEntries = (
+  month: string,
+  page: number,
+  search: string,
+  status: CompetitionEntryStatus
+) =>
+  useQuery({
+    queryKey: ['admin', 'competitions', month, 'entries', page, search, status],
+    queryFn: () => fetchCompetitionEntries(month, page, search, status),
+    enabled: /^\d{4}-(0[1-9]|1[0-2])$/.test(month),
+  });
+
+export const useDrawMonthlyCompetition = (month: string) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => drawMonthlyCompetition(month),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'competitions', month] });
+      toast.success('Trekningen er gjennomført og loggført.');
+    },
+    onError: () => toast.error('Kunne ikke gjennomføre trekningen. Kontroller konkurransestatus.'),
+  });
+};
 
 export const useCampaignAnalytics = (campaignId?: string) =>
   useQuery({

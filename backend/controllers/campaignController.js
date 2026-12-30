@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Campaign = require('../models/Campaign');
 const CampaignEvent = require('../models/CampaignEvent');
+const CampaignDraw = require('../models/CampaignDraw');
+const { monthBounds, monthlyCompetitionDefaults } = require('../services/campaign/month');
 
 const DEFAULT_SLUG = 'safe-pay-giveaway';
 const DEFAULT_DISCLAIMER =
@@ -12,6 +14,10 @@ const DEFAULTS = () => {
   endDate.setFullYear(endDate.getFullYear() + 1);
   return {
     slug: DEFAULT_SLUG,
+    kind: 'promotion',
+    competitionMonth: null,
+    rulesApproved: false,
+    popupOncePerVisitor: false,
     name: 'Jobblo SafePay 5 000 kr giveaway',
     enabled: false,
     startDate,
@@ -51,6 +57,10 @@ const isUuid = (value) =>
 const normalizePayload = (body) => {
   const fields = [
     'name',
+    'kind',
+    'competitionMonth',
+    'rulesApproved',
+    'popupOncePerVisitor',
     'enabled',
     'startDate',
     'endDate',
@@ -102,6 +112,17 @@ const validateCampaign = (data) => {
   if (Object.entries(maxLengths).some(([key, max]) => data[key].length > max))
     return 'Campaign text exceeds the allowed length.';
   if (typeof data.enabled !== 'boolean') return 'enabled must be a boolean.';
+  if (!['promotion', 'monthlyCompetition'].includes(data.kind)) return 'Campaign type is invalid.';
+  if (typeof data.rulesApproved !== 'boolean' || typeof data.popupOncePerVisitor !== 'boolean')
+    return 'Campaign approval settings are invalid.';
+  if (data.kind === 'monthlyCompetition') {
+    if (!monthBounds(data.competitionMonth)) return 'Competition month is invalid.';
+    if (data.enabled && !data.rulesApproved)
+      return 'Competition rules must be approved before publishing.';
+    if (!data.popupOncePerVisitor) return 'Competition popups must be shown only once per visitor.';
+  } else if (data.competitionMonth) {
+    return 'A competition month is only valid for monthly competitions.';
+  }
   if (
     !(data.startDate instanceof Date) ||
     Number.isNaN(data.startDate.getTime()) ||
@@ -141,6 +162,8 @@ const conflictsWithEnabledCampaign = async (data, excludedId) => {
 const publicCampaign = (campaign, assignment) => ({
   campaign: {
     id: campaign._id.toString(),
+    kind: campaign.kind,
+    competitionMonth: campaign.competitionMonth || null,
     name: campaign.name,
     startDate: campaign.startDate,
     endDate: campaign.endDate,
@@ -154,7 +177,11 @@ const publicCampaign = (campaign, assignment) => ({
     popupDelayMs: campaign.popupDelayMs,
     popupCooldownMs: campaign.popupCooldownMs,
     termsLabel: campaign.termsLabel,
-    termsUrl: campaign.termsUrl,
+    termsUrl:
+      campaign.kind === 'monthlyCompetition'
+        ? `/konkurranseregler?campaignId=${campaign._id}`
+        : campaign.termsUrl,
+    popupOncePerVisitor: campaign.popupOncePerVisitor,
   },
   assignment,
 });
@@ -234,10 +261,22 @@ exports.getPublicCampaign = async (req, res) => {
 
 exports.getTerms = async (req, res) => {
   try {
-    const campaign = await ensureDefaultCampaign();
+    let campaign;
+    const query = req.query || {};
+    if (query.campaignId !== undefined) {
+      if (!mongoose.isValidObjectId(query.campaignId))
+        return res.status(400).json({ success: false, message: 'Invalid campaign ID.' });
+      campaign = await Campaign.findById(query.campaignId);
+      if (!campaign || (campaign.kind === 'monthlyCompetition' && !campaign.rulesApproved))
+        return res
+          .status(404)
+          .json({ success: false, message: 'Competition rules are not published.' });
+    } else {
+      campaign = await ensureDefaultCampaign();
+    }
     return res.json({
       success: true,
-      data: { name: campaign.name, disclaimer: campaign.disclaimer },
+      data: { name: campaign.name, disclaimer: campaign.disclaimer, kind: campaign.kind },
     });
   } catch (error) {
     console.error('Campaign terms error', error);
@@ -301,13 +340,23 @@ exports.listCampaigns = async (req, res) => {
 exports.getCampaignDefaults = async (req, res) => {
   const defaults = DEFAULTS();
   delete defaults.slug;
-  return res.json({ success: true, data: { defaults } });
+  return res.json({
+    success: true,
+    data: { defaults, monthlyCompetition: monthlyCompetitionDefaults() },
+  });
 };
 
 exports.createCampaign = async (req, res) => {
   try {
-    const data = { ...DEFAULTS(), ...normalizePayload(req.body || {}) };
+    let data = { ...DEFAULTS(), ...normalizePayload(req.body || {}) };
     delete data.slug;
+    if (data.kind === 'monthlyCompetition') {
+      const dates = monthBounds(data.competitionMonth);
+      if (dates) {
+        data.startDate = dates.start;
+        data.endDate = new Date(dates.endExclusive.getTime() - 1);
+      }
+    }
     const error = validateCampaign(data);
     if (error) return res.status(400).json({ success: false, message: error });
     if (await conflictsWithEnabledCampaign(data))
@@ -318,6 +367,11 @@ exports.createCampaign = async (req, res) => {
     return res.status(201).json({ success: true, data: { campaign: adminCampaign(campaign) } });
   } catch (error) {
     console.error('Admin campaign create error', error);
+    if (error.code === 11000)
+      return res.status(409).json({
+        success: false,
+        message: 'A monthly competition already exists for that month.',
+      });
     if (error.name === 'ValidationError')
       return res.status(400).json({ success: false, message: 'Campaign settings are invalid.' });
     return res.status(500).json({ success: false, message: 'Could not create campaign.' });
@@ -331,19 +385,54 @@ exports.updateCampaign = async (req, res) => {
     const campaign = await Campaign.findById(req.params.id);
     if (!campaign || campaign.deletedAt)
       return res.status(404).json({ success: false, message: 'Campaign not found.' });
-    const data = { ...campaign.toObject(), ...normalizePayload(req.body || {}) };
+    const payload = normalizePayload(req.body || {});
+    if (payload.kind !== undefined && payload.kind !== campaign.kind)
+      return res.status(400).json({ success: false, message: 'Campaign type cannot be changed.' });
+    if (
+      (payload.disclaimer !== undefined && payload.disclaimer !== campaign.disclaimer) ||
+      (payload.competitionMonth !== undefined &&
+        payload.competitionMonth !== campaign.competitionMonth)
+    )
+      payload.rulesApproved = false;
+    if (
+      campaign.kind === 'monthlyCompetition' &&
+      payload.competitionMonth &&
+      payload.competitionMonth !== campaign.competitionMonth
+    ) {
+      if (campaign.enabled || (await CampaignDraw.exists({ campaignId: campaign._id })))
+        return res.status(409).json({
+          success: false,
+          message: 'The competition month cannot be changed after publishing or drawing.',
+        });
+    }
+    const data = { ...campaign.toObject(), ...payload };
+    if (campaign.kind === 'monthlyCompetition') {
+      const dates = monthBounds(data.competitionMonth);
+      if (dates) {
+        data.startDate = dates.start;
+        data.endDate = new Date(dates.endExclusive.getTime() - 1);
+      }
+    }
     const error = validateCampaign(data);
     if (error) return res.status(400).json({ success: false, message: error });
     if (await conflictsWithEnabledCampaign(data, campaign._id))
       return res
         .status(409)
         .json({ success: false, message: 'Another enabled campaign overlaps these dates.' });
-    for (const [key, value] of Object.entries(normalizePayload(req.body || {})))
-      campaign[key] = value;
+    for (const [key, value] of Object.entries(payload)) campaign[key] = value;
+    if (campaign.kind === 'monthlyCompetition') {
+      campaign.startDate = data.startDate;
+      campaign.endDate = data.endDate;
+    }
     await campaign.save();
     return res.json({ success: true, data: { campaign: adminCampaign(campaign) } });
   } catch (error) {
     console.error('Admin campaign update error', error);
+    if (error.code === 11000)
+      return res.status(409).json({
+        success: false,
+        message: 'A monthly competition already exists for that month.',
+      });
     if (error.name === 'ValidationError')
       return res.status(400).json({ success: false, message: 'Campaign settings are invalid.' });
     return res.status(500).json({ success: false, message: 'Could not update campaign.' });

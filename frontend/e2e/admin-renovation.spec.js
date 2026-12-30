@@ -9,7 +9,6 @@ test.describe.configure({ timeout: 120_000 });
 
 const PID = '64f000000000000000000001';
 const summary = {
-  plans: 7,
   projects: 3,
   open: 2,
   taken: 1,
@@ -198,7 +197,7 @@ test('super admin: renovation overview, filters, and one project end to end', as
     '/dashboard/renovation'
   );
   const stats = page.getByTestId('renovation-admin-stats');
-  await expect(stats).toContainText('2 åpne · 1 tatt · 7 lagrede planer');
+  await expect(stats).toContainText('2 åpne · 1 tatt');
   await expect(stats).toContainText('1 signert · 1 med BankID · 0 pågår');
   await expect(page.getByText('Venter på betaling').first()).toBeVisible();
   await expect(page.getByText('Signert (BankID)')).toBeVisible();

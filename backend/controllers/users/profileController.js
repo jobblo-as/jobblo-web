@@ -562,7 +562,7 @@ exports.deleteUser = async (req, res) => {
       console.error('Favorite cascade delete on user delete failed:', favoriteErr.message);
     }
 
-    // Saved renovation plans are personal (home size, budget); they go with the account.
+    // Remove legacy calculator plans when deleting the account that owns them.
     try {
       await require('../../models/RenovationPlan').deleteMany({ user: id });
     } catch (planErr) {

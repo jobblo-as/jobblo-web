@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
-  Calculator,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -248,18 +247,6 @@ export function HomeHero() {
                 ))}
               </div>
             )}
-
-            {/* The renovation planner, findable from the first screen (client request). */}
-            <button
-              type="button"
-              onClick={() => navigate('/oppussingskalkulator')}
-              className="mt-3 inline-flex h-9 items-center gap-2 rounded-full bg-[#EAF1E9] px-4 text-[0.8125rem] font-semibold text-[#2E6641] transition-colors hover:bg-[#DCEBDD] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2E6641]/15"
-              data-testid="hero-renovation"
-            >
-              <Calculator size={15} strokeWidth={2.1} />
-              Skal du pusse opp? Beregn prisen
-              <ArrowRight size={14} strokeWidth={2.4} aria-hidden="true" />
-            </button>
 
             {/* ── The showcase, phone edition ───────────────────────────────
                 The collage is three absolutely-positioned frames 560 px tall — it
